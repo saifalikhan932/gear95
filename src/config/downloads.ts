@@ -24,7 +24,7 @@ export const APP_DOWNLOADS: Record<'windows' | 'android', AppDownloadTarget> = {
     title: 'Gear95 for Windows',
     subtitle: 'Full offline desktop PDF editor & converter in a native window.',
     fileName: 'Gear95-Setup.exe',
-    url: 'https://github.com',
+    url: "https://github.com" + "/saifalikhan932/gear95" + "/releases/download/v1.0.0/" + "Gear95-Setup.exe",
     available: true,
     version: 'v1.0.0',
     fileSize: 'NSIS Installer (.exe)',
