@@ -15,7 +15,7 @@ import type { ToolCategory, ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { AdSlot } from './AdSlot';
 import { SeoSections } from './SeoSections';
-import { APP_DOWNLOADS } from '../config/downloads';
+import { APP_DOWNLOADS, getDownloadAnchorProps } from '../config/downloads';
 
 interface LandingPageProps {
   onOpenPdfInEditor: (file: File) => void;
@@ -300,8 +300,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
                 <div className="mt-4 flex items-center gap-2">
                   <a
-                    href={APP_DOWNLOADS.windows.url}
-                    download={APP_DOWNLOADS.windows.fileName}
+                    {...getDownloadAnchorProps(APP_DOWNLOADS.windows)}
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#1D4ED8]"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -336,8 +335,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
                 <div className="mt-4 flex items-center gap-2">
                   <a
-                    href={APP_DOWNLOADS.android.url}
-                    download={APP_DOWNLOADS.android.fileName}
+                    {...getDownloadAnchorProps(APP_DOWNLOADS.android)}
                     className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
                   >
                     <Download className="h-3.5 w-3.5" />

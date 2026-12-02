@@ -7,7 +7,7 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { APP_DOWNLOADS } from '../config/downloads';
+import { APP_DOWNLOADS, getDownloadAnchorProps } from '../config/downloads';
 import { BrandLogo } from './BrandLogo';
 
 interface DownloadAppsModalProps {
@@ -116,8 +116,7 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
                     <span>{item.fileName}</span>
                   </div>
                   <a
-                    href={item.url}
-                    download={item.fileName}
+                    {...getDownloadAnchorProps(item)}
                     className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white shadow-md transition-all active:scale-[0.98] ${
                       isWin
                         ? 'bg-[#2563EB] shadow-blue-600/25 hover:bg-[#1D4ED8]'

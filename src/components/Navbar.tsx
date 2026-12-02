@@ -14,7 +14,7 @@ import { BrandLogo } from './BrandLogo';
 import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
 import type { ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
-import { APP_DOWNLOADS } from '../config/downloads';
+import { APP_DOWNLOADS, getDownloadAnchorProps } from '../config/downloads';
 
 interface NavbarProps {
   darkMode: boolean;
@@ -311,8 +311,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             {openMenu === 'download' && (
               <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                 <a
-                  href={APP_DOWNLOADS.windows.url}
-                  download={APP_DOWNLOADS.windows.fileName}
+                  {...getDownloadAnchorProps(APP_DOWNLOADS.windows)}
                   onClick={() => setOpenMenu(null)}
                   className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-blue-50/70 dark:hover:bg-slate-800"
                 >
@@ -330,8 +329,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </a>
 
                 <a
-                  href={APP_DOWNLOADS.android.url}
-                  download={APP_DOWNLOADS.android.fileName}
+                  {...getDownloadAnchorProps(APP_DOWNLOADS.android)}
                   onClick={() => setOpenMenu(null)}
                   className="mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-emerald-50/70 dark:hover:bg-slate-800"
                 >

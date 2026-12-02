@@ -25,7 +25,7 @@ export const APP_DOWNLOADS: Record<'windows' | 'android', AppDownloadTarget> = {
     title: 'Gear95 for Windows',
     subtitle: 'Full offline desktop PDF editor & converter in a native window.',
     fileName: 'Gear95-Setup.exe',
-    url: '/downloads/Gear95-Setup.exe',
+    url: 'https://github.com',
     version: 'v1.0.0',
     fileSize: 'NSIS Installer (.exe)',
     requirements: 'Windows 10 or 11 (64-bit)',
@@ -53,3 +53,12 @@ export const APP_DOWNLOADS: Record<'windows' | 'android', AppDownloadTarget> = {
     ],
   },
 };
+
+export function getDownloadAnchorProps(target: AppDownloadTarget) {
+  const isExternal = /^https?:\/\//i.test(target.url);
+  return {
+    href: target.url,
+    download: target.fileName,
+    ...(isExternal ? { target: '_blank', rel: 'noopener noreferrer' } : {}),
+  };
+}
