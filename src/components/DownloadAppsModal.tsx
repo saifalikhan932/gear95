@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   Download,
   Monitor,
   ShieldCheck,
@@ -19,6 +20,7 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
   onClose,
   initialFocus = null,
 }) => {
+  const [showAndroidNotice, setShowAndroidNotice] = useState(initialFocus === 'android');
   const targets = [APP_DOWNLOADS.windows, APP_DOWNLOADS.android];
 
   return (
@@ -54,6 +56,29 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
           </button>
         </div>
 
+        {/* Android Coming Soon Popup Banner */}
+        {showAndroidNotice && (
+          <div className="mx-6 mt-5 flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3.5 text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
+            <div className="flex items-start gap-2.5">
+              <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div>
+                <p className="text-xs font-extrabold">Android App (APK) Coming Soon</p>
+                <p className="mt-0.5 text-xs text-amber-800/90 dark:text-amber-300/90">
+                  Our signed Android APK release is wrapping up final testing. Meanwhile, Gear95 works smoothly in any Android mobile browser with 100% local privacy.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowAndroidNotice(false)}
+              aria-label="Dismiss notice"
+              className="rounded-lg p-1 text-amber-600 hover:bg-amber-100 dark:text-amber-400 dark:hover:bg-amber-900/50"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Cards */}
         <div className="grid gap-5 p-6 sm:grid-cols-2">
           {targets.map((item) => {
@@ -74,7 +99,7 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
                       className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl shadow-sm ${
                         isWin
                           ? 'bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white'
-                          : 'bg-emerald-600 text-white'
+                          : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
                       }`}
                     >
                       {isWin ? (
@@ -83,7 +108,13 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
                         <Smartphone className="h-6 w-6" />
                       )}
                     </span>
-                    <span className="rounded-full bg-white px-3 py-1 text-[11px] font-bold text-slate-600 shadow-xs ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700">
+                    <span
+                      className={`rounded-full px-3 py-1 text-[11px] font-bold shadow-xs ring-1 ${
+                        item.available
+                          ? 'bg-white text-slate-600 ring-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700'
+                          : 'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:ring-amber-800'
+                      }`}
+                    >
                       {item.badge}
                     </span>
                   </div>
@@ -113,19 +144,27 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
                     <span>
                       {item.version} • {item.fileSize}
                     </span>
-                    <span>{item.fileName}</span>
+                    <span>{item.available ? item.fileName : 'In Testing'}</span>
                   </div>
-                  <a
-                    {...getDownloadAnchorProps(item)}
-                    className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white shadow-md transition-all active:scale-[0.98] ${
-                      isWin
-                        ? 'bg-[#2563EB] shadow-blue-600/25 hover:bg-[#1D4ED8]'
-                        : 'bg-emerald-600 shadow-emerald-600/20 hover:bg-emerald-700'
-                    }`}
-                  >
-                    <Download className="h-4 w-4" />
-                    <span>Download {isWin ? 'Windows (.exe)' : 'Android (.apk)'}</span>
-                  </a>
+
+                  {item.available ? (
+                    <a
+                      {...getDownloadAnchorProps(item)}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 py-3 text-sm font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98]"
+                    >
+                      <Download className="h-4 w-4" />
+                      <span>Download Windows (.exe)</span>
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowAndroidNotice(true)}
+                      className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-950"
+                    >
+                      <Clock className="h-4 w-4" />
+                      <span>Android App (APK) Coming Soon</span>
+                    </button>
+                  )}
                 </div>
               </div>
             );

@@ -328,23 +328,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                 </a>
 
-                <a
-                  {...getDownloadAnchorProps(APP_DOWNLOADS.android)}
-                  onClick={() => setOpenMenu(null)}
-                  className="mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-emerald-50/70 dark:hover:bg-slate-800"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onOpenDownloadModal('android');
+                  }}
+                  className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-amber-50/70 dark:hover:bg-slate-800"
                 >
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                     <Smartphone className="h-5 w-5" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">
-                      Android Mobile (.apk)
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-slate-900 dark:text-white">
+                        Android Mobile
+                      </span>
+                      <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+                        Coming Soon
+                      </span>
                     </div>
                     <div className="truncate text-xs text-slate-500 dark:text-slate-400">
-                      {APP_DOWNLOADS.android.fileName} • {APP_DOWNLOADS.android.badge}
+                      Android App (APK) Coming Soon
                     </div>
                   </div>
-                </a>
+                </button>
 
                 <div className="mt-2 border-t border-slate-100 pt-2 dark:border-slate-800">
                   <button
@@ -432,7 +440,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white"
               >
                 <Download className="h-4 w-4" />
-                <span>Download Windows (.exe) &amp; Android (.apk)</span>
+                <span>Download Gear95 Apps</span>
               </button>
             </div>
           </div>

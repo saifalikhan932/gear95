@@ -9,6 +9,7 @@ import {
   Download,
   Monitor,
   Smartphone,
+  Clock,
 } from 'lucide-react';
 import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
 import type { ToolCategory, ToolId } from '../types/pdf';
@@ -318,11 +319,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
               <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                     <Smartphone className="h-5 w-5" />
                   </div>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                    {APP_DOWNLOADS.android.version}
+                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 ring-1 ring-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:ring-amber-800">
+                    {APP_DOWNLOADS.android.badge}
                   </span>
                 </div>
                 <div className="mt-3">
@@ -334,13 +335,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </p>
                 </div>
                 <div className="mt-4 flex items-center gap-2">
-                  <a
-                    {...getDownloadAnchorProps(APP_DOWNLOADS.android)}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                  <button
+                    type="button"
+                    onClick={() => onOpenDownloadModal('android')}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300 dark:hover:bg-amber-950"
                   >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Download .apk</span>
-                  </a>
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>APK Coming Soon</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => onOpenDownloadModal('android')}
