@@ -1,0 +1,371 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Eraser, PenTool, Type, Upload, X } from 'lucide-react';
+
+interface SignatureModalProps {
+  onClose: () => void;
+  onApplySignature: (dataUrl: string) => void;
+}
+
+type SigTab = 'draw' | 'type' | 'upload';
+
+export const SignatureModal: React.FC<SignatureModalProps> = ({
+  onClose,
+  onApplySignature,
+}) => {
+  const [tab, setTab] = useState<SigTab>('draw');
+  const [inkColor, setInkColor] = useState('#0F172A');
+  const [strokeSize, setStrokeSize] = useState(3);
+  const [hasDrawn, setHasDrawn] = useState(false);
+
+  // Type tab state
+  const [typedName, setTypedName] = useState('Alex Morgan');
+  const [typedStyle, setTypedStyle] = useState<'script' | 'hand' | 'serif'>('script');
+
+  // Upload tab state
+  const [uploadedDataUrl, setUploadedDataUrl] = useState<string | null>(null);
+  const [removeWhiteBg, setRemoveWhiteBg] = useState(true);
+
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drawingRef = useRef(false);
+  const lastPtRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    canvas.width = 520;
+    canvas.height = 190;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    }
+  }, [tab]);
+
+  const getPos = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current!;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
+      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+    };
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drawingRef.current = true;
+    lastPtRef.current = getPos(e);
+    setHasDrawn(true);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!drawingRef.current || !lastPtRef.current || !canvasRef.current) return;
+    const ctx = canvasRef.current.getContext('2d');
+    if (!ctx) return;
+    const pt = getPos(e);
+    ctx.strokeStyle = inkColor;
+    ctx.lineWidth = strokeSize;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(lastPtRef.current.x, lastPtRef.current.y);
+    ctx.lineTo(pt.x, pt.y);
+    ctx.stroke();
+    lastPtRef.current = pt;
+  };
+
+  const handlePointerUp = () => {
+    drawingRef.current = false;
+    lastPtRef.current = null;
+  };
+
+  const clearPad = () => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    setHasDrawn(false);
+  };
+
+  const handleImageUpload = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const srcUrl = reader.result as string;
+      if (!removeWhiteBg) {
+        setUploadedDataUrl(srcUrl);
+        return;
+      }
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth;
+        c.height = img.naturalHeight;
+        const ctx = c.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(img, 0, 0);
+        const imgData = ctx.getImageData(0, 0, c.width, c.height);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) {
+            d[i + 3] = 0;
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+        setUploadedDataUrl(c.toDataURL('image/png'));
+      };
+      img.src = srcUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleConfirm = () => {
+    if (tab === 'draw') {
+      if (!canvasRef.current || !hasDrawn) return;
+      onApplySignature(canvasRef.current.toDataURL('image/png'));
+      return;
+    }
+
+    if (tab === 'type') {
+      if (!typedName.trim()) return;
+      const c = document.createElement('canvas');
+      c.width = 560;
+      c.height = 170;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      const fontSpec =
+        typedStyle === 'script'
+          ? 'italic 68px "Dancing Script", cursive'
+          : typedStyle === 'hand'
+            ? '64px "Caveat", cursive'
+            : 'italic 54px Georgia, "Times New Roman", serif';
+      ctx.font = fontSpec;
+      ctx.fillStyle = inkColor;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(typedName.trim(), c.width / 2, c.height / 2);
+      onApplySignature(c.toDataURL('image/png'));
+      return;
+    }
+
+    if (tab === 'upload' && uploadedDataUrl) {
+      onApplySignature(uploadedDataUrl);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+      <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+          <div>
+            <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              Create Signature
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Draw, type, or upload a signature to place onto your PDF.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* Mode Tabs */}
+        <div className="flex border-b border-slate-200 bg-slate-50/80 px-6 pt-3 dark:border-slate-800 dark:bg-slate-950/40">
+          {[
+            { id: 'draw' as const, label: 'Draw', icon: PenTool },
+            { id: 'type' as const, label: 'Type', icon: Type },
+            { id: 'upload' as const, label: 'Upload Image', icon: Upload },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              className={`mr-2 inline-flex items-center gap-2 rounded-t-xl border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
+                tab === item.id
+                  ? 'border-[#2563EB] bg-white text-[#2563EB] dark:bg-slate-900 dark:text-blue-400'
+                  : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              <item.icon className="h-4 w-4" />
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="p-6">
+          {/* Ink Color Picker for Draw/Type */}
+          {tab !== 'upload' && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Ink Color:
+                </span>
+                {['#0F172A', '#1D4ED8', '#047857', '#B91C1C'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setInkColor(c)}
+                    style={{ backgroundColor: c }}
+                    className={`h-6 w-6 rounded-full border-2 transition-transform ${
+                      inkColor === c
+                        ? 'scale-110 border-blue-500 ring-2 ring-blue-300'
+                        : 'border-white dark:border-slate-700'
+                    }`}
+                    aria-label={`Color ${c}`}
+                  />
+                ))}
+              </div>
+
+              {tab === 'draw' && (
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-500 dark:text-slate-400">
+                    Width
+                    <input
+                      type="range"
+                      min={1}
+                      max={7}
+                      value={strokeSize}
+                      onChange={(e) => setStrokeSize(Number(e.target.value))}
+                      className="w-20 accent-[#2563EB]"
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    onClick={clearPad}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <Eraser className="h-3.5 w-3.5" />
+                    <span>Clear</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tab Body */}
+          {tab === 'draw' && (
+            <div className="relative overflow-hidden rounded-xl border-2 border-dashed border-slate-300 bg-white dark:border-slate-700">
+              <canvas
+                ref={canvasRef}
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
+                className="h-44 w-full cursor-crosshair touch-none"
+              />
+              {!hasDrawn && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-400">
+                  Sign smoothly here with mouse or touch
+                </div>
+              )}
+            </div>
+          )}
+
+          {tab === 'type' && (
+            <div className="space-y-4">
+              <input
+                type="text"
+                value={typedName}
+                onChange={(e) => setTypedName(e.target.value)}
+                placeholder="Type your signature..."
+                className="w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
+              <div className="grid grid-cols-3 gap-2.5">
+                {[
+                  { id: 'script' as const, label: 'Cursive', cls: 'font-sig-script text-2xl' },
+                  { id: 'hand' as const, label: 'Handwritten', cls: 'font-sig-hand text-2xl' },
+                  { id: 'serif' as const, label: 'Classic Serif', cls: 'font-serif italic text-xl' },
+                ].map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => setTypedStyle(st.id)}
+                    className={`flex flex-col items-center justify-center rounded-xl border p-3 transition-all ${
+                      typedStyle === st.id
+                        ? 'border-[#2563EB] bg-blue-50/70 dark:border-blue-500 dark:bg-blue-950/40'
+                        : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800'
+                    }`}
+                  >
+                    <span className={`${st.cls} truncate max-w-full`} style={{ color: inkColor }}>
+                      {typedName || 'Signature'}
+                    </span>
+                    <span className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      {st.label}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === 'upload' && (
+            <div className="space-y-3">
+              <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-6 hover:border-blue-500 dark:border-slate-700 dark:bg-slate-800/50">
+                <Upload className="mb-2 h-7 w-7 text-blue-600 dark:text-blue-400" />
+                <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                  Choose PNG or JPG signature image
+                </span>
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleImageUpload(f);
+                  }}
+                />
+              </label>
+
+              <label className="flex items-center gap-2 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={removeWhiteBg}
+                  onChange={(e) => setRemoveWhiteBg(e.target.checked)}
+                  className="rounded accent-[#2563EB]"
+                />
+                <span>Automatically make white background transparent</span>
+              </label>
+
+              {uploadedDataUrl && (
+                <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700">
+                  <img
+                    src={uploadedDataUrl}
+                    alt="Uploaded signature preview"
+                    className="max-h-24 object-contain"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-end gap-2.5 border-t border-slate-200 bg-slate-50/70 px-6 py-3.5 dark:border-slate-800 dark:bg-slate-950/40">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-200/70 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirm}
+            disabled={
+              (tab === 'draw' && !hasDrawn) ||
+              (tab === 'type' && !typedName.trim()) ||
+              (tab === 'upload' && !uploadedDataUrl)
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            <Check className="h-4 w-4" />
+            <span>Insert Signature</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,445 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  Download,
+  Menu,
+  Monitor,
+  Moon,
+  Smartphone,
+  Sun,
+  X,
+  Sparkles,
+} from 'lucide-react';
+import { BrandLogo } from './BrandLogo';
+import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
+import type { ToolId } from '../types/pdf';
+import { ToolIcon } from './ToolIcon';
+import { APP_DOWNLOADS } from '../config/downloads';
+
+interface NavbarProps {
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  onGoHome: () => void;
+  onSelectTool: (toolId: ToolId) => void;
+  onOpenDownloadModal: (focus?: 'windows' | 'android' | null) => void;
+}
+
+type MenuKey = 'edit' | 'convert' | 'organize' | 'all' | 'download' | null;
+
+export const Navbar: React.FC<NavbarProps> = ({
+  darkMode,
+  onToggleDarkMode,
+  onGoHome,
+  onSelectTool,
+  onOpenDownloadModal,
+}) => {
+  const [openMenu, setOpenMenu] = useState<MenuKey>(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const navRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (navRef.current && !navRef.current.contains(e.target as Node)) {
+        setOpenMenu(null);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setOpenMenu(null);
+        setMobileOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, []);
+
+  const editTools = TOOLS.filter((t) => t.category === 'edit-sign' || t.id === 'redact-pdf');
+  const convertTools = TOOLS.filter(
+    (t) => t.category === 'convert-from' || t.category === 'convert-to'
+  );
+  const organizeTools = TOOLS.filter(
+    (t) => t.category === 'organize' || t.id === 'protect-pdf' || t.id === 'unlock-pdf'
+  );
+
+  const handlePick = (id: ToolId) => {
+    setOpenMenu(null);
+    setMobileOpen(false);
+    onSelectTool(id);
+  };
+
+  return (
+    <header
+      ref={navRef}
+      className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-[#0F172A]/95"
+    >
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+        {/* Left: Custom SVG Logo */}
+        <button
+          type="button"
+          onClick={() => {
+            setOpenMenu(null);
+            onGoHome();
+          }}
+          className="group flex items-center rounded-lg py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          aria-label="Gear95 Home"
+        >
+          <BrandLogo size="md" />
+        </button>
+
+        {/* Center/Left Navigation Dropdowns */}
+        <nav className="hidden items-center gap-1 md:flex" aria-label="Main Navigation">
+          {/* Edit PDF Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+                openMenu === 'edit'
+                  ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
+              }`}
+            >
+              <span>Edit PDF</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${openMenu === 'edit' ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {openMenu === 'edit' && (
+              <div className="absolute left-0 mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                {editTools.map((tool) => (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => handlePick(tool.id)}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <span
+                      className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${tool.accentBg} ${tool.accentText}`}
+                    >
+                      <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                        {tool.name}
+                      </div>
+                      <div className="line-clamp-1 text-xs text-slate-500 dark:text-slate-400">
+                        {tool.shortDesc}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Convert Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'convert' ? null : 'convert')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+                openMenu === 'convert'
+                  ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
+              }`}
+            >
+              <span>Convert</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${openMenu === 'convert' ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {openMenu === 'convert' && (
+              <div className="absolute left-0 mt-2 grid w-[480px] grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <div>
+                  <div className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Convert from PDF
+                  </div>
+                  {convertTools
+                    .filter((t) => t.category === 'convert-from')
+                    .map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => handlePick(tool.id)}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <span
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tool.accentBg} ${tool.accentText}`}
+                        >
+                          <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                        </span>
+                        <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                          {tool.name}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+                <div>
+                  <div className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    Convert to PDF
+                  </div>
+                  {convertTools
+                    .filter((t) => t.category === 'convert-to')
+                    .map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => handlePick(tool.id)}
+                        className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        <span
+                          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tool.accentBg} ${tool.accentText}`}
+                        >
+                          <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                        </span>
+                        <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                          {tool.name}
+                        </span>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Organize Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'organize' ? null : 'organize')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+                openMenu === 'organize'
+                  ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
+              }`}
+            >
+              <span>Organize</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${openMenu === 'organize' ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {openMenu === 'organize' && (
+              <div className="absolute left-0 mt-2 grid w-[440px] grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                {organizeTools.map((tool) => (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => handlePick(tool.id)}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <span
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tool.accentBg} ${tool.accentText}`}
+                    >
+                      <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                    </span>
+                    <span className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                      {tool.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* All Tools Mega Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'all' ? null : 'all')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+                openMenu === 'all'
+                  ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
+              }`}
+            >
+              <span>All Tools</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${openMenu === 'all' ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {openMenu === 'all' && (
+              <div className="fixed inset-x-4 top-[68px] mx-auto max-w-6xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-5">
+                  {TOOL_CATEGORIES.map((cat) => (
+                    <div key={cat.id}>
+                      <h4 className="mb-2.5 border-b border-slate-100 pb-1.5 text-xs font-bold uppercase tracking-wider text-blue-600 dark:border-slate-800 dark:text-blue-400">
+                        {cat.title}
+                      </h4>
+                      <div className="space-y-1">
+                        {TOOLS.filter((t) => t.category === cat.id).map((tool) => (
+                          <button
+                            key={tool.id}
+                            type="button"
+                            onClick={() => handlePick(tool.id)}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+                          >
+                            <span className={`${tool.accentText}`}>
+                              <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                            </span>
+                            <span className="truncate">{tool.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Download Apps Dropdown */}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'download' ? null : 'download')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+                openMenu === 'download'
+                  ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
+              }`}
+            >
+              <Download className="h-4 w-4 text-[#2563EB] dark:text-blue-400" />
+              <span>Download Apps</span>
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${openMenu === 'download' ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {openMenu === 'download' && (
+              <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                <a
+                  href={APP_DOWNLOADS.windows.url}
+                  download={APP_DOWNLOADS.windows.fileName}
+                  onClick={() => setOpenMenu(null)}
+                  className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-blue-50/70 dark:hover:bg-slate-800"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-400">
+                    <Monitor className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      Windows Desktop (.exe)
+                    </div>
+                    <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                      {APP_DOWNLOADS.windows.fileName} • {APP_DOWNLOADS.windows.badge}
+                    </div>
+                  </div>
+                </a>
+
+                <a
+                  href={APP_DOWNLOADS.android.url}
+                  download={APP_DOWNLOADS.android.fileName}
+                  onClick={() => setOpenMenu(null)}
+                  className="mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-emerald-50/70 dark:hover:bg-slate-800"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400">
+                    <Smartphone className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      Android Mobile (.apk)
+                    </div>
+                    <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                      {APP_DOWNLOADS.android.fileName} • {APP_DOWNLOADS.android.badge}
+                    </div>
+                  </div>
+                </a>
+
+                <div className="mt-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpenMenu(null);
+                      onOpenDownloadModal(null);
+                    }}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Open Download Center</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </nav>
+
+        {/* Right: Quick Launch + Light/Dark Toggle */}
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => handlePick('edit-pdf')}
+            className="hidden items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] sm:inline-flex"
+          >
+            <Sparkles className="h-4 w-4" />
+            <span>Open PDF Editor</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleDarkMode}
+            aria-label={darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            title={darkMode ? 'Light Mode' : 'Dark Mode'}
+            className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-700 transition-all hover:border-blue-300 hover:bg-blue-50 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500/60 dark:hover:bg-slate-700"
+          >
+            {darkMode ? <Sun className="h-5 w-5 text-amber-400" /> : <Moon className="h-5 w-5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileOpen(!mobileOpen)}
+            aria-label="Toggle Menu"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 md:hidden dark:border-slate-700 dark:text-slate-200"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
+      </div>
+
+      {/* Mobile Drawer */}
+      {mobileOpen && (
+        <div className="max-h-[75vh] overflow-y-auto border-t border-slate-200 bg-white px-4 py-4 md:hidden dark:border-slate-800 dark:bg-slate-900">
+          <div className="space-y-4">
+            {TOOL_CATEGORIES.map((cat) => (
+              <div key={cat.id}>
+                <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                  {cat.title}
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {TOOLS.filter((t) => t.category === cat.id).map((tool) => (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => handlePick(tool.id)}
+                      className="flex items-center gap-2 rounded-lg border border-slate-100 px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      <span className={tool.accentText}>
+                        <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                      </span>
+                      <span className="truncate">{tool.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileOpen(false);
+                  onOpenDownloadModal(null);
+                }}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white"
+              >
+                <Download className="h-4 w-4" />
+                <span>Download Windows (.exe) &amp; Android (.apk)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </header>
+  );
+};

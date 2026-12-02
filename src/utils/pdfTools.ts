@@ -1,0 +1,699 @@
+import { PDFDocument, StandardFonts, rgb, degrees, PageSizes } from 'pdf-lib';
+import { PDFDocument as CantooPDFDocument } from '@cantoo/pdf-lib';
+import { Document, Packer, Paragraph, TextRun, HeadingLevel, PageBreak } from 'docx';
+import mammoth from 'mammoth';
+import JSZip from 'jszip';
+import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
+
+function sanitizeWinAnsi(text: string): string {
+  return text
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2013/g, '-')
+    .replace(/\u2014/g, '--')
+    .replace(/\u2022/g, '*')
+    .replace(/\u00A0/g, ' ')
+    .replace(/[^\x20-\x7E\xA0-\xFF]/g, ' ');
+}
+
+export function parsePageRange(input: string, maxPages: number): number[] {
+  const result = new Set<number>();
+  const parts = input
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  for (const part of parts) {
+    if (part.includes('-')) {
+      const [aStr, bStr] = part.split('-').map((s) => s.trim());
+      const start = Math.max(1, parseInt(aStr, 10));
+      const end = Math.min(maxPages, parseInt(bStr, 10));
+      if (!Number.isNaN(start) && !Number.isNaN(end) && start <= end) {
+        for (let i = start; i <= end; i++) result.add(i - 1);
+      }
+    } else {
+      const num = parseInt(part, 10);
+      if (!Number.isNaN(num) && num >= 1 && num <= maxPages) {
+        result.add(num - 1);
+      }
+    }
+  }
+  return Array.from(result).sort((a, b) => a - b);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  1. PDF TO TEXT                                                            */
+/* -------------------------------------------------------------------------- */
+export async function pdfToPlainText(bytes: Uint8Array): Promise<string> {
+  const pdf = await loadPdfJsDocument(bytes);
+  const pagesText: string[] = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const items = content.items.filter((it): it is typeof it & { str: string; transform: number[] } => 'str' in it);
+
+    // Group by Y baseline
+    const lines: Array<{ y: number; parts: Array<{ x: number; str: string }> }> = [];
+    for (const item of items) {
+      if (!item.str) continue;
+      const x = item.transform[4];
+      const y = item.transform[5];
+      let line = lines.find((l) => Math.abs(l.y - y) < 4);
+      if (!line) {
+        line = { y, parts: [] };
+        lines.push(line);
+      }
+      line.parts.push({ x, str: item.str });
+    }
+
+    lines.sort((a, b) => b.y - a.y);
+    const pageLines = lines.map((l) => {
+      l.parts.sort((a, b) => a.x - b.x);
+      return l.parts.map((part) => part.str).join(' ').replace(/\s{2,}/g, ' ').trim();
+    });
+
+    pagesText.push(`--- Page ${p} ---\n${pageLines.filter(Boolean).join('\n')}`);
+  }
+
+  return pagesText.join('\n\n');
+}
+
+/* -------------------------------------------------------------------------- */
+/*  2. PDF TO WORD (DOCX)                                                     */
+/* -------------------------------------------------------------------------- */
+export async function pdfToWordDocx(bytes: Uint8Array): Promise<Blob> {
+  const pdf = await loadPdfJsDocument(bytes);
+  const children: Paragraph[] = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+
+    interface Item {
+      str: string;
+      x: number;
+      y: number;
+      height: number;
+      isBold: boolean;
+      isItalic: boolean;
+    }
+
+    const items: Item[] = [];
+    const sizes: number[] = [];
+
+    for (const raw of content.items) {
+      if (!('str' in raw) || !raw.str.trim()) continue;
+      const height = Math.hypot(raw.transform[2], raw.transform[3]) || Math.hypot(raw.transform[0], raw.transform[1]) || 11;
+      sizes.push(height);
+      const fontName = (raw.fontName || '').toLowerCase();
+      const styleFamily = (content.styles?.[raw.fontName]?.fontFamily || '').toLowerCase();
+      const combined = `${fontName} ${styleFamily}`;
+      items.push({
+        str: raw.str,
+        x: raw.transform[4],
+        y: raw.transform[5],
+        height,
+        isBold: /bold|black|heavy|700|800/.test(combined),
+        isItalic: /italic|oblique/.test(combined),
+      });
+    }
+
+    sizes.sort((a, b) => a - b);
+    const medianSize = sizes.length ? sizes[Math.floor(sizes.length / 2)] : 11;
+
+    // Group into lines
+    const lines: Array<{ y: number; maxH: number; items: Item[] }> = [];
+    for (const item of items) {
+      let line = lines.find((l) => Math.abs(l.y - item.y) <= Math.max(4, item.height * 0.4));
+      if (!line) {
+        line = { y: item.y, maxH: item.height, items: [] };
+        lines.push(line);
+      }
+      line.items.push(item);
+      line.maxH = Math.max(line.maxH, item.height);
+    }
+
+    lines.sort((a, b) => b.y - a.y);
+
+    for (const line of lines) {
+      line.items.sort((a, b) => a.x - b.x);
+      const isHeading1 = line.maxH >= medianSize * 1.45;
+      const isHeading2 = !isHeading1 && line.maxH >= medianSize * 1.2;
+
+      const runs: TextRun[] = [];
+      line.items.forEach((it, idx) => {
+        const prev = idx > 0 ? line.items[idx - 1] : null;
+        const needsSpace = prev && it.x - prev.x > 4 && !it.str.startsWith(' ');
+        runs.push(
+          new TextRun({
+            text: (needsSpace ? ' ' : '') + it.str,
+            bold: it.isBold || isHeading1 || isHeading2,
+            italics: it.isItalic,
+            size: Math.round(Math.max(16, Math.min(56, it.height * 2))),
+          })
+        );
+      });
+
+      children.push(
+        new Paragraph({
+          heading: isHeading1
+            ? HeadingLevel.HEADING_1
+            : isHeading2
+              ? HeadingLevel.HEADING_2
+              : undefined,
+          spacing: { after: 120 },
+          children: runs,
+        })
+      );
+    }
+
+    if (p < pdf.numPages) {
+      children.push(new Paragraph({ children: [new PageBreak()] }));
+    }
+  }
+
+  if (children.length === 0) {
+    children.push(new Paragraph({ text: 'No selectable text detected in this PDF.' }));
+  }
+
+  const doc = new Document({
+    sections: [{ properties: {}, children }],
+  });
+
+  return await Packer.toBlob(doc);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  3. PDF TO EXCEL (CSV TABLE EXTRACTION)                                    */
+/* -------------------------------------------------------------------------- */
+export async function pdfToCsvTables(bytes: Uint8Array): Promise<{
+  csv: string;
+  previewRows: string[][];
+}> {
+  const pdf = await loadPdfJsDocument(bytes);
+  const allRows: string[][] = [];
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const content = await page.getTextContent();
+    const cells: Array<{ x: number; y: number; str: string }> = [];
+
+    for (const raw of content.items) {
+      if (!('str' in raw) || !raw.str.trim()) continue;
+      cells.push({ x: raw.transform[4], y: raw.transform[5], str: raw.str.trim() });
+    }
+
+    if (cells.length === 0) continue;
+
+    // Cluster rows by Y coordinate
+    const rowBuckets: Array<{ y: number; cells: typeof cells }> = [];
+    for (const c of cells) {
+      let bucket = rowBuckets.find((b) => Math.abs(b.y - c.y) <= 5);
+      if (!bucket) {
+        bucket = { y: c.y, cells: [] };
+        rowBuckets.push(bucket);
+      }
+      bucket.cells.push(c);
+    }
+    rowBuckets.sort((a, b) => b.y - a.y);
+
+    // Infer column anchors from X positions across page
+    const sortedX = cells.map((c) => c.x).sort((a, b) => a - b);
+    const colAnchors: number[] = [];
+    for (const x of sortedX) {
+      if (colAnchors.length === 0 || x - colAnchors[colAnchors.length - 1] > 28) {
+        colAnchors.push(x);
+      }
+    }
+
+    if (pdf.numPages > 1) {
+      allRows.push([`Page ${p}`]);
+    }
+
+    for (const row of rowBuckets) {
+      row.cells.sort((a, b) => a.x - b.x);
+      const cols = new Array(Math.max(1, colAnchors.length)).fill('');
+      for (const cell of row.cells) {
+        let bestIdx = 0;
+        let bestDist = Infinity;
+        for (let i = 0; i < colAnchors.length; i++) {
+          const d = Math.abs(cell.x - colAnchors[i]);
+          if (d < bestDist) {
+            bestDist = d;
+            bestIdx = i;
+          }
+        }
+        cols[bestIdx] = cols[bestIdx] ? `${cols[bestIdx]} ${cell.str}` : cell.str;
+      }
+      // Trim trailing empty columns
+      while (cols.length > 1 && cols[cols.length - 1] === '') {
+        cols.pop();
+      }
+      allRows.push(cols);
+    }
+  }
+
+  const escapeCsv = (val: string) => {
+    if (/[",\n\r]/.test(val)) {
+      return `"${val.replace(/"/g, '""')}"`;
+    }
+    return val;
+  };
+
+  const csv = '\uFEFF' + allRows.map((r) => r.map(escapeCsv).join(',')).join('\r\n');
+  return { csv, previewRows: allRows.slice(0, 60) };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  4. PDF TO JPG / PNG                                                       */
+/* -------------------------------------------------------------------------- */
+export interface RenderedPageImage {
+  pageNumber: number;
+  dataUrl: string;
+  blob: Blob;
+  filename: string;
+}
+
+export async function pdfToImages(
+  bytes: Uint8Array,
+  format: 'jpeg' | 'png',
+  scale = 2,
+  quality = 0.92,
+  baseName = 'gear95-page'
+): Promise<{ images: RenderedPageImage[]; zipBlob: Blob }> {
+  const pdf = await loadPdfJsDocument(bytes);
+  const images: RenderedPageImage[] = [];
+  const zip = new JSZip();
+  const ext = format === 'jpeg' ? 'jpg' : 'png';
+  const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const canvas = document.createElement('canvas');
+    await renderPdfPageToCanvas(page, canvas, scale);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error('Failed to encode image'))),
+        mime,
+        quality
+      );
+    });
+    const dataUrl = canvas.toDataURL(mime, quality);
+    const filename = `${baseName}-page-${p}.${ext}`;
+    images.push({ pageNumber: p, dataUrl, blob, filename });
+    zip.file(filename, blob);
+  }
+
+  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  return { images, zipBlob };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  5. IMAGES (JPG/PNG) TO PDF                                                */
+/* -------------------------------------------------------------------------- */
+export async function imagesToPdf(
+  files: File[],
+  pageMode: 'fit' | 'a4' | 'letter' = 'a4',
+  marginPts = 24
+): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+
+  for (const file of files) {
+    const buffer = await file.arrayBuffer();
+    let img;
+    const isPng = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
+    const isJpg =
+      file.type === 'image/jpeg' ||
+      file.name.toLowerCase().endsWith('.jpg') ||
+      file.name.toLowerCase().endsWith('.jpeg');
+
+    try {
+      if (isPng) img = await doc.embedPng(buffer);
+      else if (isJpg) img = await doc.embedJpg(buffer);
+      else throw new Error('fallback');
+    } catch {
+      // Fallback: normalize via HTML5 canvas to PNG
+      const url = URL.createObjectURL(file);
+      const htmlImg = new Image();
+      htmlImg.src = url;
+      await new Promise<void>((res, rej) => {
+        htmlImg.onload = () => res();
+        htmlImg.onerror = () => rej(new Error(`Could not decode image ${file.name}`));
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = htmlImg.naturalWidth;
+      canvas.height = htmlImg.naturalHeight;
+      canvas.getContext('2d')?.drawImage(htmlImg, 0, 0);
+      URL.revokeObjectURL(url);
+      const pngBytes = await fetch(canvas.toDataURL('image/png')).then((r) => r.arrayBuffer());
+      img = await doc.embedPng(pngBytes);
+    }
+
+    if (pageMode === 'fit') {
+      const page = doc.addPage([img.width, img.height]);
+      page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+    } else {
+      const [pw, ph] = pageMode === 'letter' ? PageSizes.Letter : PageSizes.A4;
+      const page = doc.addPage([pw, ph]);
+      const availW = pw - marginPts * 2;
+      const availH = ph - marginPts * 2;
+      const ratio = Math.min(availW / img.width, availH / img.height);
+      const drawW = img.width * ratio;
+      const drawH = img.height * ratio;
+      page.drawImage(img, {
+        x: (pw - drawW) / 2,
+        y: (ph - drawH) / 2,
+        width: drawW,
+        height: drawH,
+      });
+    }
+  }
+
+  return await doc.save();
+}
+
+/* -------------------------------------------------------------------------- */
+/*  6. WORD (DOCX) & HTML/TEXT TO PDF                                         */
+/* -------------------------------------------------------------------------- */
+interface TextBlock {
+  text: string;
+  fontSize: number;
+  bold?: boolean;
+  italic?: boolean;
+  spaceAfter: number;
+  indent?: number;
+  color?: [number, number, number];
+}
+
+function htmlToStructuredBlocks(html: string): TextBlock[] {
+  const parser = new DOMParser();
+  const parsed = parser.parseFromString(html, 'text/html');
+  const blocks: TextBlock[] = [];
+
+  const walk = (el: Element) => {
+    const tag = el.tagName.toLowerCase();
+    if (tag === 'h1') {
+      const txt = el.textContent?.trim();
+      if (txt) blocks.push({ text: txt, fontSize: 20, bold: true, spaceAfter: 12, color: [0.1, 0.25, 0.65] });
+      return;
+    }
+    if (tag === 'h2') {
+      const txt = el.textContent?.trim();
+      if (txt) blocks.push({ text: txt, fontSize: 16, bold: true, spaceAfter: 10, color: [0.12, 0.16, 0.25] });
+      return;
+    }
+    if (tag === 'h3' || tag === 'h4') {
+      const txt = el.textContent?.trim();
+      if (txt) blocks.push({ text: txt, fontSize: 13.5, bold: true, spaceAfter: 8 });
+      return;
+    }
+    if (tag === 'li') {
+      const txt = el.textContent?.trim();
+      if (txt) blocks.push({ text: `* ${txt}`, fontSize: 11, spaceAfter: 6, indent: 14 });
+      return;
+    }
+    if (tag === 'p' || tag === 'blockquote' || tag === 'pre') {
+      const txt = el.textContent?.trim();
+      if (txt) {
+        blocks.push({
+          text: txt,
+          fontSize: 11,
+          italic: tag === 'blockquote',
+          spaceAfter: 8,
+          indent: tag === 'blockquote' ? 16 : 0,
+        });
+      }
+      return;
+    }
+    if (tag === 'tr') {
+      const cells = Array.from(el.querySelectorAll('th,td'))
+        .map((c) => c.textContent?.trim() || '')
+        .filter(Boolean);
+      if (cells.length) {
+        blocks.push({ text: cells.join('   |   '), fontSize: 10.5, spaceAfter: 6 });
+      }
+      return;
+    }
+    Array.from(el.children).forEach(walk);
+  };
+
+  Array.from(parsed.body.children).forEach(walk);
+
+  if (blocks.length === 0) {
+    const plain = parsed.body.textContent?.trim() || '';
+    plain.split(/\r?\n/).forEach((line) => {
+      blocks.push({ text: line, fontSize: 11, spaceAfter: 6 });
+    });
+  }
+
+  return blocks;
+}
+
+async function renderBlocksToPdf(blocks: TextBlock[]): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const regular = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const italic = await doc.embedFont(StandardFonts.HelveticaOblique);
+
+  const [pageW, pageH] = PageSizes.A4;
+  const margin = 52;
+  const maxWidth = pageW - margin * 2;
+
+  let page = doc.addPage([pageW, pageH]);
+  let cursorY = pageH - margin;
+
+  for (const block of blocks) {
+    const font = block.bold ? bold : block.italic ? italic : regular;
+    const indent = block.indent || 0;
+    const availW = maxWidth - indent;
+    const lineHeight = block.fontSize * 1.38;
+    const cleanText = sanitizeWinAnsi(block.text);
+
+    // Word wrap
+    const words = cleanText.split(/\s+/).filter(Boolean);
+    const wrappedLines: string[] = [];
+    let currentLine = '';
+
+    for (const word of words) {
+      const candidate = currentLine ? `${currentLine} ${word}` : word;
+      if (font.widthOfTextAtSize(candidate, block.fontSize) <= availW) {
+        currentLine = candidate;
+      } else {
+        if (currentLine) wrappedLines.push(currentLine);
+        currentLine = word;
+      }
+    }
+    if (currentLine) wrappedLines.push(currentLine);
+    if (wrappedLines.length === 0) wrappedLines.push('');
+
+    for (const line of wrappedLines) {
+      if (cursorY - lineHeight < margin) {
+        page = doc.addPage([pageW, pageH]);
+        cursorY = pageH - margin;
+      }
+      if (line) {
+        const [r, g, b] = block.color || [0.1, 0.14, 0.22];
+        page.drawText(line, {
+          x: margin + indent,
+          y: cursorY - block.fontSize,
+          size: block.fontSize,
+          font,
+          color: rgb(r, g, b),
+        });
+      }
+      cursorY -= lineHeight;
+    }
+
+    cursorY -= block.spaceAfter;
+  }
+
+  return await doc.save();
+}
+
+export async function docxToPdf(file: File): Promise<{ pdfBytes: Uint8Array; previewHtml: string }> {
+  const buffer = await file.arrayBuffer();
+  const { value: html } = await mammoth.convertToHtml({ arrayBuffer: buffer });
+  const blocks = htmlToStructuredBlocks(html);
+  const pdfBytes = await renderBlocksToPdf(blocks);
+  return { pdfBytes, previewHtml: html };
+}
+
+export async function htmlOrTextToPdf(content: string, isHtml: boolean): Promise<Uint8Array> {
+  const blocks: TextBlock[] = isHtml
+    ? htmlToStructuredBlocks(content)
+    : content.split(/\r?\n/).map((line) => ({
+        text: line,
+        fontSize: 11,
+        spaceAfter: line.trim() ? 6 : 8,
+      }));
+  return await renderBlocksToPdf(blocks);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  7. MERGE / SPLIT / ORGANIZE / COMPRESS                                    */
+/* -------------------------------------------------------------------------- */
+export async function mergePdfs(fileBuffers: Uint8Array[]): Promise<Uint8Array> {
+  const merged = await PDFDocument.create();
+  for (const buf of fileBuffers) {
+    const src = await PDFDocument.load(buf, { ignoreEncryption: true });
+    const copied = await merged.copyPages(src, src.getPageIndices());
+    copied.forEach((p) => merged.addPage(p));
+  }
+  return await merged.save();
+}
+
+export async function splitPdf(
+  bytes: Uint8Array,
+  mode: 'all' | 'ranges',
+  rangesText = ''
+): Promise<{ files: Array<{ name: string; bytes: Uint8Array }>; zipBlob: Blob }> {
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const total = src.getPageCount();
+  const zip = new JSZip();
+  const files: Array<{ name: string; bytes: Uint8Array }> = [];
+
+  if (mode === 'all') {
+    for (let i = 0; i < total; i++) {
+      const out = await PDFDocument.create();
+      const [page] = await out.copyPages(src, [i]);
+      out.addPage(page);
+      const outBytes = await out.save();
+      const name = `page-${i + 1}.pdf`;
+      files.push({ name, bytes: outBytes });
+      zip.file(name, outBytes);
+    }
+  } else {
+    const groups = rangesText
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let idx = 1;
+    for (const grp of groups) {
+      const indices = parsePageRange(grp, total);
+      if (indices.length === 0) continue;
+      const out = await PDFDocument.create();
+      const copied = await out.copyPages(src, indices);
+      copied.forEach((p) => out.addPage(p));
+      const outBytes = await out.save();
+      const name = `split-${idx++}-pages-${grp.replace(/\s+/g, '')}.pdf`;
+      files.push({ name, bytes: outBytes });
+      zip.file(name, outBytes);
+    }
+  }
+
+  const zipBlob = await zip.generateAsync({ type: 'blob' });
+  return { files, zipBlob };
+}
+
+export async function transformPdfPages(
+  bytes: Uint8Array,
+  orderedPages: Array<{ originalIndex: number; rotationDelta: number }>
+): Promise<Uint8Array> {
+  const src = await PDFDocument.load(bytes, { ignoreEncryption: true });
+  const out = await PDFDocument.create();
+  const copied = await out.copyPages(
+    src,
+    orderedPages.map((p) => p.originalIndex)
+  );
+  copied.forEach((page, i) => {
+    const rot = orderedPages[i].rotationDelta;
+    if (rot !== 0) {
+      page.setRotation(degrees((page.getRotation().angle + rot) % 360));
+    }
+    out.addPage(page);
+  });
+  return await out.save();
+}
+
+export async function compressPdf(
+  bytes: Uint8Array,
+  level: 'lossless' | 'balanced' | 'maximum'
+): Promise<Uint8Array> {
+  if (level === 'lossless') {
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    return await doc.save({ useObjectStreams: true, addDefaultPage: false });
+  }
+
+  const scale = level === 'balanced' ? 1.35 : 0.95;
+  const quality = level === 'balanced' ? 0.72 : 0.48;
+
+  const pdf = await loadPdfJsDocument(bytes);
+  const out = await PDFDocument.create();
+
+  for (let p = 1; p <= pdf.numPages; p++) {
+    const page = await pdf.getPage(p);
+    const origViewport = page.getViewport({ scale: 1 });
+    const canvas = document.createElement('canvas');
+    await renderPdfPageToCanvas(page, canvas, scale);
+    const jpgDataUrl = canvas.toDataURL('image/jpeg', quality);
+    const jpgBytes = await fetch(jpgDataUrl).then((r) => r.arrayBuffer());
+    const img = await out.embedJpg(jpgBytes);
+    const outPage = out.addPage([origViewport.width, origViewport.height]);
+    outPage.drawImage(img, {
+      x: 0,
+      y: 0,
+      width: origViewport.width,
+      height: origViewport.height,
+    });
+  }
+
+  return await out.save({ useObjectStreams: true });
+}
+
+/* -------------------------------------------------------------------------- */
+/*  8. SECURITY (PROTECT / UNLOCK)                                            */
+/* -------------------------------------------------------------------------- */
+export async function protectPdfWithPassword(
+  bytes: Uint8Array,
+  userPassword: string,
+  ownerPassword?: string,
+  permissions?: { printing?: boolean; copying?: boolean; modifying?: boolean }
+): Promise<Uint8Array> {
+  const doc = await CantooPDFDocument.load(bytes, { ignoreEncryption: true });
+  doc.encrypt({
+    userPassword,
+    ownerPassword: ownerPassword || userPassword,
+    algorithm: 'AES-256',
+    permissions: {
+      printing: permissions?.printing === false ? false : 'highResolution',
+      copying: permissions?.copying !== false,
+      modifying: permissions?.modifying !== false,
+      annotating: permissions?.modifying !== false,
+      fillingForms: true,
+      contentAccessibility: true,
+      documentAssembly: permissions?.modifying !== false,
+    },
+  });
+  return await doc.save();
+}
+
+export async function unlockPdfWithPassword(
+  bytes: Uint8Array,
+  password: string
+): Promise<Uint8Array> {
+  try {
+    const doc = await CantooPDFDocument.load(bytes, { password });
+    // Copy into fresh unencrypted document
+    const clean = await CantooPDFDocument.create();
+    const copied = await clean.copyPages(doc, doc.getPageIndices());
+    copied.forEach((p) => clean.addPage(p));
+    return await clean.save();
+  } catch {
+    // Fallback via pdfjs-dist if cipher variant isn't directly supported
+    const pdf = await loadPdfJsDocument(bytes, password);
+    const out = await PDFDocument.create();
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const vp1 = page.getViewport({ scale: 1 });
+      const canvas = document.createElement('canvas');
+      await renderPdfPageToCanvas(page, canvas, 2);
+      const pngBytes = await fetch(canvas.toDataURL('image/png')).then((r) => r.arrayBuffer());
+      const img = await out.embedPng(pngBytes);
+      const outPage = out.addPage([vp1.width, vp1.height]);
+      outPage.drawImage(img, { x: 0, y: 0, width: vp1.width, height: vp1.height });
+    }
+    return await out.save();
+  }
+}

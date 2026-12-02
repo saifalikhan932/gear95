@@ -1,0 +1,2153 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  Bold,
+  Circle,
+  Crop,
+  Download,
+  Eraser,
+  EyeOff,
+  FileText,
+  Hash,
+  Highlighter,
+  ImagePlus,
+  Italic,
+  Layers,
+  Loader2,
+  Minus,
+  Moon,
+  MousePointer2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pen,
+  PenTool,
+  Plus,
+  Redo2,
+  RotateCcw,
+  RotateCw,
+  Square,
+  Stamp,
+  Sun,
+  Trash2,
+  Type,
+  Undo2,
+  ArrowUp,
+  ArrowDown,
+  Check,
+} from 'lucide-react';
+import * as pdfjsLib from 'pdfjs-dist';
+import { Gear95Mark } from './BrandLogo';
+import { SignatureModal } from './SignatureModal';
+import {
+  downloadBytes,
+  loadPdfJsDocument,
+  renderPdfPageToCanvas,
+} from '../utils/pdfWorker';
+import { extractEditableTextSpans } from '../utils/textDetection';
+import { exportEditedPdf } from '../utils/pdfExport';
+import type {
+  CropRect,
+  DetectedTextSpan,
+  EditorObject,
+  EditorPageState,
+  EditorSnapshot,
+  EditorTab,
+  EditorToolMode,
+  PdfStandardFont,
+  TextEditPatch,
+} from '../types/pdf';
+
+interface PdfEditorWorkspaceProps {
+  pdfBytes: Uint8Array;
+  fileName: string;
+  initialTab?: EditorTab;
+  initialMode?: EditorToolMode;
+  darkMode: boolean;
+  onToggleDarkMode: () => void;
+  onExit: () => void;
+}
+
+const DEFAULT_SNAPSHOT: EditorSnapshot = {
+  pages: [],
+  textPatches: {},
+  objects: [],
+  watermark: {
+    enabled: false,
+    text: 'CONFIDENTIAL',
+    fontSize: 48,
+    color: '#2563EB',
+    opacity: 0.22,
+    rotation: 45,
+  },
+  pageNumbers: {
+    enabled: false,
+    position: 'bottom-center',
+    startFrom: 1,
+    format: 'page-of-total',
+    fontSize: 11,
+    color: '#475569',
+  },
+};
+
+function samplePerimeterBgColor(
+  canvas: HTMLCanvasElement,
+  nx: number,
+  ny: number,
+  nw: number,
+  nh: number
+): string {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return '#ffffff';
+  const cw = canvas.width;
+  const ch = canvas.height;
+  const x = Math.max(0, Math.floor(nx * cw));
+  const y = Math.max(0, Math.floor(ny * ch));
+  const w = Math.max(2, Math.floor(nw * cw));
+  const h = Math.max(2, Math.floor(nh * ch));
+
+  const samples: Array<[number, number, number]> = [];
+  const samplePoint = (px: number, py: number) => {
+    const sx = Math.max(0, Math.min(cw - 1, px));
+    const sy = Math.max(0, Math.min(ch - 1, py));
+    const d = ctx.getImageData(sx, sy, 1, 1).data;
+    samples.push([d[0], d[1], d[2]]);
+  };
+
+  for (let i = 0; i <= 6; i++) {
+    const tx = x + Math.floor((w * i) / 6);
+    const ty = y + Math.floor((h * i) / 6);
+    samplePoint(tx, y - 3);
+    samplePoint(tx, y + h + 3);
+    samplePoint(x - 3, ty);
+    samplePoint(x + w + 3, ty);
+  }
+
+  const med = (idx: 0 | 1 | 2) => {
+    const arr = samples.map((s) => s[idx]).sort((a, b) => a - b);
+    return arr[Math.floor(arr.length / 2)] ?? 255;
+  };
+
+  return (
+    '#' +
+    [med(0), med(1), med(2)]
+      .map((n) => n.toString(16).padStart(2, '0'))
+      .join('')
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  THUMBNAIL ITEM                                                            */
+/* -------------------------------------------------------------------------- */
+const PageThumbnail: React.FC<{
+  pdfDoc: pdfjsLib.PDFDocumentProxy;
+  pageState: EditorPageState;
+  displayIndex: number;
+  totalPages: number;
+  isActive: boolean;
+  onSelect: () => void;
+  onRotate: () => void;
+  onDelete: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+}> = ({
+  pdfDoc,
+  pageState,
+  displayIndex,
+  totalPages,
+  isActive,
+  onSelect,
+  onRotate,
+  onDelete,
+  onMoveUp,
+  onMoveDown,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const page = await pdfDoc.getPage(pageState.originalPageIndex + 1);
+        if (cancelled || !canvasRef.current) return;
+        await renderPdfPageToCanvas(page, canvasRef.current, 0.24, pageState.rotationDelta);
+      } catch {
+        // ignore thumbnail render race
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta]);
+
+  return (
+    <div
+      onClick={onSelect}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') onSelect();
+      }}
+      className={`group relative cursor-pointer rounded-xl border p-2 transition-all ${
+        isActive
+          ? 'border-[#2563EB] bg-blue-50/70 ring-2 ring-blue-500/30 dark:border-blue-500 dark:bg-blue-950/40'
+          : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/80 dark:hover:border-slate-600'
+      }`}
+    >
+      <div className="flex justify-center overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-900">
+        <canvas ref={canvasRef} className="max-w-full object-contain" />
+      </div>
+
+      <div className="mt-1.5 flex items-center justify-between px-0.5">
+        <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+          Page {displayIndex + 1}
+        </span>
+
+        <div
+          className="flex items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            title="Move up"
+            disabled={displayIndex === 0}
+            onClick={onMoveUp}
+            className="rounded p-0.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700"
+          >
+            <ArrowUp className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="Move down"
+            disabled={displayIndex === totalPages - 1}
+            onClick={onMoveDown}
+            className="rounded p-0.5 text-slate-500 hover:bg-slate-200 disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-700"
+          >
+            <ArrowDown className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            title="Rotate 90°"
+            onClick={onRotate}
+            className="rounded p-0.5 text-slate-500 hover:bg-slate-200 dark:text-slate-400 dark:hover:bg-slate-700"
+          >
+            <RotateCw className="h-3 w-3" />
+          </button>
+          {totalPages > 1 && (
+            <button
+              type="button"
+              title="Delete page"
+              onClick={onDelete}
+              className="rounded p-0.5 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/60"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  EDITOR PAGE VIEW                                                          */
+/* -------------------------------------------------------------------------- */
+interface EditorPageViewProps {
+  pdfDoc: pdfjsLib.PDFDocumentProxy;
+  pageState: EditorPageState;
+  displayPageNum: number;
+  totalPages: number;
+  zoom: number;
+  toolMode: EditorToolMode;
+  activeColor: string;
+  activeFillColor: string;
+  activeStrokeWidth: number;
+  whiteoutAutoMatch: boolean;
+  snapshot: EditorSnapshot;
+  selectedObjectId: string | null;
+  activeSpanId: string | null;
+  onBecomeVisible: () => void;
+  onSelectSpan: (span: DetectedTextSpan) => void;
+  onUpdateTextPatch: (patch: TextEditPatch) => void;
+  onSelectObject: (id: string | null) => void;
+  onAddObject: (obj: EditorObject) => void;
+  onUpdateObject: (id: string, updates: Partial<EditorObject>, recordHistory?: boolean) => void;
+  onSetPageCrop: (crop: CropRect | undefined) => void;
+  registerPageRef: (el: HTMLDivElement | null) => void;
+}
+
+const EditorPageView: React.FC<EditorPageViewProps> = ({
+  pdfDoc,
+  pageState,
+  displayPageNum,
+  totalPages,
+  zoom,
+  toolMode,
+  activeColor,
+  activeFillColor,
+  activeStrokeWidth,
+  whiteoutAutoMatch,
+  snapshot,
+  selectedObjectId,
+  activeSpanId,
+  onBecomeVisible,
+  onSelectSpan,
+  onUpdateTextPatch,
+  onSelectObject,
+  onAddObject,
+  onUpdateObject,
+  onSetPageCrop,
+  registerPageRef,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLDivElement>(null);
+  const [pageSize, setPageSize] = useState({ width: 612, height: 792 });
+  const [detectedSpans, setDetectedSpans] = useState<DetectedTextSpan[]>([]);
+
+  // Drawing / Dragging draft state
+  const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
+    null
+  );
+  const [draftLine, setDraftLine] = useState<{ x1: number; y1: number; x2: number; y2: number } | null>(
+    null
+  );
+  const [draftPoints, setDraftPoints] = useState<Array<{ x: number; y: number }>>([]);
+  const dragStartRef = useRef<{ nx: number; ny: number } | null>(null);
+
+  // Moving/resizing placed objects
+  const objInteractionRef = useRef<{
+    id: string;
+    kind: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    origNx: number;
+    origNy: number;
+    origNw: number;
+    origNh: number;
+  } | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const page = await pdfDoc.getPage(pageState.originalPageIndex + 1);
+        if (cancelled || !canvasRef.current) return;
+        const vp = await renderPdfPageToCanvas(
+          page,
+          canvasRef.current,
+          zoom,
+          pageState.rotationDelta
+        );
+        if (cancelled) return;
+        setPageSize({ width: vp.width, height: vp.height });
+
+        const spans = await extractEditableTextSpans(
+          page,
+          pageState.originalPageIndex,
+          canvasRef.current,
+          vp
+        );
+        if (!cancelled) {
+          setDetectedSpans(spans);
+        }
+      } catch (err) {
+        console.error('Page render error:', err);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, zoom]);
+
+  const getNormCoords = (clientX: number, clientY: number) => {
+    const el = overlayRef.current;
+    if (!el) return { nx: 0, ny: 0 };
+    const rect = el.getBoundingClientRect();
+    return {
+      nx: Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width))),
+      ny: Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(1, rect.height))),
+    };
+  };
+
+  const handleOverlayPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    onBecomeVisible();
+    if (e.target !== overlayRef.current) return;
+
+    onSelectObject(null);
+    const { nx, ny } = getNormCoords(e.clientX, e.clientY);
+
+    if (toolMode === 'add-text') {
+      const id = `obj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const newObj: EditorObject = {
+        id,
+        type: 'text',
+        pageIndex: pageState.originalPageIndex,
+        nx: Math.min(0.75, nx),
+        ny: Math.min(0.9, ny),
+        nw: 0.28,
+        nh: 0.05,
+        text: 'New text',
+        fontSizePts: 14,
+        fontFamily: 'helvetica',
+        isBold: false,
+        isItalic: false,
+        color: activeColor,
+      };
+      onAddObject(newObj);
+      onSelectObject(id);
+      return;
+    }
+
+    if (
+      toolMode === 'draw' ||
+      toolMode === 'highlight' ||
+      toolMode === 'rect' ||
+      toolMode === 'circle' ||
+      toolMode === 'line' ||
+      toolMode === 'whiteout' ||
+      toolMode === 'redact' ||
+      toolMode === 'crop'
+    ) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      dragStartRef.current = { nx, ny };
+      if (toolMode === 'draw') {
+        setDraftPoints([{ x: nx, y: ny }]);
+      } else if (toolMode === 'line') {
+        setDraftLine({ x1: nx, y1: ny, x2: nx, y2: ny });
+      } else {
+        setDraftRect({ x: nx, y: ny, w: 0, h: 0 });
+      }
+    }
+  };
+
+  const handleOverlayPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Handle dragging/resizing an existing object
+    if (objInteractionRef.current) {
+      const inter = objInteractionRef.current;
+      const { nx, ny } = getNormCoords(e.clientX, e.clientY);
+      const dx = nx - inter.startX;
+      const dy = ny - inter.startY;
+      if (inter.kind === 'move') {
+        onUpdateObject(
+          inter.id,
+          {
+            nx: Math.max(0, Math.min(1 - inter.origNw, inter.origNx + dx)),
+            ny: Math.max(0, Math.min(1 - inter.origNh, inter.origNy + dy)),
+          },
+          false
+        );
+      } else {
+        onUpdateObject(
+          inter.id,
+          {
+            nw: Math.max(0.03, Math.min(1 - inter.origNx, inter.origNw + dx)),
+            nh: Math.max(0.02, Math.min(1 - inter.origNy, inter.origNh + dy)),
+          },
+          false
+        );
+      }
+      return;
+    }
+
+    if (!dragStartRef.current) return;
+    const { nx, ny } = getNormCoords(e.clientX, e.clientY);
+    const start = dragStartRef.current;
+
+    if (toolMode === 'draw') {
+      setDraftPoints((prev) => [...prev, { x: nx, y: ny }]);
+    } else if (toolMode === 'line') {
+      setDraftLine({ x1: start.nx, y1: start.ny, x2: nx, y2: ny });
+    } else {
+      setDraftRect({
+        x: Math.min(start.nx, nx),
+        y: Math.min(start.ny, ny),
+        w: Math.abs(nx - start.nx),
+        h: Math.abs(ny - start.ny),
+      });
+    }
+  };
+
+  const handleOverlayPointerUp = () => {
+    if (objInteractionRef.current) {
+      objInteractionRef.current = null;
+      return;
+    }
+
+    if (!dragStartRef.current) return;
+    dragStartRef.current = null;
+
+    if (toolMode === 'draw' && draftPoints.length > 1) {
+      const xs = draftPoints.map((p) => p.x);
+      const ys = draftPoints.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const minY = Math.min(...ys);
+      const maxX = Math.max(...xs);
+      const maxY = Math.max(...ys);
+
+      onAddObject({
+        id: `obj-${Date.now()}`,
+        type: 'draw',
+        pageIndex: pageState.originalPageIndex,
+        nx: minX,
+        ny: minY,
+        nw: Math.max(0.01, maxX - minX),
+        nh: Math.max(0.01, maxY - minY),
+        points: draftPoints,
+        color: activeColor,
+        strokeWidth: activeStrokeWidth,
+      });
+      setDraftPoints([]);
+      return;
+    }
+
+    if (toolMode === 'line' && draftLine) {
+      const len = Math.hypot(draftLine.x2 - draftLine.x1, draftLine.y2 - draftLine.y1);
+      if (len > 0.01) {
+        onAddObject({
+          id: `obj-${Date.now()}`,
+          type: 'line',
+          pageIndex: pageState.originalPageIndex,
+          nx: Math.min(draftLine.x1, draftLine.x2),
+          ny: Math.min(draftLine.y1, draftLine.y2),
+          nw: Math.abs(draftLine.x2 - draftLine.x1),
+          nh: Math.abs(draftLine.y2 - draftLine.y1),
+          x1: draftLine.x1,
+          y1: draftLine.y1,
+          x2: draftLine.x2,
+          y2: draftLine.y2,
+          color: activeColor,
+          strokeWidth: activeStrokeWidth,
+        });
+      }
+      setDraftLine(null);
+      return;
+    }
+
+    if (draftRect && draftRect.w > 0.01 && draftRect.h > 0.008) {
+      if (toolMode === 'crop') {
+        onSetPageCrop({
+          left: Math.min(0.45, draftRect.x),
+          top: Math.min(0.45, draftRect.y),
+          right: Math.min(0.45, Math.max(0, 1 - (draftRect.x + draftRect.w))),
+          bottom: Math.min(0.45, Math.max(0, 1 - (draftRect.y + draftRect.h))),
+        });
+        setDraftRect(null);
+        return;
+      }
+
+      let fillColor = activeFillColor;
+      if (toolMode === 'whiteout') {
+        fillColor =
+          whiteoutAutoMatch && canvasRef.current
+            ? samplePerimeterBgColor(
+                canvasRef.current,
+                draftRect.x,
+                draftRect.y,
+                draftRect.w,
+                draftRect.h
+              )
+            : '#ffffff';
+      } else if (toolMode === 'highlight') {
+        fillColor = activeColor === '#2563EB' || activeColor === '#0F172A' ? '#FDE047' : activeColor;
+      }
+
+      const id = `obj-${Date.now()}`;
+      onAddObject({
+        id,
+        type: toolMode as EditorObject['type'],
+        pageIndex: pageState.originalPageIndex,
+        nx: draftRect.x,
+        ny: draftRect.y,
+        nw: draftRect.w,
+        nh: draftRect.h,
+        color: activeColor,
+        fillColor,
+        strokeWidth: activeStrokeWidth,
+        opacity: toolMode === 'highlight' ? 0.38 : 1,
+      });
+      onSelectObject(id);
+    }
+
+    setDraftRect(null);
+    setDraftPoints([]);
+    setDraftLine(null);
+  };
+
+  const pageObjects = snapshot.objects.filter(
+    (o) => o.pageIndex === pageState.originalPageIndex
+  );
+
+  const cursorClass =
+    toolMode === 'edit-text'
+      ? 'cursor-text'
+      : toolMode === 'select'
+        ? 'cursor-default'
+        : 'cursor-crosshair';
+
+  return (
+    <div
+      ref={registerPageRef}
+      onClick={onBecomeVisible}
+      className="relative mx-auto my-5 overflow-hidden rounded-lg bg-white shadow-xl ring-1 ring-slate-300/80 dark:ring-slate-700"
+      style={{ width: pageSize.width, height: pageSize.height }}
+    >
+      {/* Underlying PDF Canvas */}
+      <canvas ref={canvasRef} className="block" />
+
+      {/* Patched / Inline Editable Text Layer */}
+      <div className="pointer-events-none absolute inset-0">
+        {detectedSpans.map((span) => {
+          const patch = snapshot.textPatches[span.id];
+          const isEditingThis = toolMode === 'edit-text' && activeSpanId === span.id;
+          const isModified = Boolean(patch);
+          const displayText = patch ? patch.newText : span.str;
+          const bgColor = patch ? patch.bgColor : span.bgColor;
+          const textColor = patch ? patch.textColor : span.textColor;
+          const fontSizePx = (patch ? patch.fontSizePts : span.fontSizePts) * zoom;
+          const fontFamily = patch ? patch.fontFamily : span.fontFamily;
+          const isBold = patch ? patch.isBold : span.isBold;
+          const isItalic = patch ? patch.isItalic : span.isItalic;
+
+          const cssFontFamily =
+            fontFamily === 'times'
+              ? 'Georgia, "Times New Roman", serif'
+              : fontFamily === 'courier'
+                ? '"Courier New", monospace'
+                : 'Helvetica, Arial, sans-serif';
+
+          const showAsClickable = toolMode === 'edit-text';
+
+          if (!isModified && !showAsClickable && !isEditingThis) {
+            return null;
+          }
+
+          return (
+            <div
+              key={span.id}
+              onClick={(e) => {
+                if (toolMode !== 'edit-text') return;
+                e.stopPropagation();
+                onBecomeVisible();
+                onSelectObject(null);
+                onSelectSpan(span);
+              }}
+              style={{
+                left: `${span.nx * 100}%`,
+                top: `${span.ny * 100}%`,
+                minWidth: `${span.nw * 100}%`,
+                height: `${span.nh * 100}%`,
+                backgroundColor: isModified || isEditingThis ? bgColor : 'transparent',
+              }}
+              className={`absolute flex items-center ${
+                showAsClickable ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
+              } ${
+                isEditingThis
+                  ? 'z-30 rounded ring-2 ring-[#2563EB] shadow-md'
+                  : showAsClickable
+                    ? 'rounded hover:bg-blue-500/10 hover:ring-1 hover:ring-blue-500/60'
+                    : ''
+              }`}
+            >
+              {isEditingThis ? (
+                <input
+                  type="text"
+                  autoFocus
+                  value={patch ? patch.newText : span.str}
+                  onChange={(e) => {
+                    const base: TextEditPatch = patch ?? {
+                      id: span.id,
+                      spanId: span.id,
+                      pageIndex: span.pageIndex,
+                      nx: span.nx,
+                      ny: span.ny,
+                      nw: span.nw,
+                      nh: span.nh,
+                      originalText: span.str,
+                      newText: span.str,
+                      fontSizePts: span.fontSizePts,
+                      fontFamily: span.fontFamily,
+                      isBold: span.isBold,
+                      isItalic: span.isItalic,
+                      textColor: span.textColor,
+                      bgColor: span.bgColor,
+                      deleted: false,
+                    };
+                    onUpdateTextPatch({
+                      ...base,
+                      newText: e.target.value,
+                      deleted: e.target.value.trim().length === 0,
+                    });
+                  }}
+                  style={{
+                    fontFamily: cssFontFamily,
+                    fontSize: `${Math.max(8, fontSizePx)}px`,
+                    fontWeight: isBold ? 700 : 400,
+                    fontStyle: isItalic ? 'italic' : 'normal',
+                    color: textColor,
+                    backgroundColor: bgColor,
+                    width: `${Math.max(span.nw * pageSize.width + 40, (patch?.newText.length ?? span.str.length) * fontSizePx * 0.62)}px`,
+                  }}
+                  className="h-full border-none px-0.5 leading-none outline-none"
+                />
+              ) : isModified && !patch?.deleted ? (
+                <span
+                  style={{
+                    fontFamily: cssFontFamily,
+                    fontSize: `${Math.max(8, fontSizePx)}px`,
+                    fontWeight: isBold ? 700 : 400,
+                    fontStyle: isItalic ? 'italic' : 'normal',
+                    color: textColor,
+                    whiteSpace: 'pre',
+                  }}
+                  className="leading-none"
+                >
+                  {displayText}
+                </span>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Main Interactive Overlay for Drawing, Shapes, Text, Signatures, Images */}
+      <div
+        ref={overlayRef}
+        onPointerDown={handleOverlayPointerDown}
+        onPointerMove={handleOverlayPointerMove}
+        onPointerUp={handleOverlayPointerUp}
+        className={`absolute inset-0 ${
+          toolMode === 'edit-text' ? 'pointer-events-none' : 'pointer-events-auto'
+        } ${cursorClass}`}
+      >
+        {/* Existing Vector Freehand & Line SVG layer */}
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full"
+        >
+          {pageObjects
+            .filter((o) => o.type === 'draw' && o.points && o.points.length > 1)
+            .map((o) => (
+              <polyline
+                key={o.id}
+                fill="none"
+                stroke={o.color || '#2563EB'}
+                strokeWidth={(o.strokeWidth || 2.5) * 0.25}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={o.points!.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
+              />
+            ))}
+
+          {pageObjects
+            .filter((o) => o.type === 'line' && o.x1 !== undefined)
+            .map((o) => (
+              <line
+                key={o.id}
+                x1={(o.x1 || 0) * 100}
+                y1={(o.y1 || 0) * 100}
+                x2={(o.x2 || 0) * 100}
+                y2={(o.y2 || 0) * 100}
+                stroke={o.color || '#2563EB'}
+                strokeWidth={(o.strokeWidth || 2.5) * 0.25}
+                strokeLinecap="round"
+              />
+            ))}
+
+          {/* Live drafts */}
+          {draftPoints.length > 1 && (
+            <polyline
+              fill="none"
+              stroke={activeColor}
+              strokeWidth={activeStrokeWidth * 0.25}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={draftPoints.map((p) => `${p.x * 100},${p.y * 100}`).join(' ')}
+            />
+          )}
+          {draftLine && (
+            <line
+              x1={draftLine.x1 * 100}
+              y1={draftLine.y1 * 100}
+              x2={draftLine.x2 * 100}
+              y2={draftLine.y2 * 100}
+              stroke={activeColor}
+              strokeWidth={activeStrokeWidth * 0.25}
+              strokeLinecap="round"
+            />
+          )}
+        </svg>
+
+        {/* Box / Text / Image / Highlight / Whiteout / Redact Objects */}
+        {pageObjects
+          .filter((o) => o.type !== 'draw' && o.type !== 'line')
+          .map((obj) => {
+            const isSelected = selectedObjectId === obj.id;
+            return (
+              <div
+                key={obj.id}
+                onPointerDown={(e) => {
+                  if (toolMode !== 'select' && toolMode !== 'add-text') return;
+                  e.stopPropagation();
+                  onSelectObject(obj.id);
+                  const { nx, ny } = getNormCoords(e.clientX, e.clientY);
+                  objInteractionRef.current = {
+                    id: obj.id,
+                    kind: 'move',
+                    startX: nx,
+                    startY: ny,
+                    origNx: obj.nx,
+                    origNy: obj.ny,
+                    origNw: obj.nw,
+                    origNh: obj.nh,
+                  };
+                }}
+                style={{
+                  left: `${obj.nx * 100}%`,
+                  top: `${obj.ny * 100}%`,
+                  width: `${obj.nw * 100}%`,
+                  height: `${obj.nh * 100}%`,
+                }}
+                className={`pointer-events-auto absolute ${
+                  toolMode === 'select' ? 'cursor-move' : ''
+                } ${isSelected ? 'z-30 ring-2 ring-[#2563EB]' : 'z-10'}`}
+              >
+                {obj.type === 'whiteout' && (
+                  <div
+                    className="h-full w-full"
+                    style={{ backgroundColor: obj.fillColor || '#ffffff' }}
+                  />
+                )}
+                {obj.type === 'redact' && <div className="h-full w-full bg-black" />}
+                {obj.type === 'highlight' && (
+                  <div
+                    className="h-full w-full"
+                    style={{
+                      backgroundColor: obj.fillColor || '#FDE047',
+                      opacity: obj.opacity ?? 0.38,
+                    }}
+                  />
+                )}
+                {obj.type === 'rect' && (
+                  <div
+                    className="h-full w-full"
+                    style={{
+                      border: `${obj.strokeWidth ?? 2}px solid ${obj.color || '#2563EB'}`,
+                      backgroundColor:
+                        obj.fillColor && obj.fillColor !== 'transparent'
+                          ? obj.fillColor
+                          : 'transparent',
+                      opacity:
+                        obj.fillColor && obj.fillColor !== 'transparent' ? 0.85 : 1,
+                    }}
+                  />
+                )}
+                {obj.type === 'circle' && (
+                  <div
+                    className="h-full w-full rounded-full"
+                    style={{
+                      border: `${obj.strokeWidth ?? 2}px solid ${obj.color || '#2563EB'}`,
+                      backgroundColor:
+                        obj.fillColor && obj.fillColor !== 'transparent'
+                          ? obj.fillColor
+                          : 'transparent',
+                    }}
+                  />
+                )}
+                {obj.type === 'image' && obj.imageDataUrl && (
+                  <img
+                    src={obj.imageDataUrl}
+                    alt="Inserted PDF object"
+                    draggable={false}
+                    className="h-full w-full object-contain select-none"
+                  />
+                )}
+                {obj.type === 'text' && (
+                  <textarea
+                    value={obj.text || ''}
+                    onChange={(e) => onUpdateObject(obj.id, { text: e.target.value }, false)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectObject(obj.id);
+                    }}
+                    style={{
+                      fontFamily:
+                        obj.fontFamily === 'times'
+                          ? 'Georgia, serif'
+                          : obj.fontFamily === 'courier'
+                            ? 'monospace'
+                            : 'Helvetica, Arial, sans-serif',
+                      fontSize: `${(obj.fontSizePts || 14) * zoom}px`,
+                      fontWeight: obj.isBold ? 700 : 400,
+                      fontStyle: obj.isItalic ? 'italic' : 'normal',
+                      color: obj.color || '#111827',
+                    }}
+                    className="h-full w-full resize-none bg-transparent p-0.5 leading-tight outline-none"
+                  />
+                )}
+
+                {isSelected && (
+                  <div
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      const { nx, ny } = getNormCoords(e.clientX, e.clientY);
+                      objInteractionRef.current = {
+                        id: obj.id,
+                        kind: 'resize',
+                        startX: nx,
+                        startY: ny,
+                        origNx: obj.nx,
+                        origNy: obj.ny,
+                        origNw: obj.nw,
+                        origNh: obj.nh,
+                      };
+                    }}
+                    className="absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-sm border border-white bg-[#2563EB] shadow"
+                  />
+                )}
+              </div>
+            );
+          })}
+
+        {/* Live Dragging Rect Preview */}
+        {draftRect && (
+          <div
+            style={{
+              left: `${draftRect.x * 100}%`,
+              top: `${draftRect.y * 100}%`,
+              width: `${draftRect.w * 100}%`,
+              height: `${draftRect.h * 100}%`,
+            }}
+            className={`pointer-events-none absolute border-2 border-dashed ${
+              toolMode === 'redact'
+                ? 'border-black bg-black/75'
+                : toolMode === 'crop'
+                  ? 'border-blue-600 bg-blue-500/10'
+                  : 'border-[#2563EB] bg-blue-500/15'
+            }`}
+          />
+        )}
+
+        {/* Active Page Crop Preview */}
+        {pageState.crop && (
+          <div
+            style={{
+              left: `${pageState.crop.left * 100}%`,
+              top: `${pageState.crop.top * 100}%`,
+              right: `${pageState.crop.right * 100}%`,
+              bottom: `${pageState.crop.bottom * 100}%`,
+            }}
+            className="pointer-events-none absolute border-2 border-dashed border-emerald-500 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)]"
+          />
+        )}
+      </div>
+
+      {/* Live Watermark WYSIWYG Preview */}
+      {snapshot.watermark.enabled && snapshot.watermark.text.trim() && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+          <span
+            style={{
+              fontSize: `${snapshot.watermark.fontSize * zoom}px`,
+              color: snapshot.watermark.color,
+              opacity: snapshot.watermark.opacity,
+              transform: `rotate(${-snapshot.watermark.rotation}deg)`,
+            }}
+            className="font-display font-extrabold whitespace-nowrap select-none"
+          >
+            {snapshot.watermark.text}
+          </span>
+        </div>
+      )}
+
+      {/* Live Page Numbers WYSIWYG Preview */}
+      {snapshot.pageNumbers.enabled && (
+        <div
+          style={{
+            fontSize: `${snapshot.pageNumbers.fontSize * zoom}px`,
+            color: snapshot.pageNumbers.color,
+          }}
+          className={`pointer-events-none absolute font-medium select-none ${
+            snapshot.pageNumbers.position === 'bottom-center'
+              ? 'bottom-3 left-1/2 -translate-x-1/2'
+              : snapshot.pageNumbers.position === 'bottom-left'
+                ? 'bottom-3 left-5'
+                : snapshot.pageNumbers.position === 'bottom-right'
+                  ? 'bottom-3 right-5'
+                  : snapshot.pageNumbers.position === 'top-center'
+                    ? 'top-3 left-1/2 -translate-x-1/2'
+                    : 'top-3 right-5'
+          }`}
+        >
+          {snapshot.pageNumbers.format === 'page-of-total'
+            ? `Page ${displayPageNum + snapshot.pageNumbers.startFrom - 1} of ${
+                totalPages + snapshot.pageNumbers.startFrom - 1
+              }`
+            : `${displayPageNum + snapshot.pageNumbers.startFrom - 1}`}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/*  MAIN FULL-SCREEN WORKSPACE                                                */
+/* -------------------------------------------------------------------------- */
+export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
+  pdfBytes,
+  fileName,
+  initialTab = 'edit',
+  initialMode = 'edit-text',
+  darkMode,
+  onToggleDarkMode,
+  onExit,
+}) => {
+  const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
+  const [loadingDoc, setLoadingDoc] = useState(true);
+  const [docError, setDocError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<EditorTab>(initialTab);
+  const [toolMode, setToolMode] = useState<EditorToolMode>(initialMode);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [zoom, setZoom] = useState(1.1);
+  const [activePageIndex, setActivePageIndex] = useState(0);
+
+  // Active tool style controls
+  const [activeColor, setActiveColor] = useState('#2563EB');
+  const [activeFillColor, setActiveFillColor] = useState('transparent');
+  const [activeStrokeWidth, setActiveStrokeWidth] = useState(2.5);
+  const [whiteoutAutoMatch, setWhiteoutAutoMatch] = useState(true);
+
+  // Selection & Modals
+  const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
+  const [activeSpan, setActiveSpan] = useState<DetectedTextSpan | null>(null);
+  const [showSignatureModal, setShowSignatureModal] = useState(initialMode === 'signature');
+  const [showWatermarkPanel, setShowWatermarkPanel] = useState(false);
+  const [showPageNumPanel, setShowPageNumPanel] = useState(false);
+
+  const [exporting, setExporting] = useState(false);
+  const [downloadToast, setDownloadToast] = useState(false);
+
+  // Undo/Redo Snapshot History
+  const [history, setHistory] = useState<EditorSnapshot[]>([DEFAULT_SNAPSHOT]);
+  const [historyIdx, setHistoryIdx] = useState(0);
+
+  const snapshot = history[historyIdx] || DEFAULT_SNAPSHOT;
+  const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const imageInputRef = useRef<HTMLInputElement>(null);
+
+  const commitSnapshot = useCallback(
+    (updater: (prev: EditorSnapshot) => EditorSnapshot, pushHistory = true) => {
+      setHistory((prevHist) => {
+        const current = prevHist[historyIdx] || DEFAULT_SNAPSHOT;
+        const next = updater(current);
+        if (!pushHistory) {
+          const clone = [...prevHist];
+          clone[historyIdx] = next;
+          return clone;
+        }
+        const sliced = prevHist.slice(0, historyIdx + 1);
+        const updated = [...sliced, next].slice(-35);
+        setHistoryIdx(updated.length - 1);
+        return updated;
+      });
+    },
+    [historyIdx]
+  );
+
+  // Load PDF document via pdfjs-dist
+  useEffect(() => {
+    let cancelled = false;
+    setLoadingDoc(true);
+    setDocError(null);
+    loadPdfJsDocument(pdfBytes)
+      .then((doc) => {
+        if (cancelled) return;
+        setPdfDoc(doc);
+        const initialPages: EditorPageState[] = Array.from({ length: doc.numPages }, (_, i) => ({
+          id: `page-${i}`,
+          originalPageIndex: i,
+          rotationDelta: 0,
+        }));
+        const initSnap: EditorSnapshot = {
+          ...DEFAULT_SNAPSHOT,
+          pages: initialPages,
+        };
+        setHistory([initSnap]);
+        setHistoryIdx(0);
+        setLoadingDoc(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setDocError(err?.message || 'Unable to open this PDF file.');
+        setLoadingDoc(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfBytes]);
+
+  const canUndo = historyIdx > 0;
+  const canRedo = historyIdx < history.length - 1;
+
+  const handleUndo = useCallback(() => {
+    if (canUndo) {
+      setHistoryIdx((i) => i - 1);
+      setSelectedObjectId(null);
+    }
+  }, [canUndo]);
+
+  const handleRedo = useCallback(() => {
+    if (canRedo) {
+      setHistoryIdx((i) => i + 1);
+      setSelectedObjectId(null);
+    }
+  }, [canRedo]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const isTyping =
+        target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isTyping) {
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y' && !isTyping) {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && !isTyping && selectedObjectId) {
+        e.preventDefault();
+        commitSnapshot((prev) => ({
+          ...prev,
+          objects: prev.objects.filter((o) => o.id !== selectedObjectId),
+        }));
+        setSelectedObjectId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleUndo, handleRedo, selectedObjectId, commitSnapshot]);
+
+  const handleInsertImageFile = (file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result as string;
+      const img = new Image();
+      img.onload = () => {
+        const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+        const nw = 0.28;
+        const nh = Math.min(0.4, nw / Math.max(0.2, aspect));
+        const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
+        if (!targetPage) return;
+        const id = `obj-${Date.now()}`;
+        commitSnapshot((prev) => ({
+          ...prev,
+          objects: [
+            ...prev.objects,
+            {
+              id,
+              type: 'image',
+              pageIndex: targetPage.originalPageIndex,
+              nx: 0.35,
+              ny: 0.35,
+              nw,
+              nh,
+              imageDataUrl: dataUrl,
+            },
+          ],
+        }));
+        setToolMode('select');
+        setSelectedObjectId(id);
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleApplySignature = (dataUrl: string) => {
+    setShowSignatureModal(false);
+    const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
+    if (!targetPage) return;
+    const id = `sig-${Date.now()}`;
+    commitSnapshot((prev) => ({
+      ...prev,
+      objects: [
+        ...prev.objects,
+        {
+          id,
+          type: 'image',
+          pageIndex: targetPage.originalPageIndex,
+          nx: 0.32,
+          ny: 0.65,
+          nw: 0.28,
+          nh: 0.1,
+          imageDataUrl: dataUrl,
+        },
+      ],
+    }));
+    setToolMode('select');
+    setSelectedObjectId(id);
+  };
+
+  const handleDownloadPdf = async () => {
+    setExporting(true);
+    try {
+      const outBytes = await exportEditedPdf(pdfBytes, snapshot);
+      const outName = fileName.toLowerCase().endsWith('.pdf')
+        ? fileName.replace(/\.pdf$/i, '-gear95-edited.pdf')
+        : `${fileName}-gear95-edited.pdf`;
+      downloadBytes(outBytes, outName);
+      setDownloadToast(true);
+      setTimeout(() => setDownloadToast(false), 3200);
+    } catch (err) {
+      console.error('Export failed:', err);
+      alert('Failed to export PDF. Please check your edits and try again.');
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  const activePatch = activeSpan ? snapshot.textPatches[activeSpan.id] : undefined;
+  const selectedObject = selectedObjectId
+    ? snapshot.objects.find((o) => o.id === selectedObjectId)
+    : undefined;
+
+  const updateActivePatchStyle = (updates: Partial<TextEditPatch>) => {
+    if (!activeSpan) return;
+    const base: TextEditPatch = activePatch ?? {
+      id: activeSpan.id,
+      spanId: activeSpan.id,
+      pageIndex: activeSpan.pageIndex,
+      nx: activeSpan.nx,
+      ny: activeSpan.ny,
+      nw: activeSpan.nw,
+      nh: activeSpan.nh,
+      originalText: activeSpan.str,
+      newText: activeSpan.str,
+      fontSizePts: activeSpan.fontSizePts,
+      fontFamily: activeSpan.fontFamily,
+      isBold: activeSpan.isBold,
+      isItalic: activeSpan.isItalic,
+      textColor: activeSpan.textColor,
+      bgColor: activeSpan.bgColor,
+      deleted: false,
+    };
+    commitSnapshot((prev) => ({
+      ...prev,
+      textPatches: {
+        ...prev.textPatches,
+        [activeSpan.id]: { ...base, ...updates },
+      },
+    }));
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-slate-100 text-slate-900 dark:bg-[#0B1120] dark:text-slate-100">
+      {/* Hidden Image Upload Input */}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) handleInsertImageFile(f);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Top Editor Action Bar */}
+      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-3 sm:px-4 dark:border-slate-800 dark:bg-[#0F172A]">
+        <div className="flex items-center gap-2 sm:gap-3">
+          <button
+            type="button"
+            onClick={onExit}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Tools</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <Gear95Mark className="h-7 w-7" />
+            <div className="hidden flex-col sm:flex">
+              <span className="max-w-[200px] truncate text-xs font-bold text-slate-900 dark:text-white">
+                {fileName}
+              </span>
+              <span className="text-[10px] font-medium text-slate-400">
+                {snapshot.pages.length} {snapshot.pages.length === 1 ? 'page' : 'pages'} • Local Mode
+              </span>
+            </div>
+          </div>
+
+          <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block dark:bg-slate-700" />
+
+          {/* Undo / Redo */}
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={!canUndo}
+              title="Undo (Ctrl+Z)"
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Undo2 className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={handleRedo}
+              disabled={!canRedo}
+              title="Redo (Ctrl+Y)"
+              className="rounded-lg p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-35 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              <Redo2 className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Center Zoom Controls */}
+        <div className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-1.5 py-1 md:flex dark:border-slate-700 dark:bg-slate-800">
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+            title="Zoom Out"
+            className="rounded-lg p-1 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-700"
+          >
+            <Minus className="h-3.5 w-3.5" />
+          </button>
+          <select
+            value={zoom}
+            onChange={(e) => setZoom(Number(e.target.value))}
+            aria-label="Zoom level"
+            className="bg-transparent px-1.5 text-xs font-bold text-slate-700 outline-none dark:text-slate-200"
+          >
+            {[0.6, 0.8, 1.0, 1.1, 1.25, 1.5, 1.8].map((z) => (
+              <option key={z} value={z} className="dark:bg-slate-800">
+                {Math.round(z * 100)}%
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+            title="Zoom In"
+            className="rounded-lg p-1 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-700"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Right: Theme + Download */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen((s) => !s)}
+            title={sidebarOpen ? 'Hide Thumbnails' : 'Show Thumbnails'}
+            className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            {sidebarOpen ? (
+              <PanelLeftClose className="h-4 w-4" />
+            ) : (
+              <PanelLeftOpen className="h-4 w-4" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleDarkMode}
+            title="Toggle Light / Dark Mode"
+            className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+          >
+            {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={exporting || loadingDoc}
+            className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-50 sm:text-sm"
+          >
+            {exporting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Download className="h-4 w-4" />
+            )}
+            <span>Download PDF</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Tabbed PDFgear-style Toolbar */}
+      <div className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        {/* Tabs Row */}
+        <div className="flex items-center gap-1 border-b border-slate-100 px-4 pt-1.5 dark:border-slate-800">
+          {[
+            { id: 'edit' as const, label: 'Edit' },
+            { id: 'annotate' as const, label: 'Annotate' },
+            { id: 'insert' as const, label: 'Insert' },
+            { id: 'page' as const, label: 'Page' },
+            { id: 'security' as const, label: 'Security' },
+          ].map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={`rounded-t-lg border-b-2 px-4 py-1.5 text-xs font-bold transition-colors ${
+                activeTab === t.id
+                  ? 'border-[#2563EB] bg-blue-50/70 text-[#2563EB] dark:bg-blue-950/50 dark:text-blue-400'
+                  : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Tools Row */}
+        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2">
+          {/* Quick permanent Select button */}
+          <ToolbarBtn
+            active={toolMode === 'select'}
+            icon={MousePointer2}
+            label="Select"
+            onClick={() => setToolMode('select')}
+          />
+
+          {activeTab === 'edit' && (
+            <>
+              <ToolbarBtn
+                active={toolMode === 'edit-text'}
+                icon={FileText}
+                label="Edit Text (Inline)"
+                highlight
+                onClick={() => setToolMode('edit-text')}
+              />
+              <ToolbarBtn
+                active={toolMode === 'add-text'}
+                icon={Type}
+                label="Add Text"
+                onClick={() => setToolMode('add-text')}
+              />
+              <ToolbarBtn
+                active={toolMode === 'whiteout'}
+                icon={Eraser}
+                label="Whiteout / Bg Match"
+                onClick={() => setToolMode('whiteout')}
+              />
+              <ToolbarBtn
+                active={toolMode === 'signature'}
+                icon={PenTool}
+                label="Signature"
+                onClick={() => {
+                  setToolMode('signature');
+                  setShowSignatureModal(true);
+                }}
+              />
+              <ToolbarBtn
+                active={toolMode === 'image'}
+                icon={ImagePlus}
+                label="Insert Image"
+                onClick={() => imageInputRef.current?.click()}
+              />
+            </>
+          )}
+
+          {activeTab === 'annotate' && (
+            <>
+              <ToolbarBtn
+                active={toolMode === 'highlight'}
+                icon={Highlighter}
+                label="Highlight"
+                onClick={() => setToolMode('highlight')}
+              />
+              <ToolbarBtn
+                active={toolMode === 'draw'}
+                icon={Pen}
+                label="Draw / Pen"
+                onClick={() => setToolMode('draw')}
+              />
+              <ToolbarBtn
+                active={toolMode === 'rect'}
+                icon={Square}
+                label="Rectangle"
+                onClick={() => setToolMode('rect')}
+              />
+              <ToolbarBtn
+                active={toolMode === 'circle'}
+                icon={Circle}
+                label="Circle"
+                onClick={() => setToolMode('circle')}
+              />
+              <ToolbarBtn
+                active={toolMode === 'line'}
+                icon={Minus}
+                label="Line"
+                onClick={() => setToolMode('line')}
+              />
+            </>
+          )}
+
+          {activeTab === 'insert' && (
+            <>
+              <ToolbarBtn
+                active={toolMode === 'signature'}
+                icon={PenTool}
+                label="Signature"
+                onClick={() => {
+                  setToolMode('signature');
+                  setShowSignatureModal(true);
+                }}
+              />
+              <ToolbarBtn
+                active={toolMode === 'image'}
+                icon={ImagePlus}
+                label="Insert Image"
+                onClick={() => imageInputRef.current?.click()}
+              />
+              <ToolbarBtn
+                active={toolMode === 'add-text'}
+                icon={Type}
+                label="Add Text Box"
+                onClick={() => setToolMode('add-text')}
+              />
+            </>
+          )}
+
+          {activeTab === 'page' && (
+            <>
+              <ToolbarBtn
+                active={showWatermarkPanel}
+                icon={Stamp}
+                label="Watermark"
+                onClick={() => {
+                  setShowWatermarkPanel((s) => !s);
+                  setShowPageNumPanel(false);
+                }}
+              />
+              <ToolbarBtn
+                active={showPageNumPanel}
+                icon={Hash}
+                label="Page Numbers"
+                onClick={() => {
+                  setShowPageNumPanel((s) => !s);
+                  setShowWatermarkPanel(false);
+                }}
+              />
+              <ToolbarBtn
+                active={toolMode === 'crop'}
+                icon={Crop}
+                label="Crop Page"
+                onClick={() => setToolMode(toolMode === 'crop' ? 'select' : 'crop')}
+              />
+              {snapshot.pages[activePageIndex]?.crop && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    commitSnapshot((prev) => ({
+                      ...prev,
+                      pages: prev.pages.map((p, idx) =>
+                        idx === activePageIndex ? { ...p, crop: undefined } : p
+                      ),
+                    }))
+                  }
+                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Reset Crop
+                </button>
+              )}
+              <ToolbarBtn
+                active={false}
+                icon={RotateCcw}
+                label="Rotate Left"
+                onClick={() =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((p, idx) =>
+                      idx === activePageIndex
+                        ? { ...p, rotationDelta: (p.rotationDelta + 270) % 360 }
+                        : p
+                    ),
+                  }))
+                }
+              />
+              <ToolbarBtn
+                active={false}
+                icon={RotateCw}
+                label="Rotate Right"
+                onClick={() =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((p, idx) =>
+                      idx === activePageIndex
+                        ? { ...p, rotationDelta: (p.rotationDelta + 90) % 360 }
+                        : p
+                    ),
+                  }))
+                }
+              />
+            </>
+          )}
+
+          {activeTab === 'security' && (
+            <>
+              <ToolbarBtn
+                active={toolMode === 'redact'}
+                icon={EyeOff}
+                label="Redact Sensitive Info"
+                highlight
+                onClick={() => setToolMode('redact')}
+              />
+              <ToolbarBtn
+                active={toolMode === 'whiteout'}
+                icon={Eraser}
+                label="Whiteout / Bg Match"
+                onClick={() => setToolMode('whiteout')}
+              />
+            </>
+          )}
+
+          {/* Contextual Properties Strip */}
+          <div className="ml-auto flex flex-wrap items-center gap-2 border-l border-slate-200 pl-3 dark:border-slate-700">
+            {toolMode === 'edit-text' && activeSpan && (
+              <>
+                <span className="text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                  Inline Text:
+                </span>
+                <select
+                  value={activePatch?.fontFamily ?? activeSpan.fontFamily}
+                  onChange={(e) =>
+                    updateActivePatchStyle({ fontFamily: e.target.value as PdfStandardFont })
+                  }
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value="helvetica">Sans (Helvetica)</option>
+                  <option value="times">Serif (Times)</option>
+                  <option value="courier">Mono (Courier)</option>
+                </select>
+                <input
+                  type="number"
+                  min={6}
+                  max={72}
+                  value={Math.round(activePatch?.fontSizePts ?? activeSpan.fontSizePts)}
+                  onChange={(e) =>
+                    updateActivePatchStyle({ fontSizePts: Math.max(6, Number(e.target.value)) })
+                  }
+                  className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateActivePatchStyle({
+                      isBold: !(activePatch?.isBold ?? activeSpan.isBold),
+                    })
+                  }
+                  className={`rounded-lg p-1.5 ${
+                    (activePatch?.isBold ?? activeSpan.isBold)
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300'
+                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300'
+                  }`}
+                >
+                  <Bold className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateActivePatchStyle({
+                      isItalic: !(activePatch?.isItalic ?? activeSpan.isItalic),
+                    })
+                  }
+                  className={`rounded-lg p-1.5 ${
+                    (activePatch?.isItalic ?? activeSpan.isItalic)
+                      ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300'
+                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300'
+                  }`}
+                >
+                  <Italic className="h-3.5 w-3.5" />
+                </button>
+                <label className="flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Text
+                  <input
+                    type="color"
+                    value={activePatch?.textColor ?? activeSpan.textColor}
+                    onChange={(e) => updateActivePatchStyle({ textColor: e.target.value })}
+                    className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                  />
+                </label>
+                <label
+                  title="Auto-sampled surrounding background color"
+                  className="flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400"
+                >
+                  Bg Match
+                  <input
+                    type="color"
+                    value={activePatch?.bgColor ?? activeSpan.bgColor}
+                    onChange={(e) => updateActivePatchStyle({ bgColor: e.target.value })}
+                    className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => updateActivePatchStyle({ newText: '', deleted: true })}
+                  title="Delete text"
+                  className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-100 dark:bg-red-950/60 dark:text-red-400"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
+
+            {toolMode === 'edit-text' && !activeSpan && (
+              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Click any existing word or line on the PDF to edit inline with automatic background matching
+              </span>
+            )}
+
+            {toolMode === 'whiteout' && (
+              <label className="flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={whiteoutAutoMatch}
+                  onChange={(e) => setWhiteoutAutoMatch(e.target.checked)}
+                  className="rounded accent-[#2563EB]"
+                />
+                <span>Auto-Sample Background Color</span>
+              </label>
+            )}
+
+            {(toolMode === 'draw' ||
+              toolMode === 'highlight' ||
+              toolMode === 'rect' ||
+              toolMode === 'circle' ||
+              toolMode === 'line' ||
+              toolMode === 'add-text' ||
+              selectedObject) && (
+              <div className="flex items-center gap-2">
+                <label className="flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                  Color
+                  <input
+                    type="color"
+                    value={selectedObject?.color || activeColor}
+                    onChange={(e) => {
+                      setActiveColor(e.target.value);
+                      if (selectedObject) {
+                        commitSnapshot((prev) => ({
+                          ...prev,
+                          objects: prev.objects.map((o) =>
+                            o.id === selectedObject.id ? { ...o, color: e.target.value } : o
+                          ),
+                        }));
+                      }
+                    }}
+                    className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent p-0"
+                  />
+                </label>
+
+                {(toolMode === 'rect' || toolMode === 'circle') && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setActiveFillColor((f) => (f === 'transparent' ? '#DBEAFE' : 'transparent'))
+                    }
+                    className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                  >
+                    Fill: {activeFillColor === 'transparent' ? 'None' : 'Tinted'}
+                  </button>
+                )}
+
+                {selectedObject?.type === 'text' && (
+                  <input
+                    type="number"
+                    min={8}
+                    max={64}
+                    value={selectedObject.fontSizePts || 14}
+                    onChange={(e) =>
+                      commitSnapshot((prev) => ({
+                        ...prev,
+                        objects: prev.objects.map((o) =>
+                          o.id === selectedObject.id
+                            ? { ...o, fontSizePts: Number(e.target.value) }
+                            : o
+                        ),
+                      }))
+                    }
+                    className="w-14 rounded-lg border border-slate-200 px-2 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                  />
+                )}
+
+                {(toolMode === 'draw' ||
+                  toolMode === 'rect' ||
+                  toolMode === 'circle' ||
+                  toolMode === 'line') && (
+                  <label className="flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                    Width
+                    <input
+                      type="range"
+                      min={1}
+                      max={10}
+                      step={0.5}
+                      value={activeStrokeWidth}
+                      onChange={(e) => setActiveStrokeWidth(Number(e.target.value))}
+                      className="w-16 accent-[#2563EB]"
+                    />
+                  </label>
+                )}
+
+                {selectedObject && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      commitSnapshot((prev) => ({
+                        ...prev,
+                        objects: prev.objects.filter((o) => o.id !== selectedObject.id),
+                      }));
+                      setSelectedObjectId(null);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-100 dark:bg-red-950/60 dark:text-red-400"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Remove</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Inline Watermark / Page Number Config Drawers */}
+        {showWatermarkPanel && (
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 bg-blue-50/50 px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/50">
+            <label className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-white">
+              <input
+                type="checkbox"
+                checked={snapshot.watermark.enabled}
+                onChange={(e) =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    watermark: { ...prev.watermark, enabled: e.target.checked },
+                  }))
+                }
+                className="rounded accent-[#2563EB]"
+              />
+              Enable Watermark
+            </label>
+            <input
+              type="text"
+              value={snapshot.watermark.text}
+              onChange={(e) =>
+                commitSnapshot((prev) => ({
+                  ...prev,
+                  watermark: { ...prev.watermark, enabled: true, text: e.target.value },
+                }))
+              }
+              placeholder="Watermark text"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-900"
+            />
+            <label className="flex items-center gap-1">
+              Size
+              <input
+                type="number"
+                min={14}
+                max={120}
+                value={snapshot.watermark.fontSize}
+                onChange={(e) =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    watermark: { ...prev.watermark, fontSize: Number(e.target.value) },
+                  }))
+                }
+                className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </label>
+            <label className="flex items-center gap-1">
+              Opacity
+              <input
+                type="range"
+                min={0.05}
+                max={0.8}
+                step={0.05}
+                value={snapshot.watermark.opacity}
+                onChange={(e) =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    watermark: { ...prev.watermark, opacity: Number(e.target.value) },
+                  }))
+                }
+                className="w-20 accent-[#2563EB]"
+              />
+            </label>
+            <input
+              type="color"
+              value={snapshot.watermark.color}
+              onChange={(e) =>
+                commitSnapshot((prev) => ({
+                  ...prev,
+                  watermark: { ...prev.watermark, color: e.target.value },
+                }))
+              }
+              className="h-6 w-6 cursor-pointer rounded border-0 bg-transparent"
+            />
+          </div>
+        )}
+
+        {showPageNumPanel && (
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-100 bg-blue-50/50 px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-800/50">
+            <label className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-white">
+              <input
+                type="checkbox"
+                checked={snapshot.pageNumbers.enabled}
+                onChange={(e) =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    pageNumbers: { ...prev.pageNumbers, enabled: e.target.checked },
+                  }))
+                }
+                className="rounded accent-[#2563EB]"
+              />
+              Enable Page Numbers
+            </label>
+            <select
+              value={snapshot.pageNumbers.position}
+              onChange={(e) =>
+                commitSnapshot((prev) => ({
+                  ...prev,
+                  pageNumbers: {
+                    ...prev.pageNumbers,
+                    enabled: true,
+                    position: e.target.value as EditorSnapshot['pageNumbers']['position'],
+                  },
+                }))
+              }
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="bottom-center">Bottom Center</option>
+              <option value="bottom-right">Bottom Right</option>
+              <option value="bottom-left">Bottom Left</option>
+              <option value="top-center">Top Center</option>
+              <option value="top-right">Top Right</option>
+            </select>
+            <select
+              value={snapshot.pageNumbers.format}
+              onChange={(e) =>
+                commitSnapshot((prev) => ({
+                  ...prev,
+                  pageNumbers: {
+                    ...prev.pageNumbers,
+                    enabled: true,
+                    format: e.target.value as 'number' | 'page-of-total',
+                  },
+                }))
+              }
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+            >
+              <option value="page-of-total">Page 1 of N</option>
+              <option value="number">1, 2, 3...</option>
+            </select>
+            <label className="flex items-center gap-1">
+              Start #
+              <input
+                type="number"
+                min={1}
+                value={snapshot.pageNumbers.startFrom}
+                onChange={(e) =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    pageNumbers: { ...prev.pageNumbers, startFrom: Math.max(1, Number(e.target.value)) },
+                  }))
+                }
+                className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+              />
+            </label>
+          </div>
+        )}
+      </div>
+
+      {/* Workspace Body */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Collapsible Left Page-Thumbnail Sidebar */}
+        {sidebarOpen && pdfDoc && (
+          <aside className="w-52 shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-900/90">
+            <div className="mb-2.5 flex items-center justify-between px-1">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <Layers className="h-3.5 w-3.5" />
+                Pages ({snapshot.pages.length})
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              {snapshot.pages.map((p, idx) => (
+                <PageThumbnail
+                  key={p.id}
+                  pdfDoc={pdfDoc}
+                  pageState={p}
+                  displayIndex={idx}
+                  totalPages={snapshot.pages.length}
+                  isActive={activePageIndex === idx}
+                  onSelect={() => {
+                    setActivePageIndex(idx);
+                    pageRefs.current[p.id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  }}
+                  onRotate={() =>
+                    commitSnapshot((prev) => ({
+                      ...prev,
+                      pages: prev.pages.map((pg, i) =>
+                        i === idx ? { ...pg, rotationDelta: (pg.rotationDelta + 90) % 360 } : pg
+                      ),
+                    }))
+                  }
+                  onDelete={() =>
+                    commitSnapshot((prev) => ({
+                      ...prev,
+                      pages: prev.pages.filter((_, i) => i !== idx),
+                    }))
+                  }
+                  onMoveUp={() => {
+                    if (idx === 0) return;
+                    commitSnapshot((prev) => {
+                      const next = [...prev.pages];
+                      [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                      return { ...prev, pages: next };
+                    });
+                  }}
+                  onMoveDown={() => {
+                    if (idx === snapshot.pages.length - 1) return;
+                    commitSnapshot((prev) => {
+                      const next = [...prev.pages];
+                      [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+                      return { ...prev, pages: next };
+                    });
+                  }}
+                />
+              ))}
+            </div>
+          </aside>
+        )}
+
+        {/* Main Scrollable PDF Canvas Viewport */}
+        <div
+          className="flex-1 overflow-auto bg-slate-200/75 px-4 py-4 dark:bg-[#090E1A]"
+          onClick={() => {
+            if (toolMode === 'edit-text') setActiveSpan(null);
+          }}
+        >
+          {loadingDoc && (
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-slate-500">
+              <Loader2 className="h-8 w-8 animate-spin text-[#2563EB]" />
+              <span className="text-sm font-medium">Rendering PDF pages &amp; text layer...</span>
+            </div>
+          )}
+
+          {docError && (
+            <div className="mx-auto mt-16 max-w-md rounded-2xl border border-red-200 bg-white p-6 text-center shadow dark:border-red-900 dark:bg-slate-900">
+              <p className="font-bold text-red-600">{docError}</p>
+              <button
+                type="button"
+                onClick={onExit}
+                className="mt-4 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white"
+              >
+                Back to Tools
+              </button>
+            </div>
+          )}
+
+          {!loadingDoc &&
+            !docError &&
+            pdfDoc &&
+            snapshot.pages.map((p, idx) => (
+              <EditorPageView
+                key={p.id}
+                pdfDoc={pdfDoc}
+                pageState={p}
+                displayPageNum={idx + 1}
+                totalPages={snapshot.pages.length}
+                zoom={zoom}
+                toolMode={toolMode}
+                activeColor={activeColor}
+                activeFillColor={activeFillColor}
+                activeStrokeWidth={activeStrokeWidth}
+                whiteoutAutoMatch={whiteoutAutoMatch}
+                snapshot={snapshot}
+                selectedObjectId={selectedObjectId}
+                activeSpanId={activeSpan?.id || null}
+                onBecomeVisible={() => setActivePageIndex(idx)}
+                onSelectSpan={(span) => setActiveSpan(span)}
+                onUpdateTextPatch={(patch) =>
+                  commitSnapshot(
+                    (prev) => ({
+                      ...prev,
+                      textPatches: { ...prev.textPatches, [patch.spanId]: patch },
+                    }),
+                    false
+                  )
+                }
+                onSelectObject={(id) => setSelectedObjectId(id)}
+                onAddObject={(obj) =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    objects: [...prev.objects, obj],
+                  }))
+                }
+                onUpdateObject={(id, updates, pushHist = true) =>
+                  commitSnapshot(
+                    (prev) => ({
+                      ...prev,
+                      objects: prev.objects.map((o) => (o.id === id ? { ...o, ...updates } : o)),
+                    }),
+                    pushHist
+                  )
+                }
+                onSetPageCrop={(crop) =>
+                  commitSnapshot((prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((pg, i) => (i === idx ? { ...pg, crop } : pg)),
+                  }))
+                }
+                registerPageRef={(el) => {
+                  pageRefs.current[p.id] = el;
+                }}
+              />
+            ))}
+        </div>
+      </div>
+
+      {showSignatureModal && (
+        <SignatureModal
+          onClose={() => setShowSignatureModal(false)}
+          onApplySignature={handleApplySignature}
+        />
+      )}
+
+      {downloadToast && (
+        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-xl">
+          <Check className="h-4 w-4" />
+          <span>PDF exported cleanly with zero watermarks!</span>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const ToolbarBtn: React.FC<{
+  active: boolean;
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  highlight?: boolean;
+  onClick: () => void;
+}> = ({ active, icon: Icon, label, highlight, onClick }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
+      active
+        ? 'bg-[#2563EB] text-white shadow-sm shadow-blue-600/25'
+        : highlight
+          ? 'border border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
+          : 'text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800'
+    }`}
+  >
+    <Icon className="h-3.5 w-3.5" />
+    <span>{label}</span>
+  </button>
+);

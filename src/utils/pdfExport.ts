@@ -1,0 +1,369 @@
+import {
+  PDFDocument,
+  StandardFonts,
+  rgb,
+  degrees,
+  LineCapStyle,
+  type PDFFont,
+  type PDFPage,
+} from 'pdf-lib';
+import type {
+  EditorSnapshot,
+  PdfStandardFont,
+} from '../types/pdf';
+
+function hexToRgb(hex: string) {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return rgb(0, 0, 0);
+  const r = ((num >> 16) & 255) / 255;
+  const g = ((num >> 8) & 255) / 255;
+  const b = (num & 255) / 255;
+  return rgb(r, g, b);
+}
+
+async function loadFontMap(doc: PDFDocument) {
+  return {
+    helvetica: {
+      normal: await doc.embedFont(StandardFonts.Helvetica),
+      bold: await doc.embedFont(StandardFonts.HelveticaBold),
+      italic: await doc.embedFont(StandardFonts.HelveticaOblique),
+      boldItalic: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
+    },
+    times: {
+      normal: await doc.embedFont(StandardFonts.TimesRoman),
+      bold: await doc.embedFont(StandardFonts.TimesRomanBold),
+      italic: await doc.embedFont(StandardFonts.TimesRomanItalic),
+      boldItalic: await doc.embedFont(StandardFonts.TimesRomanBoldItalic),
+    },
+    courier: {
+      normal: await doc.embedFont(StandardFonts.Courier),
+      bold: await doc.embedFont(StandardFonts.CourierBold),
+      italic: await doc.embedFont(StandardFonts.CourierOblique),
+      boldItalic: await doc.embedFont(StandardFonts.CourierBoldOblique),
+    },
+  };
+}
+
+function pickFont(
+  fontMap: Awaited<ReturnType<typeof loadFontMap>>,
+  family: PdfStandardFont = 'helvetica',
+  isBold = false,
+  isItalic = false
+): PDFFont {
+  const group = fontMap[family] || fontMap.helvetica;
+  if (isBold && isItalic) return group.boldItalic;
+  if (isBold) return group.bold;
+  if (isItalic) return group.italic;
+  return group.normal;
+}
+
+/**
+ * Maps normalized top-left UI coordinates [0..1] into PDF bottom-left coordinates
+ * accounting for the page's visible CropBox/MediaBox.
+ */
+function getPageBox(page: PDFPage) {
+  const box = page.getCropBox() || page.getMediaBox();
+  return box;
+}
+
+function toPdfPoint(box: { x: number; y: number; width: number; height: number }, nx: number, ny: number) {
+  return {
+    x: box.x + nx * box.width,
+    y: box.y + (1 - ny) * box.height,
+  };
+}
+
+function sanitizeWinAnsiText(text: string): string {
+  // Standard PDF fonts support WinAnsi; replace unsupported glyphs cleanly so pdf-lib never throws
+  return text.replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '?');
+}
+
+export async function exportEditedPdf(
+  originalBytes: Uint8Array,
+  snapshot: EditorSnapshot
+): Promise<Uint8Array> {
+  const srcDoc = await PDFDocument.load(originalBytes, { ignoreEncryption: true });
+  const outDoc = await PDFDocument.create();
+  const fontMap = await loadFontMap(outDoc);
+
+  const pageIndices = snapshot.pages.map((p) => p.originalPageIndex);
+  const copiedPages = await outDoc.copyPages(srcDoc, pageIndices);
+
+  const totalOutPages = copiedPages.length;
+
+  for (let i = 0; i < copiedPages.length; i++) {
+    const page = copiedPages[i];
+    const pageState = snapshot.pages[i];
+    outDoc.addPage(page);
+
+    if (pageState.rotationDelta !== 0) {
+      const currentRot = page.getRotation().angle;
+      page.setRotation(degrees((currentRot + pageState.rotationDelta) % 360));
+    }
+
+    const box = getPageBox(page);
+
+    // 1. Apply inline text edit patches for this originalPageIndex
+    const patches = Object.values(snapshot.textPatches).filter(
+      (p) => p.pageIndex === pageState.originalPageIndex
+    );
+
+    for (const patch of patches) {
+      const padX = 1.5;
+      const padY = 1.5;
+      const rectX = box.x + patch.nx * box.width - padX;
+      const rectW = Math.max(6, patch.nw * box.width + padX * 2);
+      const rectH = Math.max(6, patch.nh * box.height + padY * 2);
+      const rectY = box.y + (1 - (patch.ny + patch.nh)) * box.height - padY;
+
+      page.drawRectangle({
+        x: rectX,
+        y: rectY,
+        width: rectW,
+        height: rectH,
+        color: hexToRgb(patch.bgColor || '#ffffff'),
+      });
+
+      if (!patch.deleted && patch.newText.trim().length > 0) {
+        const font = pickFont(fontMap, patch.fontFamily, patch.isBold, patch.isItalic);
+        const safeText = sanitizeWinAnsiText(patch.newText);
+        // Baseline positioned cleanly near bottom of text box
+        const baselineY = rectY + padY + Math.max(1, patch.fontSizePts * 0.2);
+        page.drawText(safeText, {
+          x: rectX + padX,
+          y: baselineY,
+          size: Math.max(5, patch.fontSizePts),
+          font,
+          color: hexToRgb(patch.textColor || '#111827'),
+        });
+      }
+    }
+
+    // 2. Apply placed objects (text, images, signatures, shapes, drawings, whiteouts, redactions)
+    const pageObjects = snapshot.objects.filter(
+      (obj) => obj.pageIndex === pageState.originalPageIndex
+    );
+
+    for (const obj of pageObjects) {
+      const objX = box.x + obj.nx * box.width;
+      const objW = obj.nw * box.width;
+      const objH = obj.nh * box.height;
+      const objY = box.y + (1 - (obj.ny + obj.nh)) * box.height;
+
+      if (obj.type === 'whiteout') {
+        page.drawRectangle({
+          x: objX,
+          y: objY,
+          width: Math.max(2, objW),
+          height: Math.max(2, objH),
+          color: hexToRgb(obj.fillColor || '#ffffff'),
+        });
+      } else if (obj.type === 'redact') {
+        page.drawRectangle({
+          x: objX,
+          y: objY,
+          width: Math.max(2, objW),
+          height: Math.max(2, objH),
+          color: rgb(0, 0, 0),
+        });
+      } else if (obj.type === 'highlight') {
+        page.drawRectangle({
+          x: objX,
+          y: objY,
+          width: Math.max(2, objW),
+          height: Math.max(2, objH),
+          color: hexToRgb(obj.fillColor || '#fde047'),
+          opacity: obj.opacity ?? 0.38,
+        });
+      } else if (obj.type === 'rect') {
+        page.drawRectangle({
+          x: objX,
+          y: objY,
+          width: Math.max(2, objW),
+          height: Math.max(2, objH),
+          borderColor: hexToRgb(obj.color || '#2563eb'),
+          borderWidth: obj.strokeWidth ?? 2,
+          color: obj.fillColor && obj.fillColor !== 'transparent' ? hexToRgb(obj.fillColor) : undefined,
+          opacity: obj.fillColor && obj.fillColor !== 'transparent' ? (obj.opacity ?? 0.2) : undefined,
+        });
+      } else if (obj.type === 'circle') {
+        page.drawEllipse({
+          x: objX + objW / 2,
+          y: objY + objH / 2,
+          xScale: Math.max(1, objW / 2),
+          yScale: Math.max(1, objH / 2),
+          borderColor: hexToRgb(obj.color || '#2563eb'),
+          borderWidth: obj.strokeWidth ?? 2,
+          color: obj.fillColor && obj.fillColor !== 'transparent' ? hexToRgb(obj.fillColor) : undefined,
+          opacity: obj.fillColor && obj.fillColor !== 'transparent' ? (obj.opacity ?? 0.2) : undefined,
+        });
+      } else if (obj.type === 'line' && obj.x1 !== undefined && obj.y1 !== undefined && obj.x2 !== undefined && obj.y2 !== undefined) {
+        const pStart = toPdfPoint(box, obj.x1, obj.y1);
+        const pEnd = toPdfPoint(box, obj.x2, obj.y2);
+        page.drawLine({
+          start: pStart,
+          end: pEnd,
+          thickness: obj.strokeWidth ?? 2.5,
+          color: hexToRgb(obj.color || '#2563eb'),
+          lineCap: LineCapStyle.Round,
+        });
+      } else if (obj.type === 'draw' && obj.points && obj.points.length > 1) {
+        const strokeColor = hexToRgb(obj.color || '#2563eb');
+        const thickness = obj.strokeWidth ?? 2.5;
+        for (let k = 1; k < obj.points.length; k++) {
+          const prev = toPdfPoint(box, obj.points[k - 1].x, obj.points[k - 1].y);
+          const curr = toPdfPoint(box, obj.points[k].x, obj.points[k].y);
+          page.drawLine({
+            start: prev,
+            end: curr,
+            thickness,
+            color: strokeColor,
+            lineCap: LineCapStyle.Round,
+            opacity: obj.opacity ?? 1,
+          });
+        }
+      } else if (obj.type === 'text' && obj.text) {
+        const font = pickFont(fontMap, obj.fontFamily, obj.isBold, obj.isItalic);
+        const fontSize = obj.fontSizePts ?? 14;
+        const lines = sanitizeWinAnsiText(obj.text).split('\n');
+        const lineHeight = fontSize * 1.25;
+        const startY = objY + objH - fontSize;
+        lines.forEach((line, lineIdx) => {
+          page.drawText(line, {
+            x: objX,
+            y: startY - lineIdx * lineHeight,
+            size: fontSize,
+            font,
+            color: hexToRgb(obj.color || '#111827'),
+          });
+        });
+      } else if (obj.type === 'image' && obj.imageDataUrl) {
+        try {
+          const isPng = obj.imageDataUrl.startsWith('data:image/png');
+          const imgBytes = await fetch(obj.imageDataUrl).then((r) => r.arrayBuffer());
+          const embedded = isPng
+            ? await outDoc.embedPng(imgBytes)
+            : await outDoc.embedJpg(imgBytes);
+          page.drawImage(embedded, {
+            x: objX,
+            y: objY,
+            width: Math.max(8, objW),
+            height: Math.max(8, objH),
+          });
+        } catch {
+          // Fallback: convert arbitrary image data URL through canvas to PNG
+          const img = new Image();
+          img.src = obj.imageDataUrl;
+          await new Promise<void>((res, rej) => {
+            img.onload = () => res();
+            img.onerror = () => rej();
+          });
+          const tmp = document.createElement('canvas');
+          tmp.width = img.naturalWidth || 200;
+          tmp.height = img.naturalHeight || 80;
+          const tctx = tmp.getContext('2d');
+          tctx?.drawImage(img, 0, 0);
+          const pngUrl = tmp.toDataURL('image/png');
+          const pngBytes = await fetch(pngUrl).then((r) => r.arrayBuffer());
+          const embedded = await outDoc.embedPng(pngBytes);
+          page.drawImage(embedded, {
+            x: objX,
+            y: objY,
+            width: Math.max(8, objW),
+            height: Math.max(8, objH),
+          });
+        }
+      }
+    }
+
+    // 3. Apply crop if configured
+    if (pageState.crop) {
+      const { top, right, bottom, left } = pageState.crop;
+      const newX = box.x + left * box.width;
+      const newY = box.y + bottom * box.height;
+      const newW = Math.max(40, box.width * (1 - left - right));
+      const newH = Math.max(40, box.height * (1 - top - bottom));
+      page.setCropBox(newX, newY, newW, newH);
+      page.setMediaBox(newX, newY, newW, newH);
+    }
+
+    const activeBox = page.getCropBox() || page.getMediaBox();
+
+    // 4. Watermark
+    if (snapshot.watermark.enabled && snapshot.watermark.text.trim()) {
+      const wmFont = fontMap.helvetica.bold;
+      const wmText = sanitizeWinAnsiText(snapshot.watermark.text);
+      const wmSize = snapshot.watermark.fontSize;
+      const textWidth = wmFont.widthOfTextAtSize(wmText, wmSize);
+      const rad = (snapshot.watermark.rotation * Math.PI) / 180;
+      const cx = activeBox.x + activeBox.width / 2 - (textWidth / 2) * Math.cos(rad);
+      const cy = activeBox.y + activeBox.height / 2 - (textWidth / 2) * Math.sin(rad);
+
+      page.drawText(wmText, {
+        x: cx,
+        y: cy,
+        size: wmSize,
+        font: wmFont,
+        color: hexToRgb(snapshot.watermark.color),
+        opacity: snapshot.watermark.opacity,
+        rotate: degrees(snapshot.watermark.rotation),
+      });
+    }
+
+    // 5. Page Numbers
+    if (snapshot.pageNumbers.enabled) {
+      const pnFont = fontMap.helvetica.normal;
+      const num = snapshot.pageNumbers.startFrom + i;
+      const label =
+        snapshot.pageNumbers.format === 'page-of-total'
+          ? `Page ${num} of ${totalOutPages + snapshot.pageNumbers.startFrom - 1}`
+          : `${num}`;
+      const size = snapshot.pageNumbers.fontSize;
+      const textW = pnFont.widthOfTextAtSize(label, size);
+      const margin = 24;
+
+      let px = activeBox.x + activeBox.width / 2 - textW / 2;
+      let py = activeBox.y + margin;
+
+      switch (snapshot.pageNumbers.position) {
+        case 'bottom-left':
+          px = activeBox.x + margin;
+          py = activeBox.y + margin;
+          break;
+        case 'bottom-right':
+          px = activeBox.x + activeBox.width - textW - margin;
+          py = activeBox.y + margin;
+          break;
+        case 'top-center':
+          px = activeBox.x + activeBox.width / 2 - textW / 2;
+          py = activeBox.y + activeBox.height - margin - size;
+          break;
+        case 'top-right':
+          px = activeBox.x + activeBox.width - textW - margin;
+          py = activeBox.y + activeBox.height - margin - size;
+          break;
+        case 'bottom-center':
+        default:
+          break;
+      }
+
+      page.drawText(label, {
+        x: px,
+        y: py,
+        size,
+        font: pnFont,
+        color: hexToRgb(snapshot.pageNumbers.color),
+      });
+    }
+  }
+
+  return await outDoc.save();
+}

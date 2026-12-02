@@ -1,0 +1,369 @@
+import React, { useRef, useState } from 'react';
+import {
+  FileUp,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  ArrowRight,
+  Wand2,
+  Download,
+  Monitor,
+  Smartphone,
+} from 'lucide-react';
+import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
+import type { ToolCategory, ToolId } from '../types/pdf';
+import { ToolIcon } from './ToolIcon';
+import { AdSlot } from './AdSlot';
+import { SeoSections } from './SeoSections';
+import { APP_DOWNLOADS } from '../config/downloads';
+
+interface LandingPageProps {
+  onOpenPdfInEditor: (file: File) => void;
+  onTrySamplePdf: () => void;
+  onSelectTool: (toolId: ToolId) => void;
+  onOpenDownloadModal: (focus?: 'windows' | 'android' | null) => void;
+}
+
+export const LandingPage: React.FC<LandingPageProps> = ({
+  onOpenPdfInEditor,
+  onTrySamplePdf,
+  onSelectTool,
+  onOpenDownloadModal,
+}) => {
+  const [dragging, setDragging] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState<'all' | ToolCategory>('all');
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) {
+      onOpenPdfInEditor(file);
+    }
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      onOpenPdfInEditor(file);
+      e.target.value = '';
+    }
+  };
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  return (
+    <main>
+      {/* Non-intrusive Header Ad Banner */}
+      <div className="bg-white pt-4 dark:bg-[#0F172A]">
+        <AdSlot variant="header" />
+      </div>
+
+      {/* Hero Section */}
+      <section className="relative overflow-hidden bg-white pb-14 pt-10 transition-colors dark:bg-[#0F172A]">
+        {/* Subtle Royal Blue radial accent */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-0 -z-0 h-[420px] w-[780px] -translate-x-1/2 rounded-full bg-gradient-to-b from-blue-100/70 via-blue-50/30 to-transparent blur-3xl dark:from-blue-900/25 dark:via-blue-950/10"
+        />
+
+        <div className="relative z-10 mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
+          <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50/90 px-4 py-1.5 text-xs font-semibold text-blue-700 dark:border-blue-800/80 dark:bg-blue-950/70 dark:text-blue-300">
+            <ShieldCheck className="h-4 w-4 text-[#2563EB] dark:text-blue-400" />
+            <span>100% Browser-Based • Files Never Leave Your Device</span>
+          </div>
+
+          <h1 className="font-display text-4xl font-extrabold tracking-tight text-slate-900 sm:text-5xl lg:text-[54px] lg:leading-[1.12] dark:text-white">
+            Free Online PDF Editor &amp;{' '}
+            <span className="bg-gradient-to-r from-[#2563EB] to-[#1D4ED8] bg-clip-text text-transparent dark:from-blue-400 dark:to-blue-500">
+              All-in-One Tools
+            </span>
+          </h1>
+
+          <p className="mx-auto mt-4 max-w-2xl text-base text-slate-600 sm:text-lg dark:text-slate-300">
+            Click existing PDF text to edit inline with automatic background color matching, sign documents, merge, split, compress, and convert—instantly and privately.
+          </p>
+
+          {/* Center Drag & Drop Upload Box */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={handleDrop}
+            onClick={() => fileInputRef.current?.click()}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
+            }}
+            className={`group mx-auto mt-8 max-w-2xl cursor-pointer rounded-3xl border-2 border-dashed p-8 transition-all sm:p-10 ${
+              dragging
+                ? 'scale-[1.01] border-[#2563EB] bg-blue-50/90 shadow-xl shadow-blue-600/10 dark:border-blue-400 dark:bg-blue-950/40'
+                : 'border-blue-300/90 bg-slate-50/70 shadow-lg shadow-slate-200/60 hover:border-[#2563EB] hover:bg-blue-50/40 dark:border-blue-800 dark:bg-slate-900/80 dark:shadow-none dark:hover:border-blue-500 dark:hover:bg-slate-900'
+            }`}
+          >
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pdf,application/pdf"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+            <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white shadow-lg shadow-blue-600/30 transition-transform group-hover:scale-105">
+              <FileUp className="h-8 w-8" />
+            </div>
+
+            <div className="mt-5 flex flex-col items-center gap-3">
+              <span className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-7 py-3.5 text-base font-bold text-white shadow-md shadow-blue-600/25 transition-colors group-hover:bg-[#1D4ED8]">
+                <span>Select PDF File</span>
+                <ArrowRight className="h-4 w-4" />
+              </span>
+              <p className="text-sm text-slate-500 dark:text-slate-400">
+                or drag and drop a PDF here to launch the interactive Gear95 Editor
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-500 dark:text-slate-400">
+            <button
+              type="button"
+              onClick={onTrySamplePdf}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 font-semibold text-blue-600 shadow-xs transition-colors hover:border-blue-300 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700"
+            >
+              <Wand2 className="h-3.5 w-3.5" />
+              <span>Try Sample PDF in Editor</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenDownloadModal(null)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500"
+            >
+              <Download className="h-3.5 w-3.5 text-[#2563EB] dark:text-blue-400" />
+              <span>Get Desktop &amp; Android Apps</span>
+            </button>
+            <span className="hidden sm:inline">•</span>
+            <span>No account required</span>
+            <span>•</span>
+            <span>Zero file size limits</span>
+          </div>
+        </div>
+      </section>
+
+      {/* PDFgear-Style Categorized Tools Grid */}
+      <section
+        id="all-tools"
+        className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
+      >
+        {/* Filter & Search Bar */}
+        <div className="mb-8 flex flex-col items-stretch justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900/60">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setActiveCategory('all')}
+              className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                activeCategory === 'all'
+                  ? 'bg-[#2563EB] text-white shadow-xs'
+                  : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+              }`}
+            >
+              All Tools ({TOOLS.length})
+            </button>
+            {TOOL_CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => setActiveCategory(cat.id)}
+                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                  activeCategory === cat.id
+                    ? 'bg-[#2563EB] text-white shadow-xs'
+                    : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                }`}
+              >
+                {cat.title}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative min-w-[240px]">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Find a PDF tool (e.g. Merge, Word, Redact)..."
+              className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 outline-none transition-colors focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            />
+          </div>
+        </div>
+
+        {/* Categories */}
+        <div className="space-y-12">
+          {TOOL_CATEGORIES.filter(
+            (cat) => activeCategory === 'all' || activeCategory === cat.id
+          ).map((cat) => {
+            const catTools = TOOLS.filter(
+              (t) =>
+                t.category === cat.id &&
+                (!normalizedQuery ||
+                  t.name.toLowerCase().includes(normalizedQuery) ||
+                  t.shortDesc.toLowerCase().includes(normalizedQuery))
+            );
+            if (catTools.length === 0) return null;
+
+            return (
+              <div key={cat.id}>
+                <div className="mb-5 flex flex-col justify-between gap-1 sm:flex-row sm:items-end">
+                  <div>
+                    <h2 className="font-display text-2xl font-extrabold text-slate-900 dark:text-white">
+                      {cat.title}
+                    </h2>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      {cat.subtitle}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {catTools.map((tool) => (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => onSelectTool(tool.id)}
+                      className="group relative flex flex-col items-start rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-600/5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70"
+                    >
+                      {tool.badge && (
+                        <span className="absolute right-4 top-4 inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:bg-blue-950 dark:text-blue-300">
+                          <Sparkles className="h-2.5 w-2.5" />
+                          {tool.badge}
+                        </span>
+                      )}
+
+                      <div
+                        className={`mb-4 flex h-12 w-12 items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${tool.accentBg} ${tool.accentText}`}
+                      >
+                        <ToolIcon name={tool.iconName} className="h-6 w-6" />
+                      </div>
+
+                      <h3 className="font-display text-base font-bold text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400">
+                        {tool.name}
+                      </h3>
+                      <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                        {tool.shortDesc}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Native Desktop & Mobile Download Section */}
+      <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <div className="overflow-hidden rounded-3xl border border-blue-200/80 bg-gradient-to-br from-blue-50/80 via-white to-slate-50 p-6 shadow-sm sm:p-10 dark:border-blue-900/50 dark:from-slate-900 dark:via-[#0F172A] dark:to-slate-900">
+          <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-center">
+            <div className="max-w-xl">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-100/80 px-3 py-1 text-xs font-bold uppercase tracking-wider text-[#2563EB] dark:bg-blue-950 dark:text-blue-400">
+                <Download className="h-3.5 w-3.5" />
+                Offline Native Apps
+              </span>
+              <h2 className="font-display mt-3 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
+                Take Gear95 Offline on Windows &amp; Android
+              </h2>
+              <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                Prefer a dedicated desktop window or mobile PDF toolkit? Download the official Gear95 native installers powered by the same fast, private engine.
+              </p>
+            </div>
+
+            <div className="grid flex-1 gap-4 sm:grid-cols-2">
+              <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-400">
+                    <Monitor className="h-5 w-5" />
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {APP_DOWNLOADS.windows.version}
+                  </span>
+                </div>
+                <div className="mt-3">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                    {APP_DOWNLOADS.windows.title}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {APP_DOWNLOADS.windows.requirements}
+                  </p>
+                </div>
+                <div className="mt-4 flex items-center gap-2">
+                  <a
+                    href={APP_DOWNLOADS.windows.url}
+                    download={APP_DOWNLOADS.windows.fileName}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#1D4ED8]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download .exe</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDownloadModal('windows')}
+                    className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Details
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400">
+                    <Smartphone className="h-5 w-5" />
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {APP_DOWNLOADS.android.version}
+                  </span>
+                </div>
+                <div className="mt-3">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                    {APP_DOWNLOADS.android.title}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {APP_DOWNLOADS.android.requirements}
+                  </p>
+                </div>
+                <div className="mt-4 flex items-center gap-2">
+                  <a
+                    href={APP_DOWNLOADS.android.url}
+                    download={APP_DOWNLOADS.android.fileName}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download .apk</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDownloadModal('android')}
+                    className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Details
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* SEO Sections (Features, How To, FAQ) */}
+      <SeoSections />
+
+      {/* Tool Bottom Ad Slot */}
+      <div className="pb-12">
+        <AdSlot variant="bottom" />
+      </div>
+    </main>
+  );
+};
