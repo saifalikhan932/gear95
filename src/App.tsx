@@ -1,15 +1,24 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, FileUp, ShieldCheck, Wand2 } from 'lucide-react';
+import { App as CapApp } from '@capacitor/app';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { Footer } from './components/SeoSections';
 import { PdfEditorWorkspace } from './components/PdfEditorWorkspace';
 import { ToolWorkspace } from './components/ToolWorkspace';
 import { DownloadAppsModal } from './components/DownloadAppsModal';
+import { NativeSaveModal } from './components/NativeSaveModal';
+import { MobileBottomNav, type MobileTab } from './components/MobileBottomNav';
+import { MobileAboutView } from './components/MobileAboutView';
 import { ToolIcon } from './components/ToolIcon';
 import { AdSlot } from './components/AdSlot';
 import { getToolById } from './data/tools';
 import { createSamplePdf } from './utils/pdfWorker';
+import {
+  isNativeApp,
+  subscribeNativeFileSaved,
+  type NativeSavedFileInfo,
+} from './utils/nativeFile';
 import type { EditorTab, EditorToolMode, ToolId } from './types/pdf';
 
 type AppRoute =
@@ -30,6 +39,8 @@ type AppRoute =
     };
 
 export function App() {
+  const isNative = isNativeApp();
+
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('gear95-theme');
@@ -42,12 +53,17 @@ export function App() {
   });
 
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
+  const [mobileTab, setMobileTab] = useState<MobileTab>('home');
   const [pickerDragging, setPickerDragging] = useState(false);
   const [downloadModal, setDownloadModal] = useState<{
     open: boolean;
     focus: 'windows' | 'android' | null;
   }>({ open: false, focus: null });
+  const [nativeSavedFile, setNativeSavedFile] = useState<NativeSavedFileInfo | null>(null);
+
   const pickerInputRef = useRef<HTMLInputElement>(null);
+  const editorBackHandlerRef = useRef<(() => boolean) | null>(null);
+  const lastEditorReturnTabRef = useRef<MobileTab>('home');
 
   useEffect(() => {
     const root = document.documentElement;
@@ -59,6 +75,13 @@ export function App() {
       // ignore storage failure
     }
   }, [darkMode]);
+
+  // Subscribe to native Android file saves to display Saved to Device Storage modal
+  useEffect(() => {
+    return subscribeNativeFileSaved((info) => {
+      setNativeSavedFile(info);
+    });
+  }, []);
 
   const openFileInEditor = async (
     file: File,
@@ -93,6 +116,7 @@ export function App() {
     const tool = getToolById(toolId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (tool.opensEditor) {
+      lastEditorReturnTabRef.current = mobileTab;
       setRoute({
         view: 'editor-picker',
         toolId,
@@ -104,164 +128,280 @@ export function App() {
     }
   };
 
-  if (route.view === 'editor') {
-    return (
-      <PdfEditorWorkspace
-        pdfBytes={route.pdfBytes}
-        fileName={route.fileName}
-        initialTab={route.initialTab}
-        initialMode={route.initialMode}
-        darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((d) => !d)}
-        onExit={() => setRoute({ view: 'home' })}
-      />
-    );
-  }
+  const handleMobileTabChange = (tab: MobileTab) => {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    setMobileTab(tab);
+    if (tab === 'editor') {
+      lastEditorReturnTabRef.current = 'home';
+      setRoute({
+        view: 'editor-picker',
+        toolId: 'edit-pdf',
+        initialTab: 'edit',
+        initialMode: 'edit-text',
+      });
+    } else {
+      setRoute({ view: 'home' });
+    }
+  };
+
+  const handleGoBack = useCallback(() => {
+    if (nativeSavedFile) {
+      setNativeSavedFile(null);
+      return true;
+    }
+    if (downloadModal.open) {
+      setDownloadModal({ open: false, focus: null });
+      return true;
+    }
+    if (route.view === 'editor') {
+      if (editorBackHandlerRef.current && editorBackHandlerRef.current()) {
+        return true;
+      }
+      setRoute({ view: 'home' });
+      if (isNative) {
+        setMobileTab(
+          lastEditorReturnTabRef.current === 'editor' ? 'home' : lastEditorReturnTabRef.current
+        );
+      }
+      return true;
+    }
+    if (route.view === 'tool') {
+      setRoute({ view: 'home' });
+      if (isNative) setMobileTab('tools');
+      return true;
+    }
+    if (route.view === 'editor-picker') {
+      setRoute({ view: 'home' });
+      if (isNative) setMobileTab('home');
+      return true;
+    }
+    if (isNative && mobileTab !== 'home') {
+      setMobileTab('home');
+      return true;
+    }
+    return false;
+  }, [nativeSavedFile, downloadModal.open, route.view, isNative, mobileTab]);
+
+  // Android hardware back button handling via @capacitor/app
+  useEffect(() => {
+    if (!isNative) return;
+    let listenerHandle: { remove: () => Promise<void> } | null = null;
+    let active = true;
+
+    CapApp.addListener('backButton', () => {
+      const handled = handleGoBack();
+      if (!handled) {
+        CapApp.exitApp();
+      }
+    }).then((handle) => {
+      if (active) listenerHandle = handle;
+      else handle.remove();
+    });
+
+    return () => {
+      active = false;
+      listenerHandle?.remove();
+    };
+  }, [isNative, handleGoBack]);
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-slate-900 transition-colors dark:bg-[#0F172A] dark:text-slate-100">
-      <Navbar
-        darkMode={darkMode}
-        onToggleDarkMode={() => setDarkMode((d) => !d)}
-        onGoHome={() => {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          setRoute({ view: 'home' });
-        }}
-        onSelectTool={handleSelectTool}
-        onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
-      />
-
-      <div className="flex-1">
-        {route.view === 'home' && (
-          <LandingPage
-            onOpenPdfInEditor={(file) => openFileInEditor(file, 'edit', 'edit-text')}
-            onTrySamplePdf={() => openSampleInEditor('edit', 'edit-text')}
+    <>
+      {route.view === 'editor' ? (
+        <PdfEditorWorkspace
+          pdfBytes={route.pdfBytes}
+          fileName={route.fileName}
+          initialTab={route.initialTab}
+          initialMode={route.initialMode}
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onExit={() => {
+            setRoute({ view: 'home' });
+            if (isNative && mobileTab === 'editor') setMobileTab('home');
+          }}
+          registerBackHandler={(fn) => {
+            editorBackHandlerRef.current = fn;
+          }}
+        />
+      ) : (
+        <div className="flex min-h-screen flex-col bg-white text-slate-900 transition-colors dark:bg-[#0F172A] dark:text-slate-100">
+          <Navbar
+            darkMode={darkMode}
+            onToggleDarkMode={() => setDarkMode((d) => !d)}
+            onGoHome={() => {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              setRoute({ view: 'home' });
+              if (isNative) setMobileTab('home');
+            }}
             onSelectTool={handleSelectTool}
             onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
+            isNative={isNative}
           />
-        )}
 
-        {route.view === 'tool' && (
-          <ToolWorkspace
-            tool={getToolById(route.toolId)}
-            onBack={() => setRoute({ view: 'home' })}
-            onOpenInEditor={(bytes, name) =>
-              setRoute({
-                view: 'editor',
-                pdfBytes: bytes,
-                fileName: name,
-                initialTab: 'edit',
-                initialMode: 'edit-text',
-              })
-            }
-          />
-        )}
+          <div className="flex-1">
+            {route.view === 'home' && isNative && mobileTab === 'about' && (
+              <MobileAboutView
+                darkMode={darkMode}
+                onToggleDarkMode={() => setDarkMode((d) => !d)}
+              />
+            )}
 
-        {route.view === 'editor-picker' && (() => {
-          const tool = getToolById(route.toolId);
-          return (
-            <main className="mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8">
-              <button
-                type="button"
-                onClick={() => setRoute({ view: 'home' })}
-                className="mb-6 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
-              >
-                <ArrowLeft className="h-4 w-4" />
-                <span>All PDF Tools</span>
-              </button>
+            {route.view === 'home' && (!isNative || mobileTab === 'home' || mobileTab === 'tools') && (
+              <LandingPage
+                onOpenPdfInEditor={(file) => openFileInEditor(file, 'edit', 'edit-text')}
+                onTrySamplePdf={() => openSampleInEditor('edit', 'edit-text')}
+                onSelectTool={handleSelectTool}
+                onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
+                isNative={isNative}
+                mobileTab={mobileTab === 'tools' ? 'tools' : 'home'}
+                onGoToToolsTab={() => handleMobileTabChange('tools')}
+              />
+            )}
 
-              <div className="text-center">
-                <div
-                  className={`mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl ${tool.accentBg} ${tool.accentText}`}
-                >
-                  <ToolIcon name={tool.iconName} className="h-7 w-7" />
-                </div>
-                <h1 className="font-display text-3xl font-extrabold text-slate-900 dark:text-white">
-                  {tool.name}
-                </h1>
-                <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-slate-400">
-                  {tool.shortDesc}
-                </p>
-              </div>
-
-              <div
-                onDragOver={(e) => {
-                  e.preventDefault();
-                  setPickerDragging(true);
+            {route.view === 'tool' && (
+              <ToolWorkspace
+                tool={getToolById(route.toolId)}
+                onBack={() => {
+                  setRoute({ view: 'home' });
+                  if (isNative) setMobileTab('tools');
                 }}
-                onDragLeave={() => setPickerDragging(false)}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  setPickerDragging(false);
-                  const f = e.dataTransfer.files?.[0];
-                  if (f) openFileInEditor(f, route.initialTab, route.initialMode);
-                }}
-                onClick={() => pickerInputRef.current?.click()}
-                className={`mt-8 cursor-pointer rounded-3xl border-2 border-dashed p-12 text-center transition-all ${
-                  pickerDragging
-                    ? 'border-[#2563EB] bg-blue-50 dark:bg-blue-950/40'
-                    : 'border-blue-300 bg-slate-50/70 hover:border-[#2563EB] dark:border-slate-700 dark:bg-slate-900/80'
-                }`}
-              >
-                <input
-                  ref={pickerInputRef}
-                  type="file"
-                  accept=".pdf,application/pdf"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) openFileInEditor(f, route.initialTab, route.initialMode);
-                    e.target.value = '';
-                  }}
-                />
-                <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2563EB] text-white shadow-lg shadow-blue-600/25">
-                  <FileUp className="h-7 w-7" />
-                </div>
-                <span className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-6 py-3 text-sm font-bold text-white shadow">
-                  Select PDF File to {tool.name}
-                </span>
-                <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
-                  or drag &amp; drop a PDF here • opens directly in the Gear95 Editor
-                </p>
+                onOpenInEditor={(bytes, name) =>
+                  setRoute({
+                    view: 'editor',
+                    pdfBytes: bytes,
+                    fileName: name,
+                    initialTab: 'edit',
+                    initialMode: 'edit-text',
+                  })
+                }
+              />
+            )}
 
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openSampleInEditor(route.initialTab, route.initialMode);
-                  }}
-                  className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-blue-600 shadow-xs hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
-                >
-                  <Wand2 className="h-3.5 w-3.5" />
-                  <span>Try Sample PDF</span>
-                </button>
-              </div>
+            {route.view === 'editor-picker' && (() => {
+              const tool = getToolById(route.toolId);
+              return (
+                <main className={`mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8 ${isNative ? 'pb-24' : ''}`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRoute({ view: 'home' });
+                      if (isNative) setMobileTab('home');
+                    }}
+                    className="mb-6 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    <span>{isNative ? 'Back' : 'All PDF Tools'}</span>
+                  </button>
 
-              <div className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                <ShieldCheck className="h-4 w-4" />
-                <span>100% Client-Side • Zero Uploads</span>
-              </div>
+                  <div className="text-center">
+                    <div
+                      className={`mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl ${tool.accentBg} ${tool.accentText}`}
+                    >
+                      <ToolIcon name={tool.iconName} className="h-7 w-7" />
+                    </div>
+                    <h1 className="font-display text-3xl font-extrabold text-slate-900 dark:text-white">
+                      {tool.name}
+                    </h1>
+                    <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-slate-400">
+                      {tool.shortDesc}
+                    </p>
+                  </div>
 
-              <AdSlot variant="bottom" className="mt-10" />
-            </main>
-          );
-        })()}
-      </div>
+                  <div
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      setPickerDragging(true);
+                    }}
+                    onDragLeave={() => setPickerDragging(false)}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      setPickerDragging(false);
+                      const f = e.dataTransfer.files?.[0];
+                      if (f) openFileInEditor(f, route.initialTab, route.initialMode);
+                    }}
+                    onClick={() => pickerInputRef.current?.click()}
+                    className={`mt-8 cursor-pointer rounded-3xl border-2 border-dashed p-12 text-center transition-all ${
+                      pickerDragging
+                        ? 'border-[#2563EB] bg-blue-50 dark:bg-blue-950/40'
+                        : 'border-blue-300 bg-slate-50/70 hover:border-[#2563EB] dark:border-slate-700 dark:bg-slate-900/80'
+                    }`}
+                  >
+                    <input
+                      ref={pickerInputRef}
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (f) openFileInEditor(f, route.initialTab, route.initialMode);
+                        e.target.value = '';
+                      }}
+                    />
+                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2563EB] text-white shadow-lg shadow-blue-600/25">
+                      <FileUp className="h-7 w-7" />
+                    </div>
+                    <span className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-6 py-3 text-sm font-bold text-white shadow">
+                      Select PDF File to {tool.name}
+                    </span>
+                    <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+                      or drag &amp; drop a PDF here • opens directly in the Gear95 Editor
+                    </p>
 
-      <Footer
-        onGoHome={() => {
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          setRoute({ view: 'home' });
-        }}
-      />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openSampleInEditor(route.initialTab, route.initialMode);
+                      }}
+                      className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-blue-600 shadow-xs hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
+                    >
+                      <Wand2 className="h-3.5 w-3.5" />
+                      <span>Try Sample PDF</span>
+                    </button>
+                  </div>
 
-      {downloadModal.open && (
-        <DownloadAppsModal
-          initialFocus={downloadModal.focus}
-          onClose={() => setDownloadModal({ open: false, focus: null })}
+                  <div className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>100% Client-Side • Zero Uploads</span>
+                  </div>
+
+                  {!isNative && <AdSlot variant="bottom" className="mt-10" />}
+                </main>
+              );
+            })()}
+          </div>
+
+          {!isNative && (
+            <Footer
+              onGoHome={() => {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                setRoute({ view: 'home' });
+              }}
+            />
+          )}
+
+          {isNative && (
+            <MobileBottomNav
+              activeTab={route.view === 'tool' ? 'tools' : mobileTab}
+              onSelectTab={handleMobileTabChange}
+            />
+          )}
+
+          {!isNative && downloadModal.open && (
+            <DownloadAppsModal
+              initialFocus={downloadModal.focus}
+              onClose={() => setDownloadModal({ open: false, focus: null })}
+            />
+          )}
+        </div>
+      )}
+
+      {nativeSavedFile && (
+        <NativeSaveModal
+          fileInfo={nativeSavedFile}
+          onClose={() => setNativeSavedFile(null)}
         />
       )}
-    </div>
+    </>
   );
 }
 

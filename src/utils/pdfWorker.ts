@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
+import { isNativeApp, saveFileNatively } from './nativeFile';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -50,17 +51,23 @@ export async function renderPdfPageToCanvas(
   return viewport;
 }
 
-export function downloadBytes(
+export async function downloadBytes(
   bytes: Uint8Array | Blob,
   filename: string,
   mimeType = 'application/pdf'
-) {
+): Promise<void> {
   const blob =
     bytes instanceof Blob
       ? bytes
       : new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
           type: mimeType,
         });
+
+  if (isNativeApp()) {
+    await saveFileNatively(blob, filename, mimeType);
+    return;
+  }
+
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

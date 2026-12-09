@@ -43,6 +43,7 @@ import {
   loadPdfJsDocument,
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
+import { isNativeApp } from '../utils/nativeFile';
 import { extractEditableTextSpans } from '../utils/textDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
 import type {
@@ -65,6 +66,7 @@ interface PdfEditorWorkspaceProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onExit: () => void;
+  registerBackHandler?: (handler: (() => boolean) | null) => void;
 }
 
 const DEFAULT_SNAPSHOT: EditorSnapshot = {
@@ -1000,6 +1002,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   darkMode,
   onToggleDarkMode,
   onExit,
+  registerBackHandler,
 }) => {
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(true);
@@ -1130,6 +1133,26 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleUndo, handleRedo, selectedObjectId, commitSnapshot]);
 
+  useEffect(() => {
+    if (!registerBackHandler) return;
+    registerBackHandler(() => {
+      if (showSignatureModal) {
+        setShowSignatureModal(false);
+        return true;
+      }
+      if (showWatermarkPanel) {
+        setShowWatermarkPanel(false);
+        return true;
+      }
+      if (showPageNumPanel) {
+        setShowPageNumPanel(false);
+        return true;
+      }
+      return false;
+    });
+    return () => registerBackHandler(null);
+  }, [registerBackHandler, showSignatureModal, showWatermarkPanel, showPageNumPanel]);
+
   const handleInsertImageFile = (file: File) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -1198,9 +1221,11 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       const outName = fileName.toLowerCase().endsWith('.pdf')
         ? fileName.replace(/\.pdf$/i, '-gear95-edited.pdf')
         : `${fileName}-gear95-edited.pdf`;
-      downloadBytes(outBytes, outName);
-      setDownloadToast(true);
-      setTimeout(() => setDownloadToast(false), 3200);
+      await downloadBytes(outBytes, outName);
+      if (!isNativeApp()) {
+        setDownloadToast(true);
+        setTimeout(() => setDownloadToast(false), 3200);
+      }
     } catch (err) {
       console.error('Export failed:', err);
       alert('Failed to export PDF. Please check your edits and try again.');

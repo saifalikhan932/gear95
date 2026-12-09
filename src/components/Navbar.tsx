@@ -22,6 +22,7 @@ interface NavbarProps {
   onGoHome: () => void;
   onSelectTool: (toolId: ToolId) => void;
   onOpenDownloadModal: (focus?: 'windows' | 'android' | null) => void;
+  isNative?: boolean;
 }
 
 type MenuKey = 'edit' | 'convert' | 'organize' | 'all' | 'download' | null;
@@ -32,6 +33,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onGoHome,
   onSelectTool,
   onOpenDownloadModal,
+  isNative = false,
 }) => {
   const [openMenu, setOpenMenu] = useState<MenuKey>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -90,8 +92,9 @@ export const Navbar: React.FC<NavbarProps> = ({
           <BrandLogo size="md" />
         </button>
 
-        {/* Center/Left Navigation Dropdowns */}
-        <nav className="hidden items-center gap-1 md:flex" aria-label="Main Navigation">
+        {/* Center/Left Navigation Dropdowns (Web / Desktop only) */}
+        {!isNative && (
+          <nav className="hidden items-center gap-1 md:flex" aria-label="Main Navigation">
           {/* Edit PDF Dropdown */}
           <div className="relative">
             <button
@@ -391,17 +394,25 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </div>
         </nav>
+        )}
 
         {/* Right: Quick Launch + Light/Dark Toggle */}
         <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => handlePick('edit-pdf')}
-            className="hidden items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] sm:inline-flex"
-          >
-            <Sparkles className="h-4 w-4" />
-            <span>Open PDF Editor</span>
-          </button>
+          {isNative ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span>Offline App</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handlePick('edit-pdf')}
+              className="hidden items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] sm:inline-flex"
+            >
+              <Sparkles className="h-4 w-4" />
+              <span>Open PDF Editor</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -413,19 +424,21 @@ export const Navbar: React.FC<NavbarProps> = ({
             {darkMode ? <Sun className="h-5 w-5 text-amber-400" /> : <Moon className="h-5 w-5" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setMobileOpen(!mobileOpen)}
-            aria-label="Toggle Menu"
-            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 md:hidden dark:border-slate-700 dark:text-slate-200"
-          >
-            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
+          {!isNative && (
+            <button
+              type="button"
+              onClick={() => setMobileOpen(!mobileOpen)}
+              aria-label="Toggle Menu"
+              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 md:hidden dark:border-slate-700 dark:text-slate-200"
+            >
+              {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+          )}
         </div>
       </div>
 
-      {/* Mobile Drawer */}
-      {mobileOpen && (
+      {/* Mobile Drawer (Web only) */}
+      {!isNative && mobileOpen && (
         <div className="max-h-[75vh] overflow-y-auto border-t border-slate-200 bg-white px-4 py-4 md:hidden dark:border-slate-800 dark:bg-slate-900">
           <div className="space-y-4">
             {TOOL_CATEGORIES.map((cat) => (

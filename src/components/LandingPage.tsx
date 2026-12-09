@@ -23,6 +23,9 @@ interface LandingPageProps {
   onTrySamplePdf: () => void;
   onSelectTool: (toolId: ToolId) => void;
   onOpenDownloadModal: (focus?: 'windows' | 'android' | null) => void;
+  isNative?: boolean;
+  mobileTab?: 'home' | 'tools';
+  onGoToToolsTab?: () => void;
 }
 
 export const LandingPage: React.FC<LandingPageProps> = ({
@@ -30,6 +33,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onTrySamplePdf,
   onSelectTool,
   onOpenDownloadModal,
+  isNative = false,
+  mobileTab = 'home',
+  onGoToToolsTab,
 }) => {
   const [dragging, setDragging] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -55,14 +61,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
 
+  const showHero = !isNative || mobileTab === 'home';
+  const showToolsGrid = !isNative || mobileTab === 'tools';
+  const quickMobileTools = TOOLS.filter((t) =>
+    ['edit-pdf', 'sign-pdf', 'merge-pdf', 'compress-pdf'].includes(t.id)
+  );
+
   return (
-    <main>
-      {/* Non-intrusive Header Ad Banner */}
-      <div className="bg-white pt-4 dark:bg-[#0F172A]">
-        <AdSlot variant="header" />
-      </div>
+    <main className={isNative ? 'pb-24' : ''}>
+      {/* Non-intrusive Header Ad Banner (Web only) */}
+      {!isNative && (
+        <div className="bg-white pt-4 dark:bg-[#0F172A]">
+          <AdSlot variant="header" />
+        </div>
+      )}
 
       {/* Hero Section */}
+      {showHero && (
       <section className="relative overflow-hidden bg-white pb-14 pt-10 transition-colors dark:bg-[#0F172A]">
         {/* Subtle Royal Blue radial accent */}
         <div
@@ -138,14 +153,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <Wand2 className="h-3.5 w-3.5" />
               <span>Try Sample PDF in Editor</span>
             </button>
-            <button
-              type="button"
-              onClick={() => onOpenDownloadModal(null)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500"
-            >
-              <Download className="h-3.5 w-3.5 text-[#2563EB] dark:text-blue-400" />
-              <span>Get Desktop &amp; Android Apps</span>
-            </button>
+            {!isNative && (
+              <button
+                type="button"
+                onClick={() => onOpenDownloadModal(null)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 font-semibold text-slate-700 shadow-xs transition-colors hover:border-blue-300 hover:text-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:border-blue-500"
+              >
+                <Download className="h-3.5 w-3.5 text-[#2563EB] dark:text-blue-400" />
+                <span>Get Desktop &amp; Android Apps</span>
+              </button>
+            )}
             <span className="hidden sm:inline">•</span>
             <span>No account required</span>
             <span>•</span>
@@ -153,8 +170,55 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       </section>
+      )}
+
+      {/* Native Mobile Home Quick Actions */}
+      {isNative && mobileTab === 'home' && (
+        <section className="mx-auto max-w-4xl px-4 pb-6">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+              Quick Actions
+            </h2>
+            {onGoToToolsTab && (
+              <button
+                type="button"
+                onClick={onGoToToolsTab}
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] dark:text-blue-400"
+              >
+                <span>All {TOOLS.length} Tools</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            {quickMobileTools.map((tool) => (
+              <button
+                key={tool.id}
+                type="button"
+                onClick={() => onSelectTool(tool.id)}
+                className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900"
+              >
+                <span
+                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+                >
+                  <ToolIcon name={tool.iconName} className="h-5 w-5" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
+                    {tool.name}
+                  </div>
+                  <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    {tool.categoryLabel}
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* PDFgear-Style Categorized Tools Grid */}
+      {showToolsGrid && (
       <section
         id="all-tools"
         className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
@@ -263,8 +327,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           })}
         </div>
       </section>
+      )}
 
-      {/* Native Desktop & Mobile Download Section */}
+      {/* Native Desktop & Mobile Download Section (Web only) */}
+      {!isNative && (
       <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <div className="overflow-hidden rounded-3xl border border-blue-200/80 bg-gradient-to-br from-blue-50/80 via-white to-slate-50 p-6 shadow-sm sm:p-10 dark:border-blue-900/50 dark:from-slate-900 dark:via-[#0F172A] dark:to-slate-900">
           <div className="flex flex-col justify-between gap-8 lg:flex-row lg:items-center">
@@ -380,14 +446,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </div>
         </div>
       </section>
+      )}
 
-      {/* SEO Sections (Features, How To, FAQ) */}
-      <SeoSections />
-
-      {/* Tool Bottom Ad Slot */}
-      <div className="pb-12">
-        <AdSlot variant="bottom" />
-      </div>
+      {/* SEO Sections & Bottom Ad Slot (Web only) */}
+      {!isNative && (
+        <>
+          <SeoSections />
+          <div className="pb-12">
+            <AdSlot variant="bottom" />
+          </div>
+        </>
+      )}
     </main>
   );
 };

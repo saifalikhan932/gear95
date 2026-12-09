@@ -30,6 +30,7 @@ import {
   loadPdfJsDocument,
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
+import { isNativeApp } from '../utils/nativeFile';
 import {
   compressPdf,
   docxToPdf,
@@ -359,7 +360,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           if (!primaryFile) break;
           const blob = await pdfToWordDocx(primaryFile.bytes);
           const outName = primaryFile.name.replace(/\.pdf$/i, '') + '.docx';
-          downloadBytes(
+          await downloadBytes(
             blob,
             outName,
             'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -402,7 +403,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           const { pdfBytes } = await docxToPdf(primaryFile.file);
           const outName = primaryFile.name.replace(/\.docx$/i, '') + '.pdf';
           setGeneratedPdf({ bytes: pdfBytes, name: outName });
-          downloadBytes(pdfBytes, outName);
+          await downloadBytes(pdfBytes, outName);
           setStatusMsg(`Converted ${primaryFile.name} to ${outName}.`);
           break;
         }
@@ -415,7 +416,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           );
           const outName = 'gear95-images.pdf';
           setGeneratedPdf({ bytes: pdfBytes, name: outName });
-          downloadBytes(pdfBytes, outName);
+          await downloadBytes(pdfBytes, outName);
           setStatusMsg(`Created PDF from ${files.length} image(s).`);
           break;
         }
@@ -423,7 +424,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           const pdfBytes = await htmlOrTextToPdf(htmlInput, htmlMode === 'html');
           const outName = 'gear95-document.pdf';
           setGeneratedPdf({ bytes: pdfBytes, name: outName });
-          downloadBytes(pdfBytes, outName);
+          await downloadBytes(pdfBytes, outName);
           setStatusMsg('PDF generated cleanly.');
           break;
         }
@@ -435,7 +436,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           const pdfBytes = await mergePdfs(files.map((f) => f.bytes));
           const outName = 'gear95-merged.pdf';
           setGeneratedPdf({ bytes: pdfBytes, name: outName });
-          downloadBytes(pdfBytes, outName);
+          await downloadBytes(pdfBytes, outName);
           setStatusMsg(`Merged ${files.length} PDFs into ${outName}.`);
           break;
         }
@@ -477,7 +478,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           );
           const outName = primaryFile.name.replace(/\.pdf$/i, '-pages-deleted.pdf');
           setGeneratedPdf({ bytes: out, name: outName });
-          downloadBytes(out, outName);
+          await downloadBytes(out, outName);
           setStatusMsg(`Saved PDF with ${remaining.length} remaining page(s).`);
           break;
         }
@@ -497,7 +498,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           );
           const outName = primaryFile.name.replace(/\.pdf$/i, '-extracted.pdf');
           setGeneratedPdf({ bytes: out, name: outName });
-          downloadBytes(out, outName);
+          await downloadBytes(out, outName);
           setStatusMsg(`Extracted ${picked.length} page(s) to ${outName}.`);
           break;
         }
@@ -514,7 +515,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           const suffix = tool.id === 'rotate-pdf' ? '-rotated.pdf' : '-reordered.pdf';
           const outName = primaryFile.name.replace(/\.pdf$/i, suffix);
           setGeneratedPdf({ bytes: out, name: outName });
-          downloadBytes(out, outName);
+          await downloadBytes(out, outName);
           setStatusMsg(`Saved ${outName}.`);
           break;
         }
@@ -531,7 +532,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
             { printing: allowPrint, copying: allowCopy, modifying: allowModify }
           );
           const outName = primaryFile.name.replace(/\.pdf$/i, '-protected.pdf');
-          downloadBytes(encrypted, outName);
+          await downloadBytes(encrypted, outName);
           setStatusMsg(`Encrypted with AES-256 and downloaded ${outName}.`);
           break;
         }
@@ -544,7 +545,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           const unlocked = await unlockPdfWithPassword(primaryFile.bytes, password);
           const outName = primaryFile.name.replace(/\.pdf$/i, '-unlocked.pdf');
           setGeneratedPdf({ bytes: unlocked, name: outName });
-          downloadBytes(unlocked, outName);
+          await downloadBytes(unlocked, outName);
           setStatusMsg(`Unlocked and downloaded ${outName}.`);
           break;
         }
@@ -564,8 +565,10 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
         ? files.length >= 2
         : files.length >= 1;
 
+  const isNative = isNativeApp();
+
   return (
-    <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+    <main className={`mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8 ${isNative ? 'pb-24' : ''}`}>
       <button
         type="button"
         onClick={onBack}
@@ -1300,8 +1303,8 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
         )}
       </div>
 
-      {/* Tool Bottom Ad Banner */}
-      <AdSlot variant="bottom" className="mt-10" />
+      {/* Tool Bottom Ad Banner (web only) */}
+      {!isNative && <AdSlot variant="bottom" className="mt-10" />}
     </main>
   );
 };
