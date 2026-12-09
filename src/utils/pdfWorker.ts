@@ -54,8 +54,9 @@ export async function renderPdfPageToCanvas(
 export async function downloadBytes(
   bytes: Uint8Array | Blob,
   filename: string,
-  mimeType = 'application/pdf'
-): Promise<void> {
+  mimeType = 'application/pdf',
+  source: 'edited' | 'scanned' | 'converted' = 'edited'
+): Promise<boolean> {
   const blob =
     bytes instanceof Blob
       ? bytes
@@ -64,8 +65,8 @@ export async function downloadBytes(
         });
 
   if (isNativeApp()) {
-    await saveFileNatively(blob, filename, mimeType);
-    return;
+    const saved = await saveFileNatively(blob, filename, mimeType, source);
+    return saved !== null;
   }
 
   const url = URL.createObjectURL(blob);
@@ -76,6 +77,7 @@ export async function downloadBytes(
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return true;
 }
 
 export function formatFileSize(bytes: number): string {

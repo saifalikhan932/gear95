@@ -1,6 +1,8 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { Share } from '@capacitor/share';
+import { addOrUpdateRecentFile } from './recentFiles';
+import { hapticNotify } from './haptics';
 
 export interface NativeSavedFileInfo {
   fileName: string;
@@ -10,7 +12,10 @@ export interface NativeSavedFileInfo {
 }
 
 type SaveListener = (info: NativeSavedFileInfo) => void;
+type SaveAsPromptHandler = (suggestedName: string) => Promise<string | null>;
+
 const listeners = new Set<SaveListener>();
+let saveAsHandler: SaveAsPromptHandler | null = null;
 
 export function isNativeApp(): boolean {
   try {
@@ -26,6 +31,10 @@ export function isNativeAndroid(): boolean {
   } catch {
     return false;
   }
+}
+
+export function registerSaveAsHandler(handler: SaveAsPromptHandler | null) {
+  saveAsHandler = handler;
 }
 
 export function subscribeNativeFileSaved(listener: SaveListener): () => void {
@@ -64,9 +73,19 @@ function sanitizeFileName(name: string): string {
 export async function saveFileNatively(
   blob: Blob,
   filename: string,
-  mimeType = 'application/pdf'
-): Promise<NativeSavedFileInfo> {
-  const safeName = sanitizeFileName(filename);
+  mimeType = 'application/pdf',
+  source: 'edited' | 'scanned' | 'converted' = 'edited'
+): Promise<NativeSavedFileInfo | null> {
+  let chosenName = filename;
+  if (saveAsHandler) {
+    const promptResult = await saveAsHandler(filename);
+    if (!promptResult) {
+      return null; // User cancelled Save As dialog
+    }
+    chosenName = promptResult;
+  }
+
+  const safeName = sanitizeFileName(chosenName);
   const base64Data = await blobToBase64(blob);
 
   try {
@@ -80,19 +99,22 @@ export async function saveFileNatively(
 
   let savedUri = '';
   let locationLabel = `Documents/Gear95/${safeName}`;
+  let storageDir: 'documents' | 'cache' = 'documents';
+  let storagePath = `Gear95/${safeName}`;
 
   try {
     const res = await Filesystem.writeFile({
-      path: `Gear95/${safeName}`,
+      path: storagePath,
       data: base64Data,
       directory: Directory.Documents,
       recursive: true,
     });
     savedUri = res.uri;
   } catch {
-    // Fallback to app external/documents/cache directory if public Documents fails
+    storageDir = 'cache';
+    storagePath = safeName;
     const fallbackRes = await Filesystem.writeFile({
-      path: safeName,
+      path: storagePath,
       data: base64Data,
       directory: Directory.Cache,
       recursive: true,
@@ -100,6 +122,19 @@ export async function saveFileNatively(
     savedUri = fallbackRes.uri;
     locationLabel = `App Storage/${safeName}`;
   }
+
+  addOrUpdateRecentFile({
+    fileName: safeName,
+    sizeBytes: blob.size,
+    mimeType,
+    locationLabel,
+    uri: savedUri,
+    storageDir,
+    storagePath,
+    source,
+  });
+
+  await hapticNotify('success');
 
   const info: NativeSavedFileInfo = {
     fileName: safeName,

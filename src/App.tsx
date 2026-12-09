@@ -1,21 +1,28 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, FileUp, ShieldCheck, Wand2 } from 'lucide-react';
+import { ArrowLeft, Camera, FileUp, ShieldCheck, Wand2 } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
+import { SplashScreen } from '@capacitor/splash-screen';
+import { StatusBar, Style } from '@capacitor/status-bar';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { Footer } from './components/SeoSections';
 import { PdfEditorWorkspace } from './components/PdfEditorWorkspace';
 import { ToolWorkspace } from './components/ToolWorkspace';
+import { DocumentScannerView } from './components/DocumentScannerView';
 import { DownloadAppsModal } from './components/DownloadAppsModal';
 import { NativeSaveModal } from './components/NativeSaveModal';
+import { SaveAsModal } from './components/SaveAsModal';
 import { MobileBottomNav, type MobileTab } from './components/MobileBottomNav';
 import { MobileAboutView } from './components/MobileAboutView';
 import { ToolIcon } from './components/ToolIcon';
 import { AdSlot } from './components/AdSlot';
 import { getToolById } from './data/tools';
 import { createSamplePdf } from './utils/pdfWorker';
+import { hapticTap } from './utils/haptics';
 import {
+  isNativeAndroid,
   isNativeApp,
+  registerSaveAsHandler,
   subscribeNativeFileSaved,
   type NativeSavedFileInfo,
 } from './utils/nativeFile';
@@ -23,6 +30,7 @@ import type { EditorTab, EditorToolMode, ToolId } from './types/pdf';
 
 type AppRoute =
   | { view: 'home' }
+  | { view: 'scanner' }
   | { view: 'tool'; toolId: ToolId }
   | {
       view: 'editor-picker';
@@ -60,6 +68,10 @@ export function App() {
     focus: 'windows' | 'android' | null;
   }>({ open: false, focus: null });
   const [nativeSavedFile, setNativeSavedFile] = useState<NativeSavedFileInfo | null>(null);
+  const [saveAsPrompt, setSaveAsPrompt] = useState<{
+    suggestedName: string;
+    resolve: (finalName: string | null) => void;
+  } | null>(null);
 
   const pickerInputRef = useRef<HTMLInputElement>(null);
   const editorBackHandlerRef = useRef<(() => boolean) | null>(null);
@@ -76,12 +88,32 @@ export function App() {
     }
   }, [darkMode]);
 
-  // Subscribe to native Android file saves to display Saved to Device Storage modal
+  // Configure Android Royal Blue Status Bar & Splash Screen on startup
   useEffect(() => {
-    return subscribeNativeFileSaved((info) => {
+    if (!isNativeAndroid()) return;
+    StatusBar.setBackgroundColor({ color: '#2563EB' }).catch(() => undefined);
+    StatusBar.setStyle({ style: Style.Dark }).catch(() => undefined);
+    SplashScreen.hide().catch(() => undefined);
+  }, []);
+
+  // Register native Save As prompt handler + file saved notification modal
+  useEffect(() => {
+    if (isNative) {
+      registerSaveAsHandler(
+        (suggestedName) =>
+          new Promise<string | null>((resolve) => {
+            setSaveAsPrompt({ suggestedName, resolve });
+          })
+      );
+    }
+    const unsub = subscribeNativeFileSaved((info) => {
       setNativeSavedFile(info);
     });
-  }, []);
+    return () => {
+      registerSaveAsHandler(null);
+      unsub();
+    };
+  }, [isNative]);
 
   const openFileInEditor = async (
     file: File,
@@ -95,6 +127,16 @@ export function App() {
       fileName: file.name,
       initialTab,
       initialMode,
+    });
+  };
+
+  const openBytesInEditor = (bytes: Uint8Array, fileName: string) => {
+    setRoute({
+      view: 'editor',
+      pdfBytes: bytes,
+      fileName,
+      initialTab: 'edit',
+      initialMode: 'edit-text',
     });
   };
 
@@ -113,8 +155,13 @@ export function App() {
   };
 
   const handleSelectTool = (toolId: ToolId) => {
-    const tool = getToolById(toolId);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (toolId === 'scan-pdf') {
+      lastEditorReturnTabRef.current = mobileTab;
+      setRoute({ view: 'scanner' });
+      return;
+    }
+    const tool = getToolById(toolId);
     if (tool.opensEditor) {
       lastEditorReturnTabRef.current = mobileTab;
       setRoute({
@@ -129,6 +176,7 @@ export function App() {
   };
 
   const handleMobileTabChange = (tab: MobileTab) => {
+    hapticTap('light');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setMobileTab(tab);
     if (tab === 'editor') {
@@ -145,6 +193,11 @@ export function App() {
   };
 
   const handleGoBack = useCallback(() => {
+    if (saveAsPrompt) {
+      saveAsPrompt.resolve(null);
+      setSaveAsPrompt(null);
+      return true;
+    }
     if (nativeSavedFile) {
       setNativeSavedFile(null);
       return true;
@@ -157,6 +210,15 @@ export function App() {
       if (editorBackHandlerRef.current && editorBackHandlerRef.current()) {
         return true;
       }
+      setRoute({ view: 'home' });
+      if (isNative) {
+        setMobileTab(
+          lastEditorReturnTabRef.current === 'editor' ? 'home' : lastEditorReturnTabRef.current
+        );
+      }
+      return true;
+    }
+    if (route.view === 'scanner') {
       setRoute({ view: 'home' });
       if (isNative) {
         setMobileTab(
@@ -180,7 +242,7 @@ export function App() {
       return true;
     }
     return false;
-  }, [nativeSavedFile, downloadModal.open, route.view, isNative, mobileTab]);
+  }, [saveAsPrompt, nativeSavedFile, downloadModal.open, route.view, isNative, mobileTab]);
 
   // Android hardware back button handling via @capacitor/app
   useEffect(() => {
@@ -226,7 +288,10 @@ export function App() {
         <div className="flex min-h-screen flex-col bg-white text-slate-900 transition-colors dark:bg-[#0F172A] dark:text-slate-100">
           <Navbar
             darkMode={darkMode}
-            onToggleDarkMode={() => setDarkMode((d) => !d)}
+            onToggleDarkMode={() => {
+              hapticTap('light');
+              setDarkMode((d) => !d);
+            }}
             onGoHome={() => {
               window.scrollTo({ top: 0, behavior: 'smooth' });
               setRoute({ view: 'home' });
@@ -241,19 +306,39 @@ export function App() {
             {route.view === 'home' && isNative && mobileTab === 'about' && (
               <MobileAboutView
                 darkMode={darkMode}
-                onToggleDarkMode={() => setDarkMode((d) => !d)}
+                onToggleDarkMode={() => {
+                  hapticTap('light');
+                  setDarkMode((d) => !d);
+                }}
               />
             )}
 
             {route.view === 'home' && (!isNative || mobileTab === 'home' || mobileTab === 'tools') && (
               <LandingPage
                 onOpenPdfInEditor={(file) => openFileInEditor(file, 'edit', 'edit-text')}
+                onOpenPdfBytesInEditor={openBytesInEditor}
                 onTrySamplePdf={() => openSampleInEditor('edit', 'edit-text')}
                 onSelectTool={handleSelectTool}
                 onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
                 isNative={isNative}
                 mobileTab={mobileTab === 'tools' ? 'tools' : 'home'}
                 onGoToToolsTab={() => handleMobileTabChange('tools')}
+              />
+            )}
+
+            {route.view === 'scanner' && (
+              <DocumentScannerView
+                onBack={() => {
+                  setRoute({ view: 'home' });
+                  if (isNative) {
+                    setMobileTab(
+                      lastEditorReturnTabRef.current === 'editor'
+                        ? 'home'
+                        : lastEditorReturnTabRef.current
+                    );
+                  }
+                }}
+                onOpenInEditor={openBytesInEditor}
               />
             )}
 
@@ -264,15 +349,7 @@ export function App() {
                   setRoute({ view: 'home' });
                   if (isNative) setMobileTab('tools');
                 }}
-                onOpenInEditor={(bytes, name) =>
-                  setRoute({
-                    view: 'editor',
-                    pdfBytes: bytes,
-                    fileName: name,
-                    initialTab: 'edit',
-                    initialMode: 'edit-text',
-                  })
-                }
+                onOpenInEditor={openBytesInEditor}
               />
             )}
 
@@ -379,9 +456,27 @@ export function App() {
             />
           )}
 
+          {/* Prominent "Scan Document" Floating Action Button on Mobile */}
+          {isNative && route.view === 'home' && (mobileTab === 'home' || mobileTab === 'tools') && (
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap('medium');
+                handleSelectTool('scan-pdf');
+              }}
+              aria-label="Scan Document"
+              className="fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#2563EB] to-[#1D4ED8] px-5 py-3.5 text-sm font-bold text-white shadow-xl shadow-blue-600/35 transition-transform active:scale-95"
+            >
+              <Camera className="h-5 w-5" />
+              <span>Scan Document</span>
+            </button>
+          )}
+
           {isNative && (
             <MobileBottomNav
-              activeTab={route.view === 'tool' ? 'tools' : mobileTab}
+              activeTab={
+                route.view === 'tool' || route.view === 'scanner' ? 'tools' : mobileTab
+              }
               onSelectTab={handleMobileTabChange}
             />
           )}
@@ -393,6 +488,20 @@ export function App() {
             />
           )}
         </div>
+      )}
+
+      {saveAsPrompt && (
+        <SaveAsModal
+          suggestedName={saveAsPrompt.suggestedName}
+          onConfirm={(finalName) => {
+            saveAsPrompt.resolve(finalName);
+            setSaveAsPrompt(null);
+          }}
+          onCancel={() => {
+            saveAsPrompt.resolve(null);
+            setSaveAsPrompt(null);
+          }}
+        />
       )}
 
       {nativeSavedFile && (

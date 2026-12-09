@@ -30,7 +30,8 @@ export type ToolId =
   | 'rearrange-pages'
   | 'protect-pdf'
   | 'unlock-pdf'
-  | 'redact-pdf';
+  | 'redact-pdf'
+  | 'scan-pdf';
 
 export interface ToolDefinition {
   id: ToolId;

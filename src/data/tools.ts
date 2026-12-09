@@ -181,6 +181,19 @@ export const TOOLS: ToolDefinition[] = [
 
   // Convert to PDF
   {
+    id: 'scan-pdf',
+    name: 'Scan to PDF',
+    shortDesc: 'Capture documents with your camera, apply B&W/Auto filters, and save as PDF.',
+    category: 'convert-to',
+    categoryLabel: 'Convert to PDF',
+    accentBg: 'bg-blue-50 dark:bg-blue-950/60',
+    accentText: 'text-[#2563EB] dark:text-blue-400',
+    iconName: 'ScanLine',
+    acceptedFiles: 'image/*',
+    multiple: true,
+    badge: 'Mobile',
+  },
+  {
     id: 'word-to-pdf',
     name: 'Word to PDF',
     shortDesc: 'Convert .docx Word documents into clean, paginated PDF files in-browser.',

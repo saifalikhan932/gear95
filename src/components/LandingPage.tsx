@@ -10,16 +10,21 @@ import {
   Monitor,
   Smartphone,
   Clock,
+  Star,
 } from 'lucide-react';
-import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
+import { TOOL_CATEGORIES, TOOLS, getToolById } from '../data/tools';
 import type { ToolCategory, ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { AdSlot } from './AdSlot';
 import { SeoSections } from './SeoSections';
+import { RecentFilesPanel } from './RecentFilesPanel';
 import { APP_DOWNLOADS, getDownloadAnchorProps } from '../config/downloads';
+import { getFavoriteToolIds, toggleFavoriteToolId } from '../utils/favorites';
+import { hapticTap } from '../utils/haptics';
 
 interface LandingPageProps {
   onOpenPdfInEditor: (file: File) => void;
+  onOpenPdfBytesInEditor?: (bytes: Uint8Array, fileName: string) => void;
   onTrySamplePdf: () => void;
   onSelectTool: (toolId: ToolId) => void;
   onOpenDownloadModal: (focus?: 'windows' | 'android' | null) => void;
@@ -30,6 +35,7 @@ interface LandingPageProps {
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenPdfInEditor,
+  onOpenPdfBytesInEditor,
   onTrySamplePdf,
   onSelectTool,
   onOpenDownloadModal,
@@ -40,6 +46,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [dragging, setDragging] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'all' | ToolCategory>('all');
+  const [favoriteIds, setFavoriteIds] = useState<ToolId[]>(() => getFavoriteToolIds());
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleDrop = (e: React.DragEvent) => {
@@ -64,8 +71,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const showHero = !isNative || mobileTab === 'home';
   const showToolsGrid = !isNative || mobileTab === 'tools';
   const quickMobileTools = TOOLS.filter((t) =>
-    ['edit-pdf', 'sign-pdf', 'merge-pdf', 'compress-pdf'].includes(t.id)
+    ['scan-pdf', 'edit-pdf', 'sign-pdf', 'merge-pdf'].includes(t.id)
   );
+  const favoriteTools = favoriteIds.map((id) => getToolById(id)).filter(Boolean);
+
+  const handleToggleFavorite = (e: React.MouseEvent, toolId: ToolId) => {
+    e.stopPropagation();
+    hapticTap('light');
+    setFavoriteIds(toggleFavoriteToolId(toolId));
+  };
 
   return (
     <main className={isNative ? 'pb-24' : ''}>
@@ -172,49 +186,111 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
       )}
 
-      {/* Native Mobile Home Quick Actions */}
+      {/* Native Mobile Home: Pinned Favorites, Quick Actions & Recent Files */}
       {isNative && mobileTab === 'home' && (
-        <section className="mx-auto max-w-4xl px-4 pb-6">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
-              Quick Actions
-            </h2>
-            {onGoToToolsTab && (
-              <button
-                type="button"
-                onClick={onGoToToolsTab}
-                className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] dark:text-blue-400"
-              >
-                <span>All {TOOLS.length} Tools</span>
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            {quickMobileTools.map((tool) => (
-              <button
-                key={tool.id}
-                type="button"
-                onClick={() => onSelectTool(tool.id)}
-                className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900"
-              >
-                <span
-                  className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+        <>
+          {favoriteTools.length > 0 && (
+            <section className="mx-auto max-w-4xl px-4 pb-6">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="inline-flex items-center gap-1.5 font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                  <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                  <span>Pinned Favorites</span>
+                </h2>
+                {onGoToToolsTab && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hapticTap('light');
+                      onGoToToolsTab();
+                    }}
+                    className="text-xs font-bold text-[#2563EB] dark:text-blue-400"
+                  >
+                    Manage ★
+                  </button>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {favoriteTools.map((tool) => (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => {
+                      hapticTap('light');
+                      onSelectTool(tool.id);
+                    }}
+                    className="flex items-center gap-3 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-blue-900/60 dark:bg-blue-950/30"
+                  >
+                    <span
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+                    >
+                      <ToolIcon name={tool.iconName} className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
+                        {tool.name}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                        {tool.categoryLabel}
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <section className="mx-auto max-w-4xl px-4 pb-6">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                Quick Actions
+              </h2>
+              {onGoToToolsTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    onGoToToolsTab();
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] dark:text-blue-400"
                 >
-                  <ToolIcon name={tool.iconName} className="h-5 w-5" />
-                </span>
-                <div className="min-w-0">
-                  <div className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
-                    {tool.name}
+                  <span>All {TOOLS.length} Tools</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              {quickMobileTools.map((tool) => (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    onSelectTool(tool.id);
+                  }}
+                  className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <span
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+                  >
+                    <ToolIcon name={tool.iconName} className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
+                      {tool.name}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {tool.categoryLabel}
+                    </div>
                   </div>
-                  <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {tool.categoryLabel}
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          {onOpenPdfBytesInEditor && (
+            <RecentFilesPanel onOpenPdfBytes={onOpenPdfBytesInEditor} />
+          )}
+        </>
       )}
 
       {/* PDFgear-Style Categorized Tools Grid */}
@@ -223,8 +299,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         id="all-tools"
         className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
       >
-        {/* Filter & Search Bar */}
-        <div className="mb-8 flex flex-col items-stretch justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900/60">
+        {/* Filter & Search Bar (Search first on mobile Tools tab) */}
+        <div className="mb-8 flex flex-col-reverse items-stretch justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900/60">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
@@ -293,34 +369,62 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {catTools.map((tool) => (
-                    <button
-                      key={tool.id}
-                      type="button"
-                      onClick={() => onSelectTool(tool.id)}
-                      className="group relative flex flex-col items-start rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-600/5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70"
-                    >
-                      {tool.badge && (
-                        <span className="absolute right-4 top-4 inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:bg-blue-950 dark:text-blue-300">
-                          <Sparkles className="h-2.5 w-2.5" />
-                          {tool.badge}
-                        </span>
-                      )}
-
+                  {catTools.map((tool) => {
+                    const isFav = favoriteIds.includes(tool.id);
+                    return (
                       <div
-                        className={`mb-4 flex h-12 w-12 items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${tool.accentBg} ${tool.accentText}`}
+                        key={tool.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          hapticTap('light');
+                          onSelectTool(tool.id);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            onSelectTool(tool.id);
+                          }
+                        }}
+                        className="group relative flex cursor-pointer flex-col items-start rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-600/5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70"
                       >
-                        <ToolIcon name={tool.iconName} className="h-6 w-6" />
-                      </div>
+                        <div className="absolute right-3.5 top-3.5 flex items-center gap-1.5">
+                          {tool.badge && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:bg-blue-950 dark:text-blue-300">
+                              <Sparkles className="h-2.5 w-2.5" />
+                              {tool.badge}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            aria-label={isFav ? `Unpin ${tool.name}` : `Pin ${tool.name} to Home`}
+                            title={isFav ? 'Unpin from Home' : 'Pin to Home'}
+                            onClick={(e) => handleToggleFavorite(e, tool.id)}
+                            className={`rounded-lg p-1.5 transition-colors ${
+                              isFav
+                                ? 'bg-amber-50 text-amber-500 dark:bg-amber-950/50 dark:text-amber-400'
+                                : 'text-slate-300 hover:bg-slate-100 hover:text-amber-400 dark:text-slate-600 dark:hover:bg-slate-800'
+                            }`}
+                          >
+                            <Star className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`} />
+                          </button>
+                        </div>
 
-                      <h3 className="font-display text-base font-bold text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400">
-                        {tool.name}
-                      </h3>
-                      <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                        {tool.shortDesc}
-                      </p>
-                    </button>
-                  ))}
+                        <div
+                          className={`mb-4 flex h-12 w-12 items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${tool.accentBg} ${tool.accentText}`}
+                        >
+                          <ToolIcon name={tool.iconName} className="h-6 w-6" />
+                        </div>
+
+                        <h3 className="font-display text-base font-bold text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400">
+                          {tool.name}
+                        </h3>
+                        <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                          {tool.shortDesc}
+                        </p>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             );
