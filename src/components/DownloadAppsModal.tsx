@@ -99,7 +99,9 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
                       className={`inline-flex h-12 w-12 items-center justify-center rounded-2xl shadow-sm ${
                         isWin
                           ? 'bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white'
-                          : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                          : item.available
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
                       }`}
                     >
                       {isWin ? (
@@ -150,10 +152,14 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
                   {item.available ? (
                     <a
                       {...getDownloadAnchorProps(item)}
-                      className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 py-3 text-sm font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98]"
+                      className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-white shadow-md transition-all active:scale-[0.98] ${
+                        isWin
+                          ? 'bg-[#2563EB] shadow-blue-600/25 hover:bg-[#1D4ED8]'
+                          : 'bg-emerald-600 shadow-emerald-600/20 hover:bg-emerald-700'
+                      }`}
                     >
                       <Download className="h-4 w-4" />
-                      <span>Download Windows (.exe)</span>
+                      <span>Download {isWin ? 'Windows (.exe)' : 'Android (.apk)'}</span>
                     </a>
                   ) : (
                     <button

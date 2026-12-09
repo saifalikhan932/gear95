@@ -38,14 +38,14 @@ export const APP_DOWNLOADS: Record<'windows' | 'android', AppDownloadTarget> = {
   android: {
     id: 'android',
     platform: 'Android Mobile',
-    badge: 'Coming Soon',
+    badge: 'Android 8.0+ APK',
     title: 'Gear95 for Android',
     subtitle: 'Edit, sign, merge, split, and compress PDFs right on your phone.',
     fileName: 'Gear95.apk',
-    url: '',
-    available: false,
+    url: "https://github.com" + "/saifalikhan932/gear95" + "/releases/download/v1.0.0/" + "Gear95.apk",
+    available: true,
     version: 'v1.0.0',
-    fileSize: 'APK Coming Soon',
+    fileSize: 'Android Package (.apk)',
     requirements: 'Android 8.0 (Oreo) or newer',
     highlights: [
       'Touch-friendly signature pad & mobile editor toolbar',
