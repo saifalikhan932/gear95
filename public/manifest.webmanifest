@@ -1,0 +1,21 @@
+{
+  "name": "Gear95 — PDF Editor & All-in-One Tools",
+  "short_name": "Gear95",
+  "description": "Free Online PDF Editor & All-in-One Tools — 100% private in-browser PDF editing, scanning, signing, and conversion.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#2563EB",
+  "theme_color": "#2563EB",
+  "icons": [
+    {
+      "src": "./apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

@@ -1,5 +1,7 @@
+export type DownloadPlatformId = 'windows' | 'android' | 'ios';
+
 export interface AppDownloadTarget {
-  id: 'windows' | 'android';
+  id: DownloadPlatformId;
   platform: string;
   badge: string;
   title: string;
@@ -14,9 +16,9 @@ export interface AppDownloadTarget {
 }
 
 /**
- * Centralized download configuration for Gear95 native apps.
+ * Centralized download configuration for Gear95 native & standalone apps.
  */
-export const APP_DOWNLOADS: Record<'windows' | 'android', AppDownloadTarget> = {
+export const APP_DOWNLOADS: Record<DownloadPlatformId, AppDownloadTarget> = {
   windows: {
     id: 'windows',
     platform: 'Windows Desktop',
@@ -40,7 +42,7 @@ export const APP_DOWNLOADS: Record<'windows' | 'android', AppDownloadTarget> = {
     platform: 'Android Mobile',
     badge: 'Android 8.0+ APK',
     title: 'Gear95 for Android',
-    subtitle: 'Edit, sign, merge, split, and compress PDFs right on your phone.',
+    subtitle: 'Edit, scan, sign, merge, split, and compress PDFs right on your phone.',
     fileName: 'Gear95.apk',
     url: "https://github.com" + "/saifalikhan932/gear95" + "/releases/download/v1.0.0/" + "Gear95.apk",
     available: true,
@@ -48,9 +50,27 @@ export const APP_DOWNLOADS: Record<'windows' | 'android', AppDownloadTarget> = {
     fileSize: 'Android Package (.apk)',
     requirements: 'Android 8.0 (Oreo) or newer',
     highlights: [
-      'Touch-friendly signature pad & mobile editor toolbar',
+      'Camera Document Scanner + Recent Files dashboard',
       'Private on-device PDF processing with zero uploads',
-      'Instant PDF to JPG, Word, and Merge workflows',
+      'Saves directly to Documents/Gear95 with Share sheet',
+    ],
+  },
+  ios: {
+    id: 'ios',
+    platform: 'iPhone & iPad',
+    badge: 'iOS / iPadOS App',
+    title: 'Gear95 for iOS',
+    subtitle: 'Install Gear95 directly onto your iPhone or iPad Home Screen via Safari.',
+    fileName: 'Add to Home Screen',
+    url: '#ios-install',
+    available: true,
+    version: 'v1.0.0',
+    fileSize: 'Standalone iOS App',
+    requirements: 'iPhone & iPad (iOS / iPadOS Safari)',
+    highlights: [
+      'Launches full-screen with our Royal Blue app icon',
+      'Works privately offline with zero App Store wait',
+      'Scan documents, sign contracts, and edit PDFs on iOS',
     ],
   },
 };

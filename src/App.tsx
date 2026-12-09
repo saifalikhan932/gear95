@@ -27,6 +27,7 @@ import {
   type NativeSavedFileInfo,
 } from './utils/nativeFile';
 import type { EditorTab, EditorToolMode, ToolId } from './types/pdf';
+import type { DownloadPlatformId } from './config/downloads';
 
 type AppRoute =
   | { view: 'home' }
@@ -65,7 +66,7 @@ export function App() {
   const [pickerDragging, setPickerDragging] = useState(false);
   const [downloadModal, setDownloadModal] = useState<{
     open: boolean;
-    focus: 'windows' | 'android' | null;
+    focus: DownloadPlatformId | null;
   }>({ open: false, focus: null });
   const [nativeSavedFile, setNativeSavedFile] = useState<NativeSavedFileInfo | null>(null);
   const [saveAsPrompt, setSaveAsPrompt] = useState<{
@@ -88,10 +89,12 @@ export function App() {
     }
   }, [darkMode]);
 
-  // Configure Android Royal Blue Status Bar & Splash Screen on startup
+  // Configure Native Status Bar & Splash Screen on startup (Android & iOS)
   useEffect(() => {
-    if (!isNativeAndroid()) return;
-    StatusBar.setBackgroundColor({ color: '#2563EB' }).catch(() => undefined);
+    if (!isNativeApp()) return;
+    if (isNativeAndroid()) {
+      StatusBar.setBackgroundColor({ color: '#2563EB' }).catch(() => undefined);
+    }
     StatusBar.setStyle({ style: Style.Dark }).catch(() => undefined);
     SplashScreen.hide().catch(() => undefined);
   }, []);

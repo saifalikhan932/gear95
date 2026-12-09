@@ -7,6 +7,7 @@ import {
   Moon,
   Smartphone,
   Sun,
+  TabletSmartphone,
   X,
   Sparkles,
 } from 'lucide-react';
@@ -14,14 +15,14 @@ import { BrandLogo } from './BrandLogo';
 import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
 import type { ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
-import { APP_DOWNLOADS, getDownloadAnchorProps } from '../config/downloads';
+import { APP_DOWNLOADS, getDownloadAnchorProps, type DownloadPlatformId } from '../config/downloads';
 
 interface NavbarProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onGoHome: () => void;
   onSelectTool: (toolId: ToolId) => void;
-  onOpenDownloadModal: (focus?: 'windows' | 'android' | null) => void;
+  onOpenDownloadModal: (focus?: DownloadPlatformId | null) => void;
   isNative?: boolean;
 }
 
@@ -376,6 +377,27 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </div>
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOpenMenu(null);
+                    onOpenDownloadModal('ios');
+                  }}
+                  className="mt-1 flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-900 text-white dark:bg-white dark:text-slate-900">
+                    <TabletSmartphone className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      Download for iOS
+                    </div>
+                    <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                      iPhone &amp; iPad • Add to Home Screen
+                    </div>
+                  </div>
+                </button>
 
                 <div className="mt-2 border-t border-slate-100 pt-2 dark:border-slate-800">
                   <button
