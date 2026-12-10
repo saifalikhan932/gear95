@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Download,
+  Laptop,
   Menu,
   Monitor,
   Moon,
@@ -328,6 +329,24 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </div>
                     <div className="truncate text-xs text-slate-500 dark:text-slate-400">
                       {APP_DOWNLOADS.windows.fileName} • {APP_DOWNLOADS.windows.badge}
+                    </div>
+                  </div>
+                </a>
+
+                <a
+                  {...getDownloadAnchorProps(APP_DOWNLOADS.macos)}
+                  onClick={() => setOpenMenu(null)}
+                  className="mt-1 flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-indigo-50/70 dark:hover:bg-slate-800"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400">
+                    <Laptop className="h-5 w-5" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold text-slate-900 dark:text-white">
+                      macOS Desktop (.dmg)
+                    </div>
+                    <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                      {APP_DOWNLOADS.macos.fileName} • {APP_DOWNLOADS.macos.badge}
                     </div>
                   </div>
                 </a>

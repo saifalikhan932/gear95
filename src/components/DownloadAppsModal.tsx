@@ -5,6 +5,7 @@ import {
   Clock,
   Compass,
   Download,
+  Laptop,
   Monitor,
   PlusSquare,
   Share,
@@ -33,7 +34,12 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
     initialFocus === 'android' && !APP_DOWNLOADS.android.available
   );
   const [showIosGuide, setShowIosGuide] = useState(initialFocus === 'ios');
-  const targets = [APP_DOWNLOADS.windows, APP_DOWNLOADS.android, APP_DOWNLOADS.ios];
+  const targets = [
+    APP_DOWNLOADS.windows,
+    APP_DOWNLOADS.macos,
+    APP_DOWNLOADS.android,
+    APP_DOWNLOADS.ios,
+  ];
 
   return (
     <div
@@ -66,7 +72,7 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {showIosGuide
                   ? 'Full-screen standalone iOS experience via Safari'
-                  : 'Windows Desktop, Android Mobile & iOS / iPadOS'}
+                  : 'Windows, macOS, Android & iOS / iPadOS'}
               </p>
             </div>
           </div>
@@ -200,10 +206,11 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
               </div>
             )}
 
-            {/* Platform Cards: Windows, Android, iOS */}
-            <div className="grid gap-5 p-6 md:grid-cols-3">
+            {/* Platform Cards: Windows, macOS, Android, iOS */}
+            <div className="grid gap-4 p-6 sm:grid-cols-2">
               {targets.map((item) => {
                 const isWin = item.id === 'windows';
+                const isMac = item.id === 'macos';
                 const isIos = item.id === 'ios';
                 const isHighlighted = initialFocus === item.id;
                 return (
@@ -221,15 +228,19 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
                           className={`inline-flex h-11 w-11 items-center justify-center rounded-2xl shadow-sm ${
                             isWin
                               ? 'bg-gradient-to-br from-[#2563EB] to-[#1D4ED8] text-white'
-                              : isIos
-                                ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                                : item.available
-                                  ? 'bg-emerald-600 text-white'
-                                  : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                              : isMac
+                                ? 'bg-gradient-to-br from-indigo-600 to-blue-700 text-white'
+                                : isIos
+                                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
+                                  : item.available
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
                           }`}
                         >
                           {isWin ? (
                             <Monitor className="h-5 w-5" />
+                          ) : isMac ? (
+                            <Laptop className="h-5 w-5" />
                           ) : isIos ? (
                             <TabletSmartphone className="h-5 w-5" />
                           ) : (
@@ -288,11 +299,20 @@ export const DownloadAppsModal: React.FC<DownloadAppsModalProps> = ({
                           className={`flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-xs font-bold text-white shadow-md transition-all active:scale-[0.98] ${
                             isWin
                               ? 'bg-[#2563EB] shadow-blue-600/25 hover:bg-[#1D4ED8]'
-                              : 'bg-emerald-600 shadow-emerald-600/20 hover:bg-emerald-700'
+                              : isMac
+                                ? 'bg-indigo-600 shadow-indigo-600/25 hover:bg-indigo-700'
+                                : 'bg-emerald-600 shadow-emerald-600/20 hover:bg-emerald-700'
                           }`}
                         >
                           <Download className="h-4 w-4" />
-                          <span>Download {isWin ? 'Windows (.exe)' : 'Android (.apk)'}</span>
+                          <span>
+                            Download{' '}
+                            {isWin
+                              ? 'Windows (.exe)'
+                              : isMac
+                                ? 'macOS (.dmg)'
+                                : 'Android (.apk)'}
+                          </span>
                         </a>
                       ) : (
                         <button

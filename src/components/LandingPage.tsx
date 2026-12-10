@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Wand2,
   Download,
+  Laptop,
   Monitor,
   Smartphone,
   TabletSmartphone,
@@ -445,14 +446,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Offline Native Apps
               </span>
               <h2 className="font-display mt-3 text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
-                Take Gear95 Offline on Windows, Android &amp; iOS
+                Take Gear95 Offline on Windows, macOS, Android &amp; iOS
               </h2>
               <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                Prefer a dedicated desktop window or mobile PDF toolkit? Get Gear95 for Windows, Android, or install it directly onto your iPhone &amp; iPad Home Screen.
+                Prefer a dedicated desktop window or mobile PDF toolkit? Get Gear95 for Windows, macOS, Android, or install it directly onto your iPhone &amp; iPad Home Screen.
               </p>
             </div>
 
-            <div className="grid flex-1 gap-4 sm:grid-cols-3">
+            <div className="grid flex-1 gap-4 sm:grid-cols-2">
               <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-400">
@@ -481,6 +482,41 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenDownloadModal('windows')}
+                    className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    Details
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900/90">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-400">
+                    <Laptop className="h-5 w-5" />
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-bold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    {APP_DOWNLOADS.macos.version}
+                  </span>
+                </div>
+                <div className="mt-3">
+                  <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                    {APP_DOWNLOADS.macos.title}
+                  </h3>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {APP_DOWNLOADS.macos.requirements}
+                  </p>
+                </div>
+                <div className="mt-4 flex items-center gap-2">
+                  <a
+                    {...getDownloadAnchorProps(APP_DOWNLOADS.macos)}
+                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download .dmg</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => onOpenDownloadModal('macos')}
                     className="rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                   >
                     Details

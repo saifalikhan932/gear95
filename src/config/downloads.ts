@@ -1,4 +1,4 @@
-export type DownloadPlatformId = 'windows' | 'android' | 'ios';
+export type DownloadPlatformId = 'windows' | 'macos' | 'android' | 'ios';
 
 export interface AppDownloadTarget {
   id: DownloadPlatformId;
@@ -35,6 +35,24 @@ export const APP_DOWNLOADS: Record<DownloadPlatformId, AppDownloadTarget> = {
       'Works 100% offline with zero internet required',
       'Clean native 1280×800 workspace with no browser tabs',
       'Inline text editing, OCR-free speed, AES-256 locking',
+    ],
+  },
+  macos: {
+    id: 'macos',
+    platform: 'macOS Desktop',
+    badge: 'macOS 11+ (Universal)',
+    title: 'Gear95 for macOS',
+    subtitle: 'Native universal desktop PDF suite for Apple Silicon & Intel Macs.',
+    fileName: 'Gear95.dmg',
+    url: "https://github.com" + "/saifalikhan932/gear95" + "/releases/download/v1.0.0/" + "Gear95.dmg",
+    available: true,
+    version: 'v1.0.0',
+    fileSize: 'macOS Disk Image (.dmg)',
+    requirements: 'macOS Big Sur 11+ (M1–M4 & Intel)',
+    highlights: [
+      'Universal binary for Apple Silicon & Intel Macs',
+      '100% offline private editing with zero cloud lag',
+      'Inline text edits, signing, merge, split & AES-256',
     ],
   },
   android: {
