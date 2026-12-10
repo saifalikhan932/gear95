@@ -9,9 +9,12 @@ import { Footer } from './components/SeoSections';
 import { PdfEditorWorkspace } from './components/PdfEditorWorkspace';
 import { ToolWorkspace } from './components/ToolWorkspace';
 import { DocumentScannerView } from './components/DocumentScannerView';
+import { OcrToolView } from './components/OcrToolView';
 import { DownloadAppsModal } from './components/DownloadAppsModal';
 import { NativeSaveModal } from './components/NativeSaveModal';
 import { SaveAsModal } from './components/SaveAsModal';
+import { BiometricLockScreen } from './components/BiometricLockScreen';
+import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { MobileBottomNav, type MobileTab } from './components/MobileBottomNav';
 import { MobileAboutView } from './components/MobileAboutView';
 import { ToolIcon } from './components/ToolIcon';
@@ -19,6 +22,7 @@ import { AdSlot } from './components/AdSlot';
 import { getToolById } from './data/tools';
 import { createSamplePdf } from './utils/pdfWorker';
 import { hapticTap } from './utils/haptics';
+import { isBiometricLockEnabled } from './utils/biometricLock';
 import {
   isNativeAndroid,
   isNativeApp,
@@ -29,9 +33,12 @@ import {
 import type { EditorTab, EditorToolMode, ToolId } from './types/pdf';
 import type { DownloadPlatformId } from './config/downloads';
 
+const ONBOARDING_KEY = 'gear95-onboarding-done-v1';
+
 type AppRoute =
   | { view: 'home' }
   | { view: 'scanner' }
+  | { view: 'ocr' }
   | { view: 'tool'; toolId: ToolId }
   | {
       view: 'editor-picker';
@@ -56,6 +63,16 @@ export function App() {
       if (saved === 'dark') return true;
       if (saved === 'light') return false;
       return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+    } catch {
+      return false;
+    }
+  });
+
+  const [isLocked, setIsLocked] = useState<boolean>(() => isBiometricLockEnabled());
+  const [showOnboarding, setShowOnboarding] = useState<boolean>(() => {
+    if (!isNativeApp()) return false;
+    try {
+      return localStorage.getItem(ONBOARDING_KEY) !== 'true';
     } catch {
       return false;
     }
@@ -99,6 +116,25 @@ export function App() {
     SplashScreen.hide().catch(() => undefined);
   }, []);
 
+  // Re-lock when app goes to background if Biometric Lock is enabled
+  useEffect(() => {
+    if (!isNative) return;
+    let handle: { remove: () => Promise<void> } | null = null;
+    let active = true;
+    CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (!isActive && isBiometricLockEnabled()) {
+        setIsLocked(true);
+      }
+    }).then((h) => {
+      if (active) handle = h;
+      else h.remove();
+    });
+    return () => {
+      active = false;
+      handle?.remove();
+    };
+  }, [isNative]);
+
   // Register native Save As prompt handler + file saved notification modal
   useEffect(() => {
     if (isNative) {
@@ -117,6 +153,15 @@ export function App() {
       unsub();
     };
   }, [isNative]);
+
+  const completeOnboarding = () => {
+    try {
+      localStorage.setItem(ONBOARDING_KEY, 'true');
+    } catch {
+      // ignore
+    }
+    setShowOnboarding(false);
+  };
 
   const openFileInEditor = async (
     file: File,
@@ -164,6 +209,11 @@ export function App() {
       setRoute({ view: 'scanner' });
       return;
     }
+    if (toolId === 'ocr-pdf') {
+      lastEditorReturnTabRef.current = mobileTab;
+      setRoute({ view: 'ocr' });
+      return;
+    }
     const tool = getToolById(toolId);
     if (tool.opensEditor) {
       lastEditorReturnTabRef.current = mobileTab;
@@ -196,6 +246,10 @@ export function App() {
   };
 
   const handleGoBack = useCallback(() => {
+    if (showOnboarding) {
+      completeOnboarding();
+      return true;
+    }
     if (saveAsPrompt) {
       saveAsPrompt.resolve(null);
       setSaveAsPrompt(null);
@@ -221,7 +275,7 @@ export function App() {
       }
       return true;
     }
-    if (route.view === 'scanner') {
+    if (route.view === 'scanner' || route.view === 'ocr') {
       setRoute({ view: 'home' });
       if (isNative) {
         setMobileTab(
@@ -245,7 +299,7 @@ export function App() {
       return true;
     }
     return false;
-  }, [saveAsPrompt, nativeSavedFile, downloadModal.open, route.view, isNative, mobileTab]);
+  }, [showOnboarding, saveAsPrompt, nativeSavedFile, downloadModal.open, route.view, isNative, mobileTab]);
 
   // Android hardware back button handling via @capacitor/app
   useEffect(() => {
@@ -313,6 +367,7 @@ export function App() {
                   hapticTap('light');
                   setDarkMode((d) => !d);
                 }}
+                onReplayOnboarding={() => setShowOnboarding(true)}
               />
             )}
 
@@ -331,6 +386,22 @@ export function App() {
 
             {route.view === 'scanner' && (
               <DocumentScannerView
+                onBack={() => {
+                  setRoute({ view: 'home' });
+                  if (isNative) {
+                    setMobileTab(
+                      lastEditorReturnTabRef.current === 'editor'
+                        ? 'home'
+                        : lastEditorReturnTabRef.current
+                    );
+                  }
+                }}
+                onOpenInEditor={openBytesInEditor}
+              />
+            )}
+
+            {route.view === 'ocr' && (
+              <OcrToolView
                 onBack={() => {
                   setRoute({ view: 'home' });
                   if (isNative) {
@@ -478,7 +549,9 @@ export function App() {
           {isNative && (
             <MobileBottomNav
               activeTab={
-                route.view === 'tool' || route.view === 'scanner' ? 'tools' : mobileTab
+                route.view === 'tool' || route.view === 'scanner' || route.view === 'ocr'
+                  ? 'tools'
+                  : mobileTab
               }
               onSelectTab={handleMobileTabChange}
             />
@@ -513,6 +586,10 @@ export function App() {
           onClose={() => setNativeSavedFile(null)}
         />
       )}
+
+      {showOnboarding && <OnboardingTourModal onComplete={completeOnboarding} />}
+
+      {isLocked && <BiometricLockScreen onUnlocked={() => setIsLocked(false)} />}
     </>
   );
 }

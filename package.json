@@ -29,6 +29,7 @@
     "@capacitor/share": "^9.0.2",
     "@capacitor/splash-screen": "^9.0.2",
     "@capacitor/status-bar": "^9.0.2",
+    "@capgo/capacitor-native-biometric": "^9.0.0",
     "docx": "^9.16.2",
     "jszip": "^3.10.2",
     "lucide-react": "^1.86.0",
@@ -36,7 +37,8 @@
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.4.149",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@capacitor/cli": "^9.0.0",

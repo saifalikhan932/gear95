@@ -1,18 +1,30 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, Eraser, PenTool, Type, Upload, X } from 'lucide-react';
+import { BookmarkCheck, Check, Eraser, PenTool, Trash2, Type, Upload, X } from 'lucide-react';
+import {
+  deleteSignatureFromVault,
+  getSavedSignatures,
+  saveSignatureToVault,
+  type SavedSignature,
+} from '../utils/signatureVault';
+import { hapticTap } from '../utils/haptics';
 
 interface SignatureModalProps {
   onClose: () => void;
   onApplySignature: (dataUrl: string) => void;
 }
 
-type SigTab = 'draw' | 'type' | 'upload';
+type SigTab = 'vault' | 'draw' | 'type' | 'upload';
 
 export const SignatureModal: React.FC<SignatureModalProps> = ({
   onClose,
   onApplySignature,
 }) => {
-  const [tab, setTab] = useState<SigTab>('draw');
+  const [savedList, setSavedList] = useState<SavedSignature[]>(() => getSavedSignatures());
+  const [tab, setTab] = useState<SigTab>(() =>
+    getSavedSignatures().length > 0 ? 'vault' : 'draw'
+  );
+  const [saveToVault, setSaveToVault] = useState(true);
+
   const [inkColor, setInkColor] = useState('#0F172A');
   const [strokeSize, setStrokeSize] = useState(3);
   const [hasDrawn, setHasDrawn] = useState(false);
@@ -116,10 +128,18 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
     reader.readAsDataURL(file);
   };
 
+  const finalizeAndApply = (dataUrl: string, label?: string) => {
+    hapticTap('medium');
+    if (saveToVault) {
+      setSavedList(saveSignatureToVault(dataUrl, label));
+    }
+    onApplySignature(dataUrl);
+  };
+
   const handleConfirm = () => {
     if (tab === 'draw') {
       if (!canvasRef.current || !hasDrawn) return;
-      onApplySignature(canvasRef.current.toDataURL('image/png'));
+      finalizeAndApply(canvasRef.current.toDataURL('image/png'), 'Drawn Signature');
       return;
     }
 
@@ -141,12 +161,12 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(typedName.trim(), c.width / 2, c.height / 2);
-      onApplySignature(c.toDataURL('image/png'));
+      finalizeAndApply(c.toDataURL('image/png'), typedName.trim());
       return;
     }
 
     if (tab === 'upload' && uploadedDataUrl) {
-      onApplySignature(uploadedDataUrl);
+      finalizeAndApply(uploadedDataUrl, 'Uploaded Signature');
     }
   };
 
@@ -157,10 +177,10 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
         <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
           <div>
             <h3 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-              Create Signature
+              Signatures Vault
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Draw, type, or upload a signature to place onto your PDF.
+              Reuse a saved signature in one tap, or draw, type, or upload a new one.
             </p>
           </div>
           <button
@@ -173,17 +193,21 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
         </div>
 
         {/* Mode Tabs */}
-        <div className="flex border-b border-slate-200 bg-slate-50/80 px-6 pt-3 dark:border-slate-800 dark:bg-slate-950/40">
+        <div className="flex overflow-x-auto border-b border-slate-200 bg-slate-50/80 px-4 pt-3 dark:border-slate-800 dark:bg-slate-950/40">
           {[
+            { id: 'vault' as const, label: `Saved (${savedList.length})`, icon: BookmarkCheck },
             { id: 'draw' as const, label: 'Draw', icon: PenTool },
             { id: 'type' as const, label: 'Type', icon: Type },
-            { id: 'upload' as const, label: 'Upload Image', icon: Upload },
+            { id: 'upload' as const, label: 'Upload', icon: Upload },
           ].map((item) => (
             <button
               key={item.id}
               type="button"
-              onClick={() => setTab(item.id)}
-              className={`mr-2 inline-flex items-center gap-2 rounded-t-xl border-b-2 px-4 py-2.5 text-sm font-semibold transition-colors ${
+              onClick={() => {
+                hapticTap('light');
+                setTab(item.id);
+              }}
+              className={`mr-1.5 inline-flex shrink-0 items-center gap-1.5 rounded-t-xl border-b-2 px-3.5 py-2.5 text-xs font-semibold transition-colors sm:text-sm ${
                 tab === item.id
                   ? 'border-[#2563EB] bg-white text-[#2563EB] dark:bg-slate-900 dark:text-blue-400'
                   : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
@@ -196,8 +220,84 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
         </div>
 
         <div className="p-6">
+          {/* Saved Vault Tab */}
+          {tab === 'vault' && (
+            <div>
+              {savedList.length === 0 ? (
+                <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50/60 p-8 text-center dark:border-slate-800 dark:bg-slate-800/30">
+                  <BookmarkCheck className="mb-2 h-8 w-8 text-blue-500" />
+                  <p className="text-sm font-bold text-slate-800 dark:text-white">
+                    Your Signatures Vault is empty
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Draw, type, or upload a signature once to save it here for instant one-tap reuse.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setTab('draw')}
+                    className="mt-4 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Create First Signature
+                  </button>
+                </div>
+              ) : (
+                <div className="grid max-h-64 grid-cols-1 gap-3 overflow-y-auto sm:grid-cols-2">
+                  {savedList.map((sig) => (
+                    <div
+                      key={sig.id}
+                      className="group relative flex flex-col justify-between rounded-2xl border border-slate-200 bg-slate-50/60 p-3 transition-all hover:border-blue-400 dark:border-slate-700 dark:bg-slate-800/50"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          hapticTap('medium');
+                          onApplySignature(sig.dataUrl);
+                        }}
+                        className="flex h-24 w-full items-center justify-center rounded-xl bg-white p-2 dark:bg-slate-900"
+                      >
+                        <img
+                          src={sig.dataUrl}
+                          alt={sig.label}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </button>
+                      <div className="mt-2 flex items-center justify-between gap-2 px-1">
+                        <span className="truncate text-xs font-bold text-slate-700 dark:text-slate-200">
+                          {sig.label}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              hapticTap('medium');
+                              onApplySignature(sig.dataUrl);
+                            }}
+                            className="rounded-lg bg-[#2563EB] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#1D4ED8]"
+                          >
+                            Insert
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Delete ${sig.label}`}
+                            onClick={() => {
+                              hapticTap('light');
+                              setSavedList(deleteSignatureFromVault(sig.id));
+                            }}
+                            className="rounded-lg p-1 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/60"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Ink Color Picker for Draw/Type */}
-          {tab !== 'upload' && (
+          {(tab === 'draw' || tab === 'type') && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
@@ -245,7 +345,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
             </div>
           )}
 
-          {/* Tab Body */}
+          {/* Draw Tab */}
           {tab === 'draw' && (
             <div className="relative overflow-hidden rounded-xl border-2 border-dashed border-slate-300 bg-white dark:border-slate-700">
               <canvas
@@ -258,12 +358,13 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
               />
               {!hasDrawn && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-sm text-slate-400">
-                  Sign smoothly here with mouse or touch
+                  Sign smoothly here with finger, stylus, or mouse
                 </div>
               )}
             </div>
           )}
 
+          {/* Type Tab */}
           {tab === 'type' && (
             <div className="space-y-4">
               <input
@@ -289,7 +390,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
                         : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800'
                     }`}
                   >
-                    <span className={`${st.cls} truncate max-w-full`} style={{ color: inkColor }}>
+                    <span className={`${st.cls} max-w-full truncate`} style={{ color: inkColor }}>
                       {typedName || 'Signature'}
                     </span>
                     <span className="mt-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -301,6 +402,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
             </div>
           )}
 
+          {/* Upload Tab */}
           {tab === 'upload' && (
             <div className="space-y-3">
               <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-6 hover:border-blue-500 dark:border-slate-700 dark:bg-slate-800/50">
@@ -340,6 +442,18 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
               )}
             </div>
           )}
+
+          {tab !== 'vault' && (
+            <label className="mt-4 flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <input
+                type="checkbox"
+                checked={saveToVault}
+                onChange={(e) => setSaveToVault(e.target.checked)}
+                className="rounded accent-[#2563EB]"
+              />
+              <span>Save to Signatures Vault for one-tap reuse</span>
+            </label>
+          )}
         </div>
 
         {/* Footer */}
@@ -351,19 +465,21 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
           >
             Cancel
           </button>
-          <button
-            type="button"
-            onClick={handleConfirm}
-            disabled={
-              (tab === 'draw' && !hasDrawn) ||
-              (tab === 'type' && !typedName.trim()) ||
-              (tab === 'upload' && !uploadedDataUrl)
-            }
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            <Check className="h-4 w-4" />
-            <span>Insert Signature</span>
-          </button>
+          {tab !== 'vault' && (
+            <button
+              type="button"
+              onClick={handleConfirm}
+              disabled={
+                (tab === 'draw' && !hasDrawn) ||
+                (tab === 'type' && !typedName.trim()) ||
+                (tab === 'upload' && !uploadedDataUrl)
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <Check className="h-4 w-4" />
+              <span>Insert Signature</span>
+            </button>
+          )}
         </div>
       </div>
     </div>

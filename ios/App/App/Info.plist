@@ -50,6 +50,8 @@
 	<true/>
 	<key>NSCameraUsageDescription</key>
 	<string>Gear95 uses your camera to scan paper documents directly into PDFs on your device.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Gear95 uses Face ID to lock and protect your documents on this device.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Gear95 accesses your photo library so you can import scanned pages, images, and signatures into PDFs.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

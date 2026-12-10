@@ -31,7 +31,8 @@ export type ToolId =
   | 'protect-pdf'
   | 'unlock-pdf'
   | 'redact-pdf'
-  | 'scan-pdf';
+  | 'scan-pdf'
+  | 'ocr-pdf';
 
 export interface ToolDefinition {
   id: ToolId;
@@ -65,7 +66,17 @@ export type EditorToolMode =
   | 'line'
   | 'whiteout'
   | 'redact'
-  | 'crop';
+  | 'crop'
+  | 'replace-image';
+
+export interface DetectedImageFrame {
+  id: string;
+  pageIndex: number;
+  nx: number;
+  ny: number;
+  nw: number;
+  nh: number;
+}
 
 export type PdfStandardFont = 'helvetica' | 'times' | 'courier';
 

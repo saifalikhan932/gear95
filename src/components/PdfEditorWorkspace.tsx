@@ -34,10 +34,12 @@ import {
   ArrowUp,
   ArrowDown,
   Check,
+  RefreshCw,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { Gear95Mark } from './BrandLogo';
 import { SignatureModal } from './SignatureModal';
+import { PhotoReplaceModal } from './PhotoReplaceModal';
 import {
   downloadBytes,
   loadPdfJsDocument,
@@ -45,9 +47,11 @@ import {
 } from '../utils/pdfWorker';
 import { isNativeApp } from '../utils/nativeFile';
 import { extractEditableTextSpans } from '../utils/textDetection';
+import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
 import type {
   CropRect,
+  DetectedImageFrame,
   DetectedTextSpan,
   EditorObject,
   EditorPageState,
@@ -274,6 +278,7 @@ interface EditorPageViewProps {
   onAddObject: (obj: EditorObject) => void;
   onUpdateObject: (id: string, updates: Partial<EditorObject>, recordHistory?: boolean) => void;
   onSetPageCrop: (crop: CropRect | undefined) => void;
+  onOpenPhotoReplace: (frame: DetectedImageFrame, aspectRatio: number, bgColor: string) => void;
   registerPageRef: (el: HTMLDivElement | null) => void;
 }
 
@@ -298,12 +303,15 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
   onAddObject,
   onUpdateObject,
   onSetPageCrop,
+  onOpenPhotoReplace,
   registerPageRef,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
   const [pageSize, setPageSize] = useState({ width: 612, height: 792 });
   const [detectedSpans, setDetectedSpans] = useState<DetectedTextSpan[]>([]);
+  const [detectedImages, setDetectedImages] = useState<DetectedImageFrame[]>([]);
+  const [selectedImageFrame, setSelectedImageFrame] = useState<DetectedImageFrame | null>(null);
 
   // Drawing / Dragging draft state
   const [draftRect, setDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
@@ -342,14 +350,13 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
         if (cancelled) return;
         setPageSize({ width: vp.width, height: vp.height });
 
-        const spans = await extractEditableTextSpans(
-          page,
-          pageState.originalPageIndex,
-          canvasRef.current,
-          vp
-        );
+        const [spans, imgFrames] = await Promise.all([
+          extractEditableTextSpans(page, pageState.originalPageIndex, canvasRef.current, vp),
+          extractEmbeddedImageFrames(page, pageState.originalPageIndex, vp),
+        ]);
         if (!cancelled) {
           setDetectedSpans(spans);
+          setDetectedImages(imgFrames);
         }
       } catch (err) {
         console.error('Page render error:', err);
@@ -408,7 +415,8 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
       toolMode === 'line' ||
       toolMode === 'whiteout' ||
       toolMode === 'redact' ||
-      toolMode === 'crop'
+      toolMode === 'crop' ||
+      toolMode === 'replace-image'
     ) {
       e.currentTarget.setPointerCapture(e.pointerId);
       dragStartRef.current = { nx, ny };
@@ -526,6 +534,18 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     }
 
     if (draftRect && draftRect.w > 0.01 && draftRect.h > 0.008) {
+      if (toolMode === 'replace-image') {
+        setSelectedImageFrame({
+          id: `custom-img-${Date.now()}`,
+          pageIndex: pageState.originalPageIndex,
+          nx: draftRect.x,
+          ny: draftRect.y,
+          nw: draftRect.w,
+          nh: draftRect.h,
+        });
+        setDraftRect(null);
+        return;
+      }
       if (toolMode === 'crop') {
         onSetPageCrop({
           left: Math.min(0.45, draftRect.x),
@@ -942,6 +962,88 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             className="pointer-events-none absolute border-2 border-dashed border-emerald-500 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)]"
           />
         )}
+
+        {/* Detected Embedded Image Frames & Custom Photo Replace Frame */}
+        {toolMode === 'replace-image' && (
+          <>
+            {detectedImages.map((frame) => {
+              const isSelected = selectedImageFrame?.id === frame.id;
+              return (
+                <div
+                  key={frame.id}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setSelectedImageFrame(frame);
+                  }}
+                  style={{
+                    left: `${frame.nx * 100}%`,
+                    top: `${frame.ny * 100}%`,
+                    width: `${frame.nw * 100}%`,
+                    height: `${frame.nh * 100}%`,
+                  }}
+                  className={`pointer-events-auto absolute cursor-pointer transition-all ${
+                    isSelected
+                      ? 'z-30 ring-2 ring-[#2563EB] bg-blue-500/10'
+                      : 'z-20 border-2 border-dashed border-blue-400/80 hover:border-[#2563EB] hover:bg-blue-500/10'
+                  }`}
+                >
+                  {isSelected && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const aspect = (frame.nw * pageSize.width) / Math.max(1, frame.nh * pageSize.height);
+                        const bg = canvasRef.current
+                          ? samplePerimeterBgColor(canvasRef.current, frame.nx, frame.ny, frame.nw, frame.nh)
+                          : '#ffffff';
+                        onOpenPhotoReplace(frame, aspect, bg);
+                      }}
+                      className="absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#2563EB] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg hover:bg-[#1D4ED8]"
+                    >
+                      Replace Photo
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+
+            {selectedImageFrame && !detectedImages.some((f) => f.id === selectedImageFrame.id) && (
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                style={{
+                  left: `${selectedImageFrame.nx * 100}%`,
+                  top: `${selectedImageFrame.ny * 100}%`,
+                  width: `${selectedImageFrame.nw * 100}%`,
+                  height: `${selectedImageFrame.nh * 100}%`,
+                }}
+                className="pointer-events-auto absolute z-30 ring-2 ring-[#2563EB] bg-blue-500/10"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    const aspect =
+                      (selectedImageFrame.nw * pageSize.width) /
+                      Math.max(1, selectedImageFrame.nh * pageSize.height);
+                    const bg = canvasRef.current
+                      ? samplePerimeterBgColor(
+                          canvasRef.current,
+                          selectedImageFrame.nx,
+                          selectedImageFrame.ny,
+                          selectedImageFrame.nw,
+                          selectedImageFrame.nh
+                        )
+                      : '#ffffff';
+                    onOpenPhotoReplace(selectedImageFrame, aspect, bg);
+                  }}
+                  className="absolute -top-9 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#2563EB] px-3.5 py-1.5 text-xs font-bold text-white shadow-lg hover:bg-[#1D4ED8]"
+                >
+                  Replace Photo
+                </button>
+              </div>
+            )}
+          </>
+        )}
       </div>
 
       {/* Live Watermark WYSIWYG Preview */}
@@ -1024,6 +1126,11 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [selectedObjectId, setSelectedObjectId] = useState<string | null>(null);
   const [activeSpan, setActiveSpan] = useState<DetectedTextSpan | null>(null);
   const [showSignatureModal, setShowSignatureModal] = useState(initialMode === 'signature');
+  const [photoReplaceTarget, setPhotoReplaceTarget] = useState<{
+    frame: DetectedImageFrame;
+    aspectRatio: number;
+    bgColor: string;
+  } | null>(null);
   const [showWatermarkPanel, setShowWatermarkPanel] = useState(false);
   const [showPageNumPanel, setShowPageNumPanel] = useState(false);
 
@@ -1136,6 +1243,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   useEffect(() => {
     if (!registerBackHandler) return;
     registerBackHandler(() => {
+      if (photoReplaceTarget) {
+        setPhotoReplaceTarget(null);
+        return true;
+      }
       if (showSignatureModal) {
         setShowSignatureModal(false);
         return true;
@@ -1151,7 +1262,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       return false;
     });
     return () => registerBackHandler(null);
-  }, [registerBackHandler, showSignatureModal, showWatermarkPanel, showPageNumPanel]);
+  }, [registerBackHandler, photoReplaceTarget, showSignatureModal, showWatermarkPanel, showPageNumPanel]);
 
   const handleInsertImageFile = (file: File) => {
     const reader = new FileReader();
@@ -1476,6 +1587,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 label="Insert Image"
                 onClick={() => imageInputRef.current?.click()}
               />
+              <ToolbarBtn
+                active={toolMode === 'replace-image'}
+                icon={RefreshCw}
+                label="Edit / Replace Image"
+                highlight
+                onClick={() => setToolMode('replace-image')}
+              />
             </>
           )}
 
@@ -1530,6 +1648,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 icon={ImagePlus}
                 label="Insert Image"
                 onClick={() => imageInputRef.current?.click()}
+              />
+              <ToolbarBtn
+                active={toolMode === 'replace-image'}
+                icon={RefreshCw}
+                label="Edit / Replace Image"
+                onClick={() => setToolMode('replace-image')}
               />
               <ToolbarBtn
                 active={toolMode === 'add-text'}
@@ -1727,6 +1851,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             {toolMode === 'edit-text' && !activeSpan && (
               <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                 Click any existing word or line on the PDF to edit inline with automatic background matching
+              </span>
+            )}
+
+            {toolMode === 'replace-image' && (
+              <span className="text-xs font-medium text-blue-600 dark:text-blue-400">
+                Click any detected image or drag a frame over a photo/logo to replace it in-place
               </span>
             )}
 
@@ -2129,6 +2259,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                     pages: prev.pages.map((pg, i) => (i === idx ? { ...pg, crop } : pg)),
                   }))
                 }
+                onOpenPhotoReplace={(frame, aspectRatio, bgColor) =>
+                  setPhotoReplaceTarget({ frame, aspectRatio, bgColor })
+                }
                 registerPageRef={(el) => {
                   pageRefs.current[p.id] = el;
                 }}
@@ -2141,6 +2274,47 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         <SignatureModal
           onClose={() => setShowSignatureModal(false)}
           onApplySignature={handleApplySignature}
+        />
+      )}
+
+      {photoReplaceTarget && (
+        <PhotoReplaceModal
+          frameAspectRatio={photoReplaceTarget.aspectRatio}
+          onClose={() => setPhotoReplaceTarget(null)}
+          onApplyPhoto={(pngDataUrl) => {
+            const { frame, bgColor } = photoReplaceTarget;
+            const bgObjId = `bg-${Date.now()}`;
+            const imgObjId = `img-${Date.now() + 1}`;
+            commitSnapshot((prev) => ({
+              ...prev,
+              objects: [
+                ...prev.objects,
+                {
+                  id: bgObjId,
+                  type: 'whiteout',
+                  pageIndex: frame.pageIndex,
+                  nx: frame.nx,
+                  ny: frame.ny,
+                  nw: frame.nw,
+                  nh: frame.nh,
+                  fillColor: bgColor,
+                },
+                {
+                  id: imgObjId,
+                  type: 'image',
+                  pageIndex: frame.pageIndex,
+                  nx: frame.nx,
+                  ny: frame.ny,
+                  nw: frame.nw,
+                  nh: frame.nh,
+                  imageDataUrl: pngDataUrl,
+                },
+              ],
+            }));
+            setPhotoReplaceTarget(null);
+            setToolMode('select');
+            setSelectedObjectId(imgObjId);
+          }}
         />
       )}
 

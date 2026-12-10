@@ -122,6 +122,18 @@ export const TOOLS: ToolDefinition[] = [
 
   // Convert from PDF
   {
+    id: 'ocr-pdf',
+    name: 'OCR Image to Text',
+    shortDesc: 'Extract English & Hindi text from document photos or PDFs completely offline.',
+    category: 'convert-from',
+    categoryLabel: 'Convert from PDF',
+    accentBg: 'bg-blue-50 dark:bg-blue-950/60',
+    accentText: 'text-[#2563EB] dark:text-blue-400',
+    iconName: 'ScanText',
+    acceptedFiles: 'image/*,.pdf,application/pdf',
+    badge: 'EN / HI',
+  },
+  {
     id: 'pdf-to-word',
     name: 'PDF to Word',
     shortDesc: 'Extract structured paragraphs and headings into an editable DOCX document.',

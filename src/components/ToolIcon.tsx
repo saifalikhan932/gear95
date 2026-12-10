@@ -26,6 +26,7 @@ import {
   Unlock,
   EyeOff,
   ScanLine,
+  ScanText,
   File,
 } from 'lucide-react';
 
@@ -56,6 +57,7 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Unlock,
   EyeOff,
   ScanLine,
+  ScanText,
 };
 
 export const ToolIcon: React.FC<{ name: string; className?: string }> = ({
