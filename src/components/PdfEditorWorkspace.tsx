@@ -610,7 +610,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     <div
       ref={registerPageRef}
       onClick={onBecomeVisible}
-      className="relative mx-auto my-5 overflow-hidden rounded-lg bg-white shadow-xl ring-1 ring-slate-300/80 dark:ring-slate-700"
+      className="relative mx-auto my-2.5 overflow-hidden rounded-lg bg-white shadow-xl ring-1 ring-slate-300/80 md:my-5 dark:ring-slate-700"
       style={{ width: pageSize.width, height: pageSize.height }}
     >
       {/* Underlying PDF Canvas */}
@@ -1112,8 +1112,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   const [activeTab, setActiveTab] = useState<EditorTab>(initialTab);
   const [toolMode, setToolMode] = useState<EditorToolMode>(initialMode);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
   const [zoom, setZoom] = useState(1.1);
+  const [livePinchRatio, setLivePinchRatio] = useState(1);
+  const [fitBaseWidth, setFitBaseWidth] = useState(612);
   const [activePageIndex, setActivePageIndex] = useState(0);
 
   // Active tool style controls
@@ -1144,6 +1148,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const snapshot = history[historyIdx] || DEFAULT_SNAPSHOT;
   const pageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const imageInputRef = useRef<HTMLInputElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const pinchRef = useRef<{ dist: number } | null>(null);
 
   const commitSnapshot = useCallback(
     (updater: (prev: EditorSnapshot) => EditorSnapshot, pushHistory = true) => {
@@ -1170,9 +1176,24 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     setLoadingDoc(true);
     setDocError(null);
     loadPdfJsDocument(pdfBytes)
-      .then((doc) => {
+      .then(async (doc) => {
         if (cancelled) return;
         setPdfDoc(doc);
+        try {
+          const firstPage = await doc.getPage(1);
+          const baseW = firstPage.getViewport({ scale: 1 }).width || 612;
+          if (!cancelled) {
+            setFitBaseWidth(baseW);
+            if (typeof window !== 'undefined' && window.innerWidth < 768) {
+              const availW = Math.max(240, window.innerWidth - 16);
+              const fitZoom = Number(Math.max(0.35, Math.min(1.5, availW / baseW)).toFixed(2));
+              setZoom(fitZoom);
+            }
+          }
+        } catch {
+          // fallback to default zoom
+        }
+        if (cancelled) return;
         const initialPages: EditorPageState[] = Array.from({ length: doc.numPages }, (_, i) => ({
           id: `page-${i}`,
           originalPageIndex: i,
@@ -1395,20 +1416,21 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       />
 
       {/* Top Editor Action Bar */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-3 sm:px-4 dark:border-slate-800 dark:bg-[#0F172A]">
-        <div className="flex items-center gap-2 sm:gap-3">
+      <header className="flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2.5 sm:px-4 md:h-14 dark:border-slate-800 dark:bg-[#0F172A]">
+        <div className="flex items-center gap-1.5 sm:gap-3">
           <button
             type="button"
             onClick={onExit}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            aria-label="Back"
+            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Tools</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="hidden items-center gap-2 sm:flex">
             <Gear95Mark className="h-7 w-7" />
-            <div className="hidden flex-col sm:flex">
+            <div className="flex flex-col">
               <span className="max-w-[200px] truncate text-xs font-bold text-slate-900 dark:text-white">
                 {fileName}
               </span>
@@ -1418,10 +1440,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             </div>
           </div>
 
-          <div className="mx-1 hidden h-5 w-px bg-slate-200 sm:block dark:bg-slate-700" />
+          <div className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:block dark:bg-slate-700" />
 
           {/* Undo / Redo */}
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5">
             <button
               type="button"
               onClick={handleUndo}
@@ -1447,7 +1469,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         <div className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-1.5 py-1 md:flex dark:border-slate-700 dark:bg-slate-800">
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.15).toFixed(2))))}
             title="Zoom Out"
             className="rounded-lg p-1 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-700"
           >
@@ -1459,7 +1481,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             aria-label="Zoom level"
             className="bg-transparent px-1.5 text-xs font-bold text-slate-700 outline-none dark:text-slate-200"
           >
-            {[0.6, 0.8, 1.0, 1.1, 1.25, 1.5, 1.8].map((z) => (
+            {[0.5, 0.6, 0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.8].map((z) => (
               <option key={z} value={z} className="dark:bg-slate-800">
                 {Math.round(z * 100)}%
               </option>
@@ -1467,7 +1489,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           </select>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(2.2, Number((z + 0.15).toFixed(2))))}
+            onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
             title="Zoom In"
             className="rounded-lg p-1 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-700"
           >
@@ -1475,26 +1497,43 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           </button>
         </div>
 
-        {/* Right: Theme + Download */}
-        <div className="flex items-center gap-2">
+        {/* Right: Pages Toggle + Fit + Theme + Download */}
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const availW = Math.max(240, (viewportRef.current?.clientWidth || window.innerWidth) - 16);
+              setZoom(Number(Math.max(0.35, Math.min(1.8, availW / fitBaseWidth)).toFixed(2)));
+            }}
+            title="Fit to Width"
+            className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-100 md:hidden dark:border-slate-700 dark:text-slate-300"
+          >
+            Fit
+          </button>
+
           <button
             type="button"
             onClick={() => setSidebarOpen((s) => !s)}
-            title={sidebarOpen ? 'Hide Thumbnails' : 'Show Thumbnails'}
-            className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            title={sidebarOpen ? 'Hide Pages' : 'Show Pages'}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold transition-colors ${
+              sidebarOpen
+                ? 'border-blue-300 bg-blue-50 text-[#2563EB] dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-400'
+                : 'border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
+            }`}
           >
             {sidebarOpen ? (
-              <PanelLeftClose className="h-4 w-4" />
+              <PanelLeftClose className="h-3.5 w-3.5 md:h-4 md:w-4" />
             ) : (
-              <PanelLeftOpen className="h-4 w-4" />
+              <PanelLeftOpen className="h-3.5 w-3.5 md:h-4 md:w-4" />
             )}
+            <span>Pages</span>
           </button>
 
           <button
             type="button"
             onClick={onToggleDarkMode}
             title="Toggle Light / Dark Mode"
-            className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 sm:p-2 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -1503,22 +1542,223 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             type="button"
             onClick={handleDownloadPdf}
             disabled={exporting || loadingDoc}
-            className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-50 sm:text-sm"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-50 sm:px-4 sm:py-2 sm:text-sm"
           >
             {exporting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin sm:h-4 sm:w-4" />
             ) : (
-              <Download className="h-4 w-4" />
+              <Download className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
             )}
-            <span>Download PDF</span>
+            <span className="sm:hidden">Save</span>
+            <span className="hidden sm:inline">Download PDF</span>
           </button>
         </div>
       </header>
 
-      {/* Tabbed PDFgear-style Toolbar */}
+      {/* Tabbed PDFgear-style Toolbar (Desktop) + Compact Single-Row Scrollable Toolbar (Mobile) */}
       <div className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        {/* Tabs Row */}
-        <div className="flex items-center gap-1 border-b border-slate-100 px-4 pt-1.5 dark:border-slate-800">
+        {/* Compact Single Horizontally Scrollable Row on Mobile (< 768px) */}
+        <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto whitespace-nowrap px-2.5 py-1.5 md:hidden">
+          <ToolbarBtn
+            active={toolMode === 'select'}
+            icon={MousePointer2}
+            label="Select"
+            onClick={() => setToolMode('select')}
+          />
+          <ToolbarBtn
+            active={toolMode === 'edit-text'}
+            icon={FileText}
+            label="Edit Text"
+            highlight
+            onClick={() => setToolMode('edit-text')}
+          />
+          <ToolbarBtn
+            active={toolMode === 'add-text'}
+            icon={Type}
+            label="Add Text"
+            onClick={() => setToolMode('add-text')}
+          />
+          <ToolbarBtn
+            active={toolMode === 'replace-image'}
+            icon={RefreshCw}
+            label="Replace Image"
+            highlight
+            onClick={() => setToolMode('replace-image')}
+          />
+          <ToolbarBtn
+            active={toolMode === 'signature'}
+            icon={PenTool}
+            label="Signature"
+            onClick={() => {
+              setToolMode('signature');
+              setShowSignatureModal(true);
+            }}
+          />
+          <ToolbarBtn
+            active={toolMode === 'whiteout'}
+            icon={Eraser}
+            label="Whiteout"
+            onClick={() => setToolMode('whiteout')}
+          />
+          <ToolbarBtn
+            active={toolMode === 'highlight'}
+            icon={Highlighter}
+            label="Highlight"
+            onClick={() => setToolMode('highlight')}
+          />
+          <ToolbarBtn
+            active={toolMode === 'draw'}
+            icon={Pen}
+            label="Draw"
+            onClick={() => setToolMode('draw')}
+          />
+          <ToolbarBtn
+            active={toolMode === 'image'}
+            icon={ImagePlus}
+            label="Image"
+            onClick={() => imageInputRef.current?.click()}
+          />
+          <ToolbarBtn
+            active={toolMode === 'rect'}
+            icon={Square}
+            label="Rect"
+            onClick={() => setToolMode('rect')}
+          />
+          <ToolbarBtn
+            active={toolMode === 'redact'}
+            icon={EyeOff}
+            label="Redact"
+            onClick={() => setToolMode('redact')}
+          />
+          <ToolbarBtn
+            active={false}
+            icon={RotateCw}
+            label="Rotate"
+            onClick={() =>
+              commitSnapshot((prev) => ({
+                ...prev,
+                pages: prev.pages.map((p, idx) =>
+                  idx === activePageIndex
+                    ? { ...p, rotationDelta: (p.rotationDelta + 90) % 360 }
+                    : p
+                ),
+              }))
+            }
+          />
+          <ToolbarBtn
+            active={showWatermarkPanel}
+            icon={Stamp}
+            label="Watermark"
+            onClick={() => {
+              setShowWatermarkPanel((s) => !s);
+              setShowPageNumPanel(false);
+            }}
+          />
+          <ToolbarBtn
+            active={showPageNumPanel}
+            icon={Hash}
+            label="Page #"
+            onClick={() => {
+              setShowPageNumPanel((s) => !s);
+              setShowWatermarkPanel(false);
+            }}
+          />
+          <ToolbarBtn
+            active={toolMode === 'crop'}
+            icon={Crop}
+            label="Crop"
+            onClick={() => setToolMode(toolMode === 'crop' ? 'select' : 'crop')}
+          />
+        </div>
+
+        {/* Mobile Contextual Controls (only shown when editing an inline span or object) */}
+        {((toolMode === 'edit-text' && activeSpan) || selectedObject) && (
+          <div className="no-scrollbar flex flex-nowrap items-center gap-2 overflow-x-auto whitespace-nowrap border-t border-slate-100 bg-blue-50/50 px-2.5 py-1.5 text-xs md:hidden dark:border-slate-800 dark:bg-slate-800/60">
+            {toolMode === 'edit-text' && activeSpan && (
+              <>
+                <select
+                  value={activePatch?.fontFamily ?? activeSpan.fontFamily}
+                  onChange={(e) =>
+                    updateActivePatchStyle({ fontFamily: e.target.value as PdfStandardFont })
+                  }
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <option value="helvetica">Sans</option>
+                  <option value="times">Serif</option>
+                  <option value="courier">Mono</option>
+                </select>
+                <input
+                  type="number"
+                  min={6}
+                  max={72}
+                  value={Math.round(activePatch?.fontSizePts ?? activeSpan.fontSizePts)}
+                  onChange={(e) =>
+                    updateActivePatchStyle({ fontSizePts: Math.max(6, Number(e.target.value)) })
+                  }
+                  className="w-12 rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-[11px] font-semibold dark:border-slate-700 dark:bg-slate-900"
+                />
+                <input
+                  type="color"
+                  title="Text Color"
+                  value={activePatch?.textColor ?? activeSpan.textColor}
+                  onChange={(e) => updateActivePatchStyle({ textColor: e.target.value })}
+                  className="h-6 w-6 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+                <input
+                  type="color"
+                  title="Background Match Color"
+                  value={activePatch?.bgColor ?? activeSpan.bgColor}
+                  onChange={(e) => updateActivePatchStyle({ bgColor: e.target.value })}
+                  className="h-6 w-6 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+                <button
+                  type="button"
+                  onClick={() => updateActivePatchStyle({ newText: '', deleted: true })}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-bold text-red-600 dark:bg-red-950/60 dark:text-red-400"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Delete</span>
+                </button>
+              </>
+            )}
+
+            {selectedObject && (
+              <>
+                <input
+                  type="color"
+                  value={selectedObject.color || activeColor}
+                  onChange={(e) => {
+                    setActiveColor(e.target.value);
+                    commitSnapshot((prev) => ({
+                      ...prev,
+                      objects: prev.objects.map((o) =>
+                        o.id === selectedObject.id ? { ...o, color: e.target.value } : o
+                      ),
+                    }));
+                  }}
+                  className="h-6 w-6 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    commitSnapshot((prev) => ({
+                      ...prev,
+                      objects: prev.objects.filter((o) => o.id !== selectedObject.id),
+                    }));
+                    setSelectedObjectId(null);
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-red-50 px-2 py-1 text-[11px] font-bold text-red-600 dark:bg-red-950/60 dark:text-red-400"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Remove</span>
+                </button>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Desktop Tabs Row */}
+        <div className="hidden items-center gap-1 border-b border-slate-100 px-4 pt-1.5 md:flex dark:border-slate-800">
           {[
             { id: 'edit' as const, label: 'Edit' },
             { id: 'annotate' as const, label: 'Annotate' },
@@ -1541,8 +1781,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           ))}
         </div>
 
-        {/* Tools Row */}
-        <div className="flex flex-wrap items-center gap-1.5 px-4 py-2">
+        {/* Desktop Tools Row */}
+        <div className="hidden flex-wrap items-center gap-1.5 px-4 py-2 md:flex">
           {/* Quick permanent Select button */}
           <ToolbarBtn
             active={toolMode === 'select'}
@@ -2120,15 +2360,30 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       </div>
 
       {/* Workspace Body */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Collapsible Left Page-Thumbnail Sidebar */}
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        {/* Mobile Backdrop for Pages Drawer */}
         {sidebarOpen && pdfDoc && (
-          <aside className="w-52 shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-900/90">
+          <div
+            onClick={() => setSidebarOpen(false)}
+            className="fixed inset-0 z-30 bg-slate-950/45 md:hidden"
+          />
+        )}
+
+        {/* Collapsible Left Page-Thumbnail Sidebar (Slide-over drawer on mobile, side column on desktop) */}
+        {sidebarOpen && pdfDoc && (
+          <aside className="fixed inset-y-0 left-0 z-40 mt-12 w-56 shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-50/95 p-3 shadow-2xl backdrop-blur md:static md:mt-0 md:w-52 md:shadow-none dark:border-slate-800 dark:bg-slate-900/95">
             <div className="mb-2.5 flex items-center justify-between px-1">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 <Layers className="h-3.5 w-3.5" />
                 Pages ({snapshot.pages.length})
               </span>
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(false)}
+                className="rounded-md px-1.5 py-0.5 text-[11px] font-bold text-slate-500 hover:bg-slate-200 md:hidden dark:text-slate-400"
+              >
+                Close
+              </button>
             </div>
 
             <div className="space-y-3">
@@ -2143,6 +2398,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   onSelect={() => {
                     setActivePageIndex(idx);
                     pageRefs.current[p.id]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+                      setSidebarOpen(false);
+                    }
                   }}
                   onRotate={() =>
                     commitSnapshot((prev) => ({
@@ -2180,9 +2438,40 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           </aside>
         )}
 
-        {/* Main Scrollable PDF Canvas Viewport */}
+        {/* Main Scrollable PDF Canvas Viewport (Auto Fit-Width + Pinch-to-Zoom) */}
         <div
-          className="flex-1 overflow-auto bg-slate-200/75 px-4 py-4 dark:bg-[#090E1A]"
+          ref={viewportRef}
+          onTouchStart={(e) => {
+            if (e.touches.length === 2) {
+              const dist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+              );
+              pinchRef.current = { dist };
+            }
+          }}
+          onTouchMove={(e) => {
+            if (e.touches.length === 2 && pinchRef.current) {
+              const dist = Math.hypot(
+                e.touches[0].clientX - e.touches[1].clientX,
+                e.touches[0].clientY - e.touches[1].clientY
+              );
+              const ratio = Math.max(0.5, Math.min(2.2, dist / Math.max(10, pinchRef.current.dist)));
+              setLivePinchRatio(ratio);
+            }
+          }}
+          onTouchEnd={() => {
+            if (pinchRef.current) {
+              pinchRef.current = null;
+              if (Math.abs(livePinchRatio - 1) > 0.04) {
+                setZoom((z) =>
+                  Number(Math.max(0.35, Math.min(2.4, z * livePinchRatio)).toFixed(2))
+                );
+              }
+              setLivePinchRatio(1);
+            }
+          }}
+          className="flex-1 overflow-auto bg-slate-200/75 px-2 py-2 md:px-4 md:py-4 dark:bg-[#090E1A]"
           onClick={() => {
             if (toolMode === 'edit-text') setActiveSpan(null);
           }}
@@ -2207,10 +2496,17 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             </div>
           )}
 
-          {!loadingDoc &&
-            !docError &&
-            pdfDoc &&
-            snapshot.pages.map((p, idx) => (
+          <div
+            style={
+              livePinchRatio !== 1
+                ? { transform: `scale(${livePinchRatio})`, transformOrigin: 'top center' }
+                : undefined
+            }
+          >
+            {!loadingDoc &&
+              !docError &&
+              pdfDoc &&
+              snapshot.pages.map((p, idx) => (
               <EditorPageView
                 key={p.id}
                 pdfDoc={pdfDoc}
@@ -2267,6 +2563,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 }}
               />
             ))}
+          </div>
         </div>
       </div>
 
@@ -2338,7 +2635,7 @@ const ToolbarBtn: React.FC<{
   <button
     type="button"
     onClick={onClick}
-    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-all ${
+    className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-xs font-semibold transition-all md:px-3 ${
       active
         ? 'bg-[#2563EB] text-white shadow-sm shadow-blue-600/25'
         : highlight

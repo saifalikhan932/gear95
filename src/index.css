@@ -43,3 +43,11 @@
 .font-sig-hand {
   font-family: 'Caveat', cursive;
 }
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
