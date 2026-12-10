@@ -13,7 +13,7 @@
     "preview": "vite preview",
     "electron:dev": "electron .",
     "electron:build": "npm run build && electron-builder --win",
-    "electron:build:mac": "npm run build && electron-builder --mac",
+    "electron:build:mac": "npm run build && electron-builder --mac --arm64 --publish never",
     "android:sync": "npm run build && npx cap sync android",
     "ios:sync": "npm run build && npx cap sync ios"
   },
@@ -82,7 +82,7 @@
         {
           "target": "dmg",
           "arch": [
-            "universal"
+            "arm64"
           ]
         }
       ],
