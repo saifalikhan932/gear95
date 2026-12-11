@@ -28,7 +28,7 @@ import {
   Timestamp,
   updateDoc,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, isFirebaseConfigured } from '../utils/firebase';
+import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';

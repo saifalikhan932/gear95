@@ -39,6 +39,19 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [legalModal, setLegalModal] = useState<LegalPolicyPage | null>(null);
+  const [logoTaps, setLogoTaps] = useState(0);
+
+  const handleLogoTap = () => {
+    const next = logoTaps + 1;
+    if (next >= 5) {
+      hapticTap('medium');
+      setLogoTaps(0);
+      onOpenAdmin();
+    } else {
+      setLogoTaps(next);
+      setTimeout(() => setLogoTaps(0), 1800);
+    }
+  };
 
   const handleGoogle = async () => {
     hapticTap('medium');
@@ -94,7 +107,9 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
 
       <div className="relative z-10 w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white p-7 shadow-xl shadow-slate-200/60 sm:p-8 dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
         <div className="flex flex-col items-center text-center">
-          <BrandLogo size="lg" />
+          <div onClick={handleLogoTap} className="select-none">
+            <BrandLogo size="lg" />
+          </div>
           <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-400">
             <Sparkles className="h-3 w-3" />
             <span>Includes 2 Free Trials • Then ₹19 / Year</span>
@@ -223,7 +238,7 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
           </button>
         </form>
 
-        <div className="mt-5 flex items-center justify-between text-xs">
+        <div className="mt-5 flex items-center justify-center text-xs">
           <button
             type="button"
             onClick={() => {
@@ -235,14 +250,6 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
             {mode === 'signin'
               ? 'New to Gear95? Create account'
               : 'Already have an account? Sign in'}
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenAdmin}
-            className="font-semibold text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-          >
-            Admin
           </button>
         </div>
       </div>

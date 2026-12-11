@@ -467,6 +467,7 @@ export function App() {
             onSelectTool={handleSelectTool}
             onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
             isNative={isNative}
+            onOpenAdmin={() => setShowAdminPin(true)}
           />
 
           <div className="flex-1">

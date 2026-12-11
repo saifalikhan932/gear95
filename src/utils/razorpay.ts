@@ -1,4 +1,5 @@
-export const RAZORPAY_KEY_ID = import.meta.env.VITE_RAZORPAY_KEY_ID?.trim() || '';
+export const RAZORPAY_KEY_ID =
+  import.meta.env.VITE_RAZORPAY_KEY_ID?.trim() || 'rzp_live_UAIF2hVByPKZym';
 
 export const isRazorpayConfigured = Boolean(
   RAZORPAY_KEY_ID && !RAZORPAY_KEY_ID.startsWith('rzp_test_your_')

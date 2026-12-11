@@ -28,6 +28,7 @@ interface NavbarProps {
   onSelectTool: (toolId: ToolId) => void;
   onOpenDownloadModal: (focus?: DownloadPlatformId | null) => void;
   isNative?: boolean;
+  onOpenAdmin?: () => void;
 }
 
 type MenuKey = 'edit' | 'convert' | 'organize' | 'all' | 'download' | null;
@@ -39,11 +40,27 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTool,
   onOpenDownloadModal,
   isNative = false,
+  onOpenAdmin,
 }) => {
   const { user, isProActive, setShowUpgradeModal, signOutUser } = useAuth();
   const [openMenu, setOpenMenu] = useState<MenuKey>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoTaps, setLogoTaps] = useState(0);
   const navRef = useRef<HTMLDivElement>(null);
+
+  const handleLogoTap = () => {
+    setOpenMenu(null);
+    onGoHome();
+    if (!onOpenAdmin) return;
+    const next = logoTaps + 1;
+    if (next >= 5) {
+      setLogoTaps(0);
+      onOpenAdmin();
+    } else {
+      setLogoTaps(next);
+      setTimeout(() => setLogoTaps(0), 1800);
+    }
+  };
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -88,10 +105,7 @@ export const Navbar: React.FC<NavbarProps> = ({
         {/* Left: Custom SVG Logo */}
         <button
           type="button"
-          onClick={() => {
-            setOpenMenu(null);
-            onGoHome();
-          }}
+          onClick={handleLogoTap}
           className="group flex items-center rounded-lg py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           aria-label="Gear95 Home"
         >
