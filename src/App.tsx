@@ -22,6 +22,12 @@ import { SessionKickedModal } from './components/SessionKickedModal';
 import { UpgradeProModal } from './components/UpgradeProModal';
 import { AdminPinModal } from './components/AdminPinModal';
 import { AdminDashboardView } from './components/AdminDashboardView';
+import {
+  LEGAL_POLICY_LINKS,
+  LegalPoliciesModal,
+  resolveLegalPath,
+  type LegalPolicyPage,
+} from './components/LegalPoliciesModal';
 import { useAuth } from './contexts/AuthContext';
 import { ToolIcon } from './components/ToolIcon';
 import { AdSlot } from './components/AdSlot';
@@ -113,6 +119,21 @@ export function App() {
     }
   });
   const [showAdminDashboard, setShowAdminDashboard] = useState<boolean>(false);
+  const [publicLegalPage, setPublicLegalPage] = useState<LegalPolicyPage | null>(() => {
+    try {
+      return resolveLegalPath(window.location.pathname);
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPublicLegalPage(resolveLegalPath(window.location.pathname));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const pickerInputRef = useRef<HTMLInputElement>(null);
   const editorBackHandlerRef = useRef<(() => boolean) | null>(null);
@@ -366,7 +387,31 @@ export function App() {
 
   return (
     <>
-      {showAdminDashboard ? (
+      {publicLegalPage ? (
+        <LegalPoliciesModal
+          fullPage
+          activePage={publicLegalPage}
+          onSelectPage={(page) => {
+            setPublicLegalPage(page);
+            const target = LEGAL_POLICY_LINKS.find((l) => l.id === page);
+            if (target) {
+              try {
+                window.history.pushState({}, '', target.path);
+              } catch {
+                // ignore
+              }
+            }
+          }}
+          onClose={() => {
+            setPublicLegalPage(null);
+            try {
+              window.history.replaceState({}, '', '/');
+            } catch {
+              // ignore
+            }
+          }}
+        />
+      ) : showAdminDashboard ? (
         <AdminDashboardView
           onBack={() => {
             setShowAdminDashboard(false);

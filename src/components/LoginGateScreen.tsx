@@ -13,6 +13,11 @@ import {
 import { BrandLogo } from './BrandLogo';
 import { useAuth } from '../contexts/AuthContext';
 import { hapticTap } from '../utils/haptics';
+import {
+  LEGAL_POLICY_LINKS,
+  LegalPoliciesModal,
+  type LegalPolicyPage,
+} from './LegalPoliciesModal';
 
 interface LoginGateScreenProps {
   darkMode: boolean;
@@ -33,6 +38,7 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [legalModal, setLegalModal] = useState<LegalPolicyPage | null>(null);
 
   const handleGoogle = async () => {
     hapticTap('medium');
@@ -245,6 +251,31 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
         <ShieldCheck className="h-4 w-4 text-emerald-500" />
         <span>Single-Device Session Protection Enabled</span>
       </div>
+
+      {/* Public Policy Links (Razorpay KYC accessible on landing screen) */}
+      <footer className="relative z-10 mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 px-4 text-center text-xs font-medium text-slate-500 dark:text-slate-400">
+        {LEGAL_POLICY_LINKS.map((link) => (
+          <a
+            key={link.id}
+            href={link.path}
+            onClick={(e) => {
+              e.preventDefault();
+              setLegalModal(link.id);
+            }}
+            className="transition-colors hover:text-[#2563EB] hover:underline dark:hover:text-blue-400"
+          >
+            {link.label}
+          </a>
+        ))}
+      </footer>
+
+      {legalModal && (
+        <LegalPoliciesModal
+          activePage={legalModal}
+          onSelectPage={setLegalModal}
+          onClose={() => setLegalModal(null)}
+        />
+      )}
     </div>
   );
 };

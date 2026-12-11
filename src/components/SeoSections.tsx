@@ -9,9 +9,13 @@ import {
   Wand2,
   Download,
   Zap,
-  X,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import {
+  LEGAL_POLICY_LINKS,
+  LegalPoliciesModal,
+  type LegalPolicyPage,
+} from './LegalPoliciesModal';
 
 const FAQS = [
   {
@@ -210,8 +214,7 @@ export const Footer: React.FC<{ onGoHome: () => void; onOpenAdmin?: () => void }
   onGoHome,
   onOpenAdmin,
 }) => {
-  const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | 'contact' | null>(null);
-  const [contactSent, setContactSent] = useState(false);
+  const [legalModal, setLegalModal] = useState<LegalPolicyPage | null>(null);
   const [versionTaps, setVersionTaps] = useState(0);
 
   const handleVersionTap = () => {
@@ -239,31 +242,20 @@ export const Footer: React.FC<{ onGoHome: () => void; onOpenAdmin?: () => void }
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-400">
-            <button
-              type="button"
-              onClick={() => setLegalModal('privacy')}
-              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
-            >
-              Privacy Policy
-            </button>
-            <button
-              type="button"
-              onClick={() => setLegalModal('terms')}
-              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
-            >
-              Terms of Service
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setContactSent(false);
-                setLegalModal('contact');
-              }}
-              className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
-            >
-              Contact Us
-            </button>
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-medium text-slate-600 dark:text-slate-400">
+            {LEGAL_POLICY_LINKS.map((link) => (
+              <a
+                key={link.id}
+                href={link.path}
+                onClick={(e) => {
+                  e.preventDefault();
+                  setLegalModal(link.id);
+                }}
+                className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+              >
+                {link.label}
+              </a>
+            ))}
             <button
               type="button"
               onClick={handleVersionTap}
@@ -277,100 +269,11 @@ export const Footer: React.FC<{ onGoHome: () => void; onOpenAdmin?: () => void }
       </footer>
 
       {legalModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
-          <div className="relative w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-            <button
-              type="button"
-              onClick={() => setLegalModal(null)}
-              aria-label="Close modal"
-              className="absolute right-4 top-4 rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
-            >
-              <X className="h-5 w-5" />
-            </button>
-
-            {legalModal === 'privacy' && (
-              <div>
-                <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                  Privacy Policy
-                </h3>
-                <div className="mt-4 space-y-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                  <p>
-                    <strong>Zero File Uploads:</strong> Gear95 executes all PDF parsing, inline text editing, conversion, compression, and encryption locally in your browser memory via WebAssembly/JavaScript. Your documents are never transmitted to or stored on any server.
-                  </p>
-                  <p>
-                    <strong>Local Preferences:</strong> We only use browser localStorage to remember your Light/Dark theme preference.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {legalModal === 'terms' && (
-              <div>
-                <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                  Terms of Service
-                </h3>
-                <div className="mt-4 space-y-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
-                  <p>
-                    Gear95 is provided free of charge for personal, educational, and commercial document workflows. Because processing occurs entirely on your device, you retain 100% ownership and responsibility for all files processed.
-                  </p>
-                  <p>
-                    Always retain backups of original sensitive documents prior to applying irreversible redactions or password locks.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {legalModal === 'contact' && (
-              <div>
-                <h3 className="font-display text-xl font-bold text-slate-900 dark:text-white">
-                  Contact Gear95
-                </h3>
-                {contactSent ? (
-                  <div className="mt-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                    Thank you for your feedback! Your message has been recorded locally for this session.
-                  </div>
-                ) : (
-                  <form
-                    className="mt-4 space-y-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      setContactSent(true);
-                    }}
-                  >
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                        Your Email
-                      </label>
-                      <input
-                        type="email"
-                        required
-                        placeholder="you@example.com"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                        Message or Feature Request
-                      </label>
-                      <textarea
-                        required
-                        rows={3}
-                        placeholder="How can we make Gear95 even faster?"
-                        className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      className="w-full rounded-xl bg-[#2563EB] py-2.5 text-sm font-semibold text-white hover:bg-[#1D4ED8]"
-                    >
-                      Send Message
-                    </button>
-                  </form>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
+        <LegalPoliciesModal
+          activePage={legalModal}
+          onSelectPage={setLegalModal}
+          onClose={() => setLegalModal(null)}
+        />
       )}
     </>
   );
