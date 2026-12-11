@@ -1,6 +1,10 @@
 const { app, BrowserWindow, Menu, shell } = require('electron');
 const path = require('path');
 
+if (process.platform === 'win32') {
+  app.setAppUserModelId('com.gear95.pdfeditor');
+}
+
 function createMainWindow() {
   const mainWindow = new BrowserWindow({
     width: 1280,

@@ -12,7 +12,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "electron:dev": "electron .",
-    "electron:build": "npm run build && electron-builder --win",
+    "electron:build": "npm run build && electron-builder --win --publish never",
     "electron:build:mac": "npm run build && electron-builder --mac --arm64 --publish never",
     "android:sync": "npm run build && npx cap sync android",
     "ios:sync": "npm run build && npx cap sync ios"
@@ -75,6 +75,9 @@
     },
     "nsis": {
       "artifactName": "Gear95-Setup.exe",
+      "installerIcon": "electron/icon.ico",
+      "uninstallerIcon": "electron/icon.ico",
+      "installerHeaderIcon": "electron/icon.ico",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "shortcutName": "Gear95 - PDF Editor"

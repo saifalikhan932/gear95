@@ -67,6 +67,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.0
+          overwrite_files: true
           files: |
             Gear95.apk
             Gear95.aab
