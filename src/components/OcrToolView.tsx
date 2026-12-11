@@ -17,6 +17,7 @@ import { isNativeApp } from '../utils/nativeFile';
 import { downloadBytes, loadPdfJsDocument, renderPdfPageToCanvas } from '../utils/pdfWorker';
 import { htmlOrTextToPdf } from '../utils/pdfTools';
 import { hapticNotify, hapticTap } from '../utils/haptics';
+import { useAuth } from '../contexts/AuthContext';
 
 interface OcrToolViewProps {
   onBack: () => void;
@@ -26,6 +27,7 @@ interface OcrToolViewProps {
 type OcrLang = 'eng' | 'hin' | 'eng+hin';
 
 export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor }) => {
+  const { consumeTrialOrRequirePro } = useAuth();
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [language, setLanguage] = useState<OcrLang>('eng');
   const [running, setRunning] = useState(false);
@@ -89,6 +91,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
   const runOcr = async () => {
     if (!imageUrl) return;
     hapticTap('medium');
+    if (!(await consumeTrialOrRequirePro())) return;
     setRunning(true);
     setProgress(0);
     setStatusLabel('Initializing OCR engine...');

@@ -46,6 +46,7 @@ import {
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
 import { isNativeApp } from '../utils/nativeFile';
+import { useAuth } from '../contexts/AuthContext';
 import { extractEditableTextSpans } from '../utils/textDetection';
 import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
@@ -1106,6 +1107,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   onExit,
   registerBackHandler,
 }) => {
+  const { consumeTrialOrRequirePro } = useAuth();
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(true);
   const [docError, setDocError] = useState<string | null>(null);
@@ -1347,6 +1349,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   };
 
   const handleDownloadPdf = async () => {
+    if (!(await consumeTrialOrRequirePro())) return;
     setExporting(true);
     try {
       const outBytes = await exportEditedPdf(pdfBytes, snapshot);

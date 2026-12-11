@@ -206,9 +206,25 @@ export const SeoSections: React.FC = () => {
   );
 };
 
-export const Footer: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
+export const Footer: React.FC<{ onGoHome: () => void; onOpenAdmin?: () => void }> = ({
+  onGoHome,
+  onOpenAdmin,
+}) => {
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | 'contact' | null>(null);
   const [contactSent, setContactSent] = useState(false);
+  const [versionTaps, setVersionTaps] = useState(0);
+
+  const handleVersionTap = () => {
+    if (!onOpenAdmin) return;
+    const next = versionTaps + 1;
+    if (next >= 5) {
+      setVersionTaps(0);
+      onOpenAdmin();
+    } else {
+      setVersionTaps(next);
+      setTimeout(() => setVersionTaps(0), 1800);
+    }
+  };
 
   return (
     <>
@@ -247,6 +263,14 @@ export const Footer: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
               className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
             >
               Contact Us
+            </button>
+            <button
+              type="button"
+              onClick={handleVersionTap}
+              className="rounded-md px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+              title="Gear95 v1.0.0"
+            >
+              v1.0.0
             </button>
           </div>
         </div>

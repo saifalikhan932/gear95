@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Camera, FileUp, ShieldCheck, Wand2 } from 'lucide-react';
+import { ArrowLeft, Camera, FileUp, Loader2, ShieldCheck, Wand2 } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
@@ -17,6 +17,12 @@ import { BiometricLockScreen } from './components/BiometricLockScreen';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { MobileBottomNav, type MobileTab } from './components/MobileBottomNav';
 import { MobileAboutView } from './components/MobileAboutView';
+import { LoginGateScreen } from './components/LoginGateScreen';
+import { SessionKickedModal } from './components/SessionKickedModal';
+import { UpgradeProModal } from './components/UpgradeProModal';
+import { AdminPinModal } from './components/AdminPinModal';
+import { AdminDashboardView } from './components/AdminDashboardView';
+import { useAuth } from './contexts/AuthContext';
 import { ToolIcon } from './components/ToolIcon';
 import { AdSlot } from './components/AdSlot';
 import { getToolById } from './data/tools';
@@ -56,6 +62,14 @@ type AppRoute =
 
 export function App() {
   const isNative = isNativeApp();
+  const {
+    user,
+    loading: authLoading,
+    sessionKickedReason,
+    clearSessionKickedReason,
+    showUpgradeModal,
+    setShowUpgradeModal,
+  } = useAuth();
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -90,6 +104,15 @@ export function App() {
     suggestedName: string;
     resolve: (finalName: string | null) => void;
   } | null>(null);
+  const [showAdminPin, setShowAdminPin] = useState<boolean>(() => {
+    try {
+      const path = window.location.pathname.toLowerCase();
+      return path === '/admin' || path.endsWith('/admin');
+    } catch {
+      return false;
+    }
+  });
+  const [showAdminDashboard, setShowAdminDashboard] = useState<boolean>(false);
 
   const pickerInputRef = useRef<HTMLInputElement>(null);
   const editorBackHandlerRef = useRef<(() => boolean) | null>(null);
@@ -246,6 +269,14 @@ export function App() {
   };
 
   const handleGoBack = useCallback(() => {
+    if (showAdminPin) {
+      setShowAdminPin(false);
+      return true;
+    }
+    if (showAdminDashboard) {
+      setShowAdminDashboard(false);
+      return true;
+    }
     if (showOnboarding) {
       completeOnboarding();
       return true;
@@ -299,7 +330,17 @@ export function App() {
       return true;
     }
     return false;
-  }, [showOnboarding, saveAsPrompt, nativeSavedFile, downloadModal.open, route.view, isNative, mobileTab]);
+  }, [
+    showAdminPin,
+    showAdminDashboard,
+    showOnboarding,
+    saveAsPrompt,
+    nativeSavedFile,
+    downloadModal.open,
+    route.view,
+    isNative,
+    mobileTab,
+  ]);
 
   // Android hardware back button handling via @capacitor/app
   useEffect(() => {
@@ -325,7 +366,31 @@ export function App() {
 
   return (
     <>
-      {route.view === 'editor' ? (
+      {showAdminDashboard ? (
+        <AdminDashboardView
+          onBack={() => {
+            setShowAdminDashboard(false);
+            try {
+              if (window.location.pathname.toLowerCase().endsWith('/admin')) {
+                window.history.replaceState({}, '', '/');
+              }
+            } catch {
+              // ignore
+            }
+          }}
+        />
+      ) : authLoading ? (
+        <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 text-slate-700 dark:bg-[#0F172A] dark:text-slate-200">
+          <Loader2 className="h-9 w-9 animate-spin text-[#2563EB]" />
+          <p className="mt-3 text-sm font-semibold">Loading Gear95...</p>
+        </div>
+      ) : !user ? (
+        <LoginGateScreen
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+          onOpenAdmin={() => setShowAdminPin(true)}
+        />
+      ) : route.view === 'editor' ? (
         <PdfEditorWorkspace
           pdfBytes={route.pdfBytes}
           fileName={route.fileName}
@@ -368,6 +433,7 @@ export function App() {
                   setDarkMode((d) => !d);
                 }}
                 onReplayOnboarding={() => setShowOnboarding(true)}
+                onOpenAdmin={() => setShowAdminPin(true)}
               />
             )}
 
@@ -527,6 +593,7 @@ export function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
                 setRoute({ view: 'home' });
               }}
+              onOpenAdmin={() => setShowAdminPin(true)}
             />
           )}
 
@@ -587,9 +654,32 @@ export function App() {
         />
       )}
 
-      {showOnboarding && <OnboardingTourModal onComplete={completeOnboarding} />}
+      {showOnboarding && user && !showAdminDashboard && (
+        <OnboardingTourModal onComplete={completeOnboarding} />
+      )}
 
-      {isLocked && <BiometricLockScreen onUnlocked={() => setIsLocked(false)} />}
+      {isLocked && user && !showAdminDashboard && (
+        <BiometricLockScreen onUnlocked={() => setIsLocked(false)} />
+      )}
+
+      {showUpgradeModal && <UpgradeProModal onClose={() => setShowUpgradeModal(false)} />}
+
+      {sessionKickedReason && (
+        <SessionKickedModal
+          reason={sessionKickedReason}
+          onDismiss={clearSessionKickedReason}
+        />
+      )}
+
+      {showAdminPin && (
+        <AdminPinModal
+          onSuccess={() => {
+            setShowAdminPin(false);
+            setShowAdminDashboard(true);
+          }}
+          onClose={() => setShowAdminPin(false)}
+        />
+      )}
     </>
   );
 }

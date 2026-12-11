@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
+  Crown,
   Download,
   Laptop,
+  LogOut,
   Menu,
   Monitor,
   Moon,
@@ -13,6 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { useAuth } from '../contexts/AuthContext';
 import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
 import type { ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
@@ -37,6 +40,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenDownloadModal,
   isNative = false,
 }) => {
+  const { user, isProActive, setShowUpgradeModal, signOutUser } = useAuth();
   const [openMenu, setOpenMenu] = useState<MenuKey>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const navRef = useRef<HTMLDivElement>(null);
@@ -437,12 +441,34 @@ export const Navbar: React.FC<NavbarProps> = ({
         </nav>
         )}
 
-        {/* Right: Quick Launch + Light/Dark Toggle */}
-        <div className="flex items-center gap-2.5">
+        {/* Right: Plan Status + Quick Launch + Light/Dark Toggle */}
+        <div className="flex items-center gap-2">
+          {user && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!isProActive) setShowUpgradeModal(true);
+              }}
+              title={
+                isProActive
+                  ? `Gear95 Pro Active (${user.email})`
+                  : `${user.freeUsesRemaining} Free Trials Left — Click to Upgrade to ₹19/mo Pro`
+              }
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                isProActive
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-300'
+              }`}
+            >
+              <Crown className="h-3.5 w-3.5" />
+              <span>{isProActive ? 'Pro' : `${user.freeUsesRemaining} Free`}</span>
+            </button>
+          )}
+
           {isNative ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-400">
+            <span className="hidden items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#2563EB] sm:inline-flex dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-400">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-              <span>Offline App</span>
+              <span>Offline</span>
             </span>
           ) : (
             <button
@@ -452,6 +478,18 @@ export const Navbar: React.FC<NavbarProps> = ({
             >
               <Sparkles className="h-4 w-4" />
               <span>Open PDF Editor</span>
+            </button>
+          )}
+
+          {!isNative && user && (
+            <button
+              type="button"
+              onClick={() => signOutUser()}
+              title={`Sign out (${user.email})`}
+              aria-label="Sign out"
+              className="hidden h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+            >
+              <LogOut className="h-4 w-4" />
             </button>
           )}
 
@@ -504,7 +542,30 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               </div>
             ))}
-            <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+            <div className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+              {user && (
+                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/60">
+                  <div className="min-w-0">
+                    <div className="truncate font-bold text-slate-900 dark:text-white">
+                      {user.displayName}
+                    </div>
+                    <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      {isProActive ? 'Gear95 Pro Active' : `${user.freeUsesRemaining} Free Left`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileOpen(false);
+                      signOutUser();
+                    }}
+                    className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              )}
               <button
                 type="button"
                 onClick={() => {

@@ -1,0 +1,24 @@
+export interface SaasUserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  photoURL?: string;
+  deviceSessionId: string;
+  freeUsesRemaining: number;
+  subscriptionExpiry: number | null;
+  isBlocked: boolean;
+  createdAt: number;
+  lastLoginAt: number;
+}
+
+export interface PaymentRecord {
+  id: string;
+  uid: string;
+  email: string;
+  amountInr: number;
+  amountPaise: number;
+  razorpayPaymentId: string;
+  method: 'razorpay' | 'demo' | 'admin-grant';
+  status: 'captured';
+  createdAt: number;
+}

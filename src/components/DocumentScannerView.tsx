@@ -18,6 +18,7 @@ import { PDFDocument, PageSizes } from 'pdf-lib';
 import { isNativeApp } from '../utils/nativeFile';
 import { downloadBytes } from '../utils/pdfWorker';
 import { hapticTap } from '../utils/haptics';
+import { useAuth } from '../contexts/AuthContext';
 
 type ScanFilter = 'enhance' | 'bw' | 'grayscale' | 'original';
 
@@ -108,6 +109,7 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
   onBack,
   onOpenInEditor,
 }) => {
+  const { consumeTrialOrRequirePro } = useAuth();
   const [pages, setPages] = useState<ScannedPage[]>([]);
   const [defaultFilter, setDefaultFilter] = useState<ScanFilter>('enhance');
   const [busy, setBusy] = useState(false);
@@ -244,6 +246,7 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
   const handleSavePdf = async () => {
     if (pages.length === 0) return;
     hapticTap('medium');
+    if (!(await consumeTrialOrRequirePro())) return;
     setBusy(true);
     try {
       const bytes = await buildPdfBytes();

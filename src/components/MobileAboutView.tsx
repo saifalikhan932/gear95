@@ -3,10 +3,12 @@ import { Share } from '@capacitor/share';
 import {
   CheckCircle2,
   ChevronRight,
+  Crown,
   ExternalLink,
   FileText,
   Fingerprint,
   Lock,
+  LogOut,
   Moon,
   Share2,
   ShieldCheck,
@@ -16,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import { useAuth } from '../contexts/AuthContext';
 import {
   checkBiometricAvailable,
   isBiometricLockEnabled,
@@ -29,21 +32,42 @@ interface MobileAboutViewProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onReplayOnboarding: () => void;
+  onOpenAdmin: () => void;
 }
 
 export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
   darkMode,
   onToggleDarkMode,
   onReplayOnboarding,
+  onOpenAdmin,
 }) => {
+  const { user, isProActive, setShowUpgradeModal, signOutUser } = useAuth();
   const [bioEnabled, setBioEnabled] = useState<boolean>(() => isBiometricLockEnabled());
   const [bioAvailable, setBioAvailable] = useState<boolean>(true);
   const [bioMsg, setBioMsg] = useState<string | null>(null);
   const [legalModal, setLegalModal] = useState<'privacy' | 'terms' | null>(null);
+  const [versionTaps, setVersionTaps] = useState(0);
 
   useEffect(() => {
     checkBiometricAvailable().then(setBioAvailable).catch(() => setBioAvailable(false));
   }, []);
+
+  useEffect(() => {
+    if (versionTaps === 0) return;
+    const timer = setTimeout(() => setVersionTaps(0), 1800);
+    return () => clearTimeout(timer);
+  }, [versionTaps]);
+
+  const handleVersionTap = () => {
+    const next = versionTaps + 1;
+    if (next >= 5) {
+      hapticNotify('success');
+      setVersionTaps(0);
+      onOpenAdmin();
+    } else {
+      setVersionTaps(next);
+    }
+  };
 
   const handleToggleBiometric = async () => {
     hapticTap('medium');
@@ -97,14 +121,72 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
       <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between">
           <BrandLogo size="lg" showTagline />
-          <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-400">
+          <button
+            type="button"
+            onClick={handleVersionTap}
+            title="Version 1.0.0"
+            className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-[#2563EB] active:scale-95 dark:bg-blue-950/70 dark:text-blue-400"
+          >
             v1.0.0
-          </span>
+          </button>
         </div>
 
         <p className="mt-4 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
           Gear95 is a 100% on-device PDF editor, document scanner, and offline OCR toolkit. Your files never leave your device.
         </p>
+
+        {/* Account & Pro Subscription Card */}
+        {user && (
+          <div className="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-800/50">
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                  {user.displayName}
+                </div>
+                <div className="truncate text-xs text-slate-500 dark:text-slate-400">
+                  {user.email}
+                </div>
+              </div>
+              {isProActive ? (
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                  <Crown className="h-3.5 w-3.5" />
+                  <span>Pro Active</span>
+                </span>
+              ) : (
+                <span className="inline-flex shrink-0 items-center rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:bg-amber-950/70 dark:text-amber-300">
+                  {user.freeUsesRemaining} Free Left
+                </span>
+              )}
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {!isProActive && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap('medium');
+                    setShowUpgradeModal(true);
+                  }}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#1D4ED8] px-3 py-2 text-xs font-bold text-white shadow-sm hover:from-[#1D4ED8] hover:to-[#1E40AF]"
+                >
+                  <Crown className="h-3.5 w-3.5" />
+                  <span>Upgrade Pro (₹19/mo)</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('light');
+                  signOutUser();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Appearance Toggle */}
         <div className="mt-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/50">

@@ -31,6 +31,7 @@ import {
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
 import { isNativeApp } from '../utils/nativeFile';
+import { useAuth } from '../contexts/AuthContext';
 import {
   compressPdf,
   docxToPdf,
@@ -203,6 +204,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   onBack,
   onOpenInEditor,
 }) => {
+  const { consumeTrialOrRequirePro } = useAuth();
   const [files, setFiles] = useState<LoadedFileItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -353,6 +355,23 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   const handleRunAction = async () => {
     setErrorMsg(null);
     setStatusMsg(null);
+    if (tool.id === 'delete-pages' && pageTiles.filter((t) => !t.selected).length === 0) {
+      setErrorMsg('You cannot delete every page of the PDF.');
+      return;
+    }
+    if (tool.id === 'extract-pages' && pageTiles.filter((t) => t.selected).length === 0) {
+      setErrorMsg('Select at least one page to extract.');
+      return;
+    }
+    if ((tool.id === 'protect-pdf' || tool.id === 'unlock-pdf') && !password.trim()) {
+      setErrorMsg(
+        tool.id === 'protect-pdf'
+          ? 'Please enter a password to encrypt this PDF.'
+          : 'Please enter the PDF password to unlock it.'
+      );
+      return;
+    }
+    if (!(await consumeTrialOrRequirePro())) return;
     setProcessing(true);
     try {
       switch (tool.id) {
