@@ -12,7 +12,7 @@
 - **Signatures Vault** (Draw, Type, Upload & Save for 1-tap reuse)
 - **25+ All-in-One PDF Tools** (PDF to Word, JPG/PNG, Excel CSV, Merge, Split, Compress, AES-256 Protect/Unlock, Redact)
 - **SaaS Auth, Single-Device Lock & ₹19/Year Pro Paywall** via Firebase Auth + Firestore + Razorpay
-- **Real-Time Admin Dashboard** (`/admin` or 5-tap `v1.0.0` version badge with PIN `9595`)
+- **Real-Time Admin Dashboard** (Owner-restricted console)
 
 ---
 
@@ -76,5 +76,4 @@ npm run ios:sync
 ```
 
 ## Admin Dashboard Access
-- **Web**: Visit `/admin` and enter PIN `9595`.
-- **Mobile (Android / iOS)**: Open the **About** tab and tap the `v1.0.0` badge **5 times**, then enter PIN `9595`.
+- Restricted strictly to the authorized owner Firebase account via `/admin` (or 5-tap gesture for the signed-in owner) and Admin Username & Password verification.

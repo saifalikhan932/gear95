@@ -133,6 +133,7 @@ export function App() {
   const [silentAdminRedirectHome, setSilentAdminRedirectHome] = useState<boolean>(false);
   const [showAdminPin, setShowAdminPin] = useState<boolean>(false);
   const [showAdminDashboard, setShowAdminDashboard] = useState<boolean>(false);
+  const [adminVerified, setAdminVerified] = useState<boolean>(false);
   const [publicLegalPage, setPublicLegalPage] = useState<LegalPolicyPage | null>(() => {
     try {
       return resolveLegalPath(window.location.pathname);
@@ -173,11 +174,12 @@ export function App() {
       return;
     }
 
-    if (!isAdminOwner && (showAdminPin || showAdminDashboard)) {
+    if (!isAdminOwner && (showAdminPin || showAdminDashboard || adminVerified)) {
       setShowAdminPin(false);
       setShowAdminDashboard(false);
+      setAdminVerified(false);
     }
-  }, [authLoading, pendingAdminPath, isAdminOwner, showAdminPin, showAdminDashboard]);
+  }, [authLoading, pendingAdminPath, isAdminOwner, showAdminPin, showAdminDashboard, adminVerified]);
 
   const openAdminIfOwner = isAdminOwner ? () => setShowAdminPin(true) : undefined;
 
@@ -475,8 +477,10 @@ export function App() {
         />
       ) : showAdminDashboard && isAdminOwner ? (
         <AdminDashboardView
+          verified={adminVerified}
           onBack={() => {
             setShowAdminDashboard(false);
+            setAdminVerified(false);
             try {
               if (window.location.pathname.toLowerCase().endsWith('/admin')) {
                 window.history.replaceState({}, '', '/');
@@ -782,6 +786,7 @@ export function App() {
         <AdminPinModal
           onSuccess={() => {
             setShowAdminPin(false);
+            setAdminVerified(true);
             setShowAdminDashboard(true);
           }}
           onClose={() => setShowAdminPin(false)}

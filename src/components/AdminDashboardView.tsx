@@ -14,12 +14,17 @@ import { useAuth } from '../contexts/AuthContext';
 import { ADMIN_OWNER_EMAIL, auth } from '../lib/firebase';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 import { BrandLogo } from './BrandLogo';
+import { AdminVerificationCard } from './AdminPinModal';
 
 interface AdminDashboardViewProps {
   onBack: () => void;
+  verified?: boolean;
 }
 
-export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }) => {
+export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
+  onBack,
+  verified = false,
+}) => {
   const {
     user,
     subscribeAdminData,
@@ -35,18 +40,26 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
       auth.currentUser?.email?.toLowerCase() === ADMIN_OWNER_EMAIL
   );
 
+  const [adminUnlocked, setAdminUnlocked] = useState(verified);
   const [users, setUsers] = useState<SaasUserProfile[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [query, setQuery] = useState('');
   const [busyUid, setBusyUid] = useState<string | null>(null);
 
   useEffect(() => {
+    setAdminUnlocked(verified);
+  }, [verified]);
+
+  useEffect(() => {
     if (!isAdminAuthorized) {
       onBack();
       return;
     }
+    if (!adminUnlocked) {
+      return;
+    }
     return subscribeAdminData(setUsers, setPayments);
-  }, [isAdminAuthorized, onBack, subscribeAdminData]);
+  }, [isAdminAuthorized, adminUnlocked, onBack, subscribeAdminData]);
 
   const now = Date.now();
   const activeProCount = useMemo(
@@ -84,6 +97,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
 
   if (!isAdminAuthorized) {
     return null;
+  }
+
+  if (!adminUnlocked) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4 py-10 dark:bg-[#0F172A]">
+        <AdminVerificationCard
+          inline
+          onSuccess={() => setAdminUnlocked(true)}
+          onClose={onBack}
+        />
+      </div>
+    );
   }
 
   return (
