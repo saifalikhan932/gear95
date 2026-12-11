@@ -452,7 +452,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               title={
                 isProActive
                   ? `Gear95 Pro Active (${user.email})`
-                  : `${user.freeUsesRemaining} Free Trials Left — Click to Upgrade to ₹19/mo Pro`
+                  : `${user.freeUsesRemaining} Free Trials Left — Click to Upgrade to ₹19 / Year Pro`
               }
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
                 isProActive

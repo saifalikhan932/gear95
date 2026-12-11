@@ -36,7 +36,7 @@ const DEMO_CURRENT_UID_KEY = 'gear95-demo-current-uid-v1';
 const DEMO_USERS_KEY = 'gear95-demo-users-v1';
 const DEMO_PAYMENTS_KEY = 'gear95-demo-payments-v1';
 
-const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
 
 function generateSessionId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -438,7 +438,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return true;
     }
 
-    // Out of trials and not Pro -> open ₹19/Month Razorpay paywall
+    // Out of trials and not Pro -> open ₹19/Year Razorpay paywall
     setShowUpgradeModal(true);
     return false;
   };
@@ -449,7 +449,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   ) => {
     if (!user) return;
     const baseTime = Math.max(Date.now(), user.subscriptionExpiry || 0);
-    const newExpiry = baseTime + THIRTY_DAYS_MS;
+    const newExpiry = baseTime + ONE_YEAR_MS;
 
     const paymentPayload: Omit<PaymentRecord, 'id'> = {
       uid: user.uid,
@@ -546,7 +546,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const adminGrantPro = async (uid: string) => {
-    const expiry = Date.now() + THIRTY_DAYS_MS;
+    const expiry = Date.now() + ONE_YEAR_MS;
     if (isFirebaseConfigured && db) {
       await updateDoc(doc(db, 'users', uid), { subscriptionExpiry: expiry });
     } else {

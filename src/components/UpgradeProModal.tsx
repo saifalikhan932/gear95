@@ -83,10 +83,10 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
 
           <div className="mt-3 flex items-baseline gap-1.5">
             <span className="font-display text-4xl font-extrabold">₹19</span>
-            <span className="text-sm font-semibold text-blue-100">/ Month</span>
+            <span className="text-sm font-semibold text-blue-100">/ Year</span>
           </div>
           <p className="mt-1 text-xs text-blue-100">
-            Your 2 free trials are complete. Upgrade for unlimited PDF editing, conversions &amp; scans for 30 days.
+            Your 2 free trials are complete. Upgrade for 1 Year Full Access (365 days) to unlimited PDF editing, conversions &amp; scans.
           </p>
         </div>
 
@@ -97,7 +97,7 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
               'Unlimited PDF to Word, Excel CSV, JPG & PNG Exports',
               'Unlimited Camera Scans & Offline English/Hindi OCR',
               'Reusable Signatures Vault, Merge, Split & AES-256 Lock',
-              'Zero Watermarks • Instant 30-Day Activation',
+              'Zero Watermarks • 1 Year Full Access (365 Days)',
             ].map((item) => (
               <li
                 key={item}
@@ -127,7 +127,7 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
               ) : (
                 <Sparkles className="h-4 w-4" />
               )}
-              <span>Subscribe with Razorpay — ₹19</span>
+              <span>Subscribe with Razorpay — ₹19 / Year</span>
             </button>
 
             {!isRazorpayConfigured && (
@@ -138,14 +138,14 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
                 className="flex w-full items-center justify-center gap-2 rounded-2xl border border-blue-200 bg-blue-50 py-3 text-xs font-bold text-[#2563EB] hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
               >
                 <Crown className="h-4 w-4" />
-                <span>Test / Demo Unlock (30 Days Pro)</span>
+                <span>Test / Demo Unlock (1 Year Pro)</span>
               </button>
             )}
           </div>
 
           <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            <span>Secured by Razorpay • Cancel anytime</span>
+            <span>Secured by Razorpay • 1 Year Full Access</span>
           </div>
         </div>
       </div>

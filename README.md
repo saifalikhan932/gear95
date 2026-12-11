@@ -11,7 +11,7 @@
 - **Offline OCR (English & Hindi)** powered by `tesseract.js`
 - **Signatures Vault** (Draw, Type, Upload & Save for 1-tap reuse)
 - **25+ All-in-One PDF Tools** (PDF to Word, JPG/PNG, Excel CSV, Merge, Split, Compress, AES-256 Protect/Unlock, Redact)
-- **SaaS Auth, Single-Device Lock & ₹19/Month Pro Paywall** via Firebase Auth + Firestore + Razorpay
+- **SaaS Auth, Single-Device Lock & ₹19/Year Pro Paywall** via Firebase Auth + Firestore + Razorpay
 - **Real-Time Admin Dashboard** (`/admin` or 5-tap `v1.0.0` version badge with PIN `9595`)
 
 ---

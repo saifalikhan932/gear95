@@ -115,7 +115,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                Active ₹19 Pro Users
+                Active ₹19/Yr Pro Users
               </span>
               <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
                 <Crown className="h-4 w-4" />
@@ -147,7 +147,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
             <div>
               <h2 className="font-display text-lg font-extrabold">User Management</h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Grant 30-day Pro, revoke subscriptions, or block accounts in real time.
+                Grant 1-Year Pro (365 days), revoke subscriptions, or block accounts in real time.
               </p>
             </div>
 
@@ -228,7 +228,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
                               className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1.5 font-bold text-[#2563EB] hover:bg-blue-100 disabled:opacity-40 dark:bg-blue-950/60 dark:text-blue-400"
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" />
-                              <span>Grant 30-Day Free Pro</span>
+                              <span>Grant 1-Year Free Pro</span>
                             </button>
 
                             {isPro && (

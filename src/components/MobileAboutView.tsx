@@ -170,7 +170,7 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
                   className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#1D4ED8] px-3 py-2 text-xs font-bold text-white shadow-sm hover:from-[#1D4ED8] hover:to-[#1E40AF]"
                 >
                   <Crown className="h-3.5 w-3.5" />
-                  <span>Upgrade Pro (₹19/mo)</span>
+                  <span>Upgrade Pro (₹19 / Year)</span>
                 </button>
               )}
               <button

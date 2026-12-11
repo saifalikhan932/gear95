@@ -73,7 +73,7 @@ export async function openRazorpayProCheckout(params: {
     amount: 1900, // ₹19 in paise
     currency: 'INR',
     name: 'Gear95 Pro',
-    description: 'Gear95 Pro — Unlimited PDF Tools (30 Days)',
+    description: 'Gear95 Pro — Unlimited PDF Tools (1 Year Full Access)',
     prefill: {
       name: params.name,
       email: params.email,

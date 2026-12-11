@@ -91,7 +91,7 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
           <BrandLogo size="lg" />
           <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-400">
             <Sparkles className="h-3 w-3" />
-            <span>Includes 2 Free Trials • Then ₹19/Month</span>
+            <span>Includes 2 Free Trials • Then ₹19 / Year</span>
           </span>
           <h1 className="font-display mt-3 text-2xl font-extrabold text-slate-900 dark:text-white">
             {mode === 'signin' ? 'Sign in to Gear95' : 'Create your Gear95 account'}
