@@ -32,7 +32,7 @@ interface MobileAboutViewProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onReplayOnboarding: () => void;
-  onOpenAdmin: () => void;
+  onOpenAdmin?: () => void;
 }
 
 export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
@@ -59,6 +59,7 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
   }, [versionTaps]);
 
   const handleVersionTap = () => {
+    if (!onOpenAdmin) return;
     const next = versionTaps + 1;
     if (next >= 5) {
       hapticNotify('success');

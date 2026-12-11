@@ -2,6 +2,8 @@ import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider, type Auth } from 'firebase/auth';
 import { getFirestore, type Firestore } from 'firebase/firestore';
 
+export const ADMIN_OWNER_EMAIL = 'computersaif932@gmail.com';
+
 export const firebaseConfig = {
   apiKey:
     import.meta.env.VITE_FIREBASE_API_KEY?.trim() ||

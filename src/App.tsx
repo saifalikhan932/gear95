@@ -29,6 +29,7 @@ import {
   type LegalPolicyPage,
 } from './components/LegalPoliciesModal';
 import { useAuth } from './contexts/AuthContext';
+import { ADMIN_OWNER_EMAIL, auth } from './lib/firebase';
 import { ToolIcon } from './components/ToolIcon';
 import { AdSlot } from './components/AdSlot';
 import { getToolById } from './data/tools';
@@ -46,6 +47,11 @@ import type { EditorTab, EditorToolMode, ToolId } from './types/pdf';
 import type { DownloadPlatformId } from './config/downloads';
 
 const ONBOARDING_KEY = 'gear95-onboarding-done-v1';
+
+function isAdminPath(pathname: string): boolean {
+  const clean = pathname.toLowerCase().replace(/\/+$/, '');
+  return clean === '/admin';
+}
 
 type AppRoute =
   | { view: 'home' }
@@ -110,14 +116,22 @@ export function App() {
     suggestedName: string;
     resolve: (finalName: string | null) => void;
   } | null>(null);
-  const [showAdminPin, setShowAdminPin] = useState<boolean>(() => {
+  const isAdminOwner = Boolean(
+    !authLoading &&
+      user &&
+      user.email?.toLowerCase() === ADMIN_OWNER_EMAIL &&
+      auth.currentUser?.email?.toLowerCase() === ADMIN_OWNER_EMAIL
+  );
+
+  const [pendingAdminPath, setPendingAdminPath] = useState<boolean>(() => {
     try {
-      const path = window.location.pathname.toLowerCase();
-      return path === '/admin' || path.endsWith('/admin');
+      return isAdminPath(window.location.pathname);
     } catch {
       return false;
     }
   });
+  const [silentAdminRedirectHome, setSilentAdminRedirectHome] = useState<boolean>(false);
+  const [showAdminPin, setShowAdminPin] = useState<boolean>(false);
   const [showAdminDashboard, setShowAdminDashboard] = useState<boolean>(false);
   const [publicLegalPage, setPublicLegalPage] = useState<LegalPolicyPage | null>(() => {
     try {
@@ -130,10 +144,42 @@ export function App() {
   useEffect(() => {
     const onPopState = () => {
       setPublicLegalPage(resolveLegalPath(window.location.pathname));
+      if (isAdminPath(window.location.pathname)) {
+        setPendingAdminPath(true);
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  useEffect(() => {
+    if (authLoading) return;
+
+    if (pendingAdminPath) {
+      setPendingAdminPath(false);
+      if (isAdminOwner) {
+        setShowAdminPin(true);
+      } else {
+        setShowAdminPin(false);
+        setShowAdminDashboard(false);
+        setRoute({ view: 'home' });
+        setSilentAdminRedirectHome(true);
+        try {
+          window.history.replaceState({}, '', '/');
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+
+    if (!isAdminOwner && (showAdminPin || showAdminDashboard)) {
+      setShowAdminPin(false);
+      setShowAdminDashboard(false);
+    }
+  }, [authLoading, pendingAdminPath, isAdminOwner, showAdminPin, showAdminDashboard]);
+
+  const openAdminIfOwner = isAdminOwner ? () => setShowAdminPin(true) : undefined;
 
   const pickerInputRef = useRef<HTMLInputElement>(null);
   const editorBackHandlerRef = useRef<(() => boolean) | null>(null);
@@ -212,6 +258,10 @@ export function App() {
     initialTab: EditorTab = 'edit',
     initialMode: EditorToolMode = 'edit-text'
   ) => {
+    if (!user) {
+      setSilentAdminRedirectHome(false);
+      return;
+    }
     const bytes = new Uint8Array(await file.arrayBuffer());
     setRoute({
       view: 'editor',
@@ -223,6 +273,10 @@ export function App() {
   };
 
   const openBytesInEditor = (bytes: Uint8Array, fileName: string) => {
+    if (!user) {
+      setSilentAdminRedirectHome(false);
+      return;
+    }
     setRoute({
       view: 'editor',
       pdfBytes: bytes,
@@ -236,6 +290,10 @@ export function App() {
     initialTab: EditorTab = 'edit',
     initialMode: EditorToolMode = 'edit-text'
   ) => {
+    if (!user) {
+      setSilentAdminRedirectHome(false);
+      return;
+    }
     const bytes = await createSamplePdf();
     setRoute({
       view: 'editor',
@@ -247,6 +305,10 @@ export function App() {
   };
 
   const handleSelectTool = (toolId: ToolId) => {
+    if (!user) {
+      setSilentAdminRedirectHome(false);
+      return;
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (toolId === 'scan-pdf') {
       lastEditorReturnTabRef.current = mobileTab;
@@ -411,7 +473,7 @@ export function App() {
             }
           }}
         />
-      ) : showAdminDashboard ? (
+      ) : showAdminDashboard && isAdminOwner ? (
         <AdminDashboardView
           onBack={() => {
             setShowAdminDashboard(false);
@@ -424,16 +486,15 @@ export function App() {
             }
           }}
         />
-      ) : authLoading ? (
+      ) : authLoading && !pendingAdminPath ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 text-slate-700 dark:bg-[#0F172A] dark:text-slate-200">
           <Loader2 className="h-9 w-9 animate-spin text-[#2563EB]" />
           <p className="mt-3 text-sm font-semibold">Loading Gear95...</p>
         </div>
-      ) : !user ? (
+      ) : !user && !pendingAdminPath && !silentAdminRedirectHome ? (
         <LoginGateScreen
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
-          onOpenAdmin={() => setShowAdminPin(true)}
         />
       ) : route.view === 'editor' ? (
         <PdfEditorWorkspace
@@ -467,7 +528,7 @@ export function App() {
             onSelectTool={handleSelectTool}
             onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
             isNative={isNative}
-            onOpenAdmin={() => setShowAdminPin(true)}
+            onOpenAdmin={openAdminIfOwner}
           />
 
           <div className="flex-1">
@@ -479,7 +540,7 @@ export function App() {
                   setDarkMode((d) => !d);
                 }}
                 onReplayOnboarding={() => setShowOnboarding(true)}
-                onOpenAdmin={() => setShowAdminPin(true)}
+                onOpenAdmin={openAdminIfOwner}
               />
             )}
 
@@ -639,7 +700,7 @@ export function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
                 setRoute({ view: 'home' });
               }}
-              onOpenAdmin={() => setShowAdminPin(true)}
+              onOpenAdmin={openAdminIfOwner}
             />
           )}
 
@@ -717,7 +778,7 @@ export function App() {
         />
       )}
 
-      {showAdminPin && (
+      {showAdminPin && isAdminOwner && (
         <AdminPinModal
           onSuccess={() => {
             setShowAdminPin(false);

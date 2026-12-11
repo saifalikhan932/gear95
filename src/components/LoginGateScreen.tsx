@@ -22,13 +22,11 @@ import {
 interface LoginGateScreenProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
-  onOpenAdmin: () => void;
 }
 
 export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
   darkMode,
   onToggleDarkMode,
-  onOpenAdmin,
 }) => {
   const { signInWithGoogle, signInWithEmail, signUpWithEmail, isDemoMode } = useAuth();
 
@@ -39,19 +37,6 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [legalModal, setLegalModal] = useState<LegalPolicyPage | null>(null);
-  const [logoTaps, setLogoTaps] = useState(0);
-
-  const handleLogoTap = () => {
-    const next = logoTaps + 1;
-    if (next >= 5) {
-      hapticTap('medium');
-      setLogoTaps(0);
-      onOpenAdmin();
-    } else {
-      setLogoTaps(next);
-      setTimeout(() => setLogoTaps(0), 1800);
-    }
-  };
 
   const handleGoogle = async () => {
     hapticTap('medium');
@@ -107,9 +92,7 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
 
       <div className="relative z-10 w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white p-7 shadow-xl shadow-slate-200/60 sm:p-8 dark:border-slate-800 dark:bg-slate-900 dark:shadow-none">
         <div className="flex flex-col items-center text-center">
-          <div onClick={handleLogoTap} className="select-none">
-            <BrandLogo size="lg" />
-          </div>
+          <BrandLogo size="lg" />
           <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-400">
             <Sparkles className="h-3 w-3" />
             <span>Includes 2 Free Trials • Then ₹19 / Year</span>

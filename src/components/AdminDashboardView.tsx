@@ -11,6 +11,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { ADMIN_OWNER_EMAIL, auth } from '../lib/firebase';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 import { BrandLogo } from './BrandLogo';
 
@@ -20,6 +21,7 @@ interface AdminDashboardViewProps {
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }) => {
   const {
+    user,
     subscribeAdminData,
     adminGrantPro,
     adminRevokePro,
@@ -27,14 +29,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
     isDemoMode,
   } = useAuth();
 
+  const isAdminAuthorized = Boolean(
+    user &&
+      user.email?.toLowerCase() === ADMIN_OWNER_EMAIL &&
+      auth.currentUser?.email?.toLowerCase() === ADMIN_OWNER_EMAIL
+  );
+
   const [users, setUsers] = useState<SaasUserProfile[]>([]);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [query, setQuery] = useState('');
   const [busyUid, setBusyUid] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!isAdminAuthorized) {
+      onBack();
+      return;
+    }
     return subscribeAdminData(setUsers, setPayments);
-  }, [subscribeAdminData]);
+  }, [isAdminAuthorized, onBack, subscribeAdminData]);
 
   const now = Date.now();
   const activeProCount = useMemo(
@@ -69,6 +81,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({ onBack }
       setBusyUid(null);
     }
   };
+
+  if (!isAdminAuthorized) {
+    return null;
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
