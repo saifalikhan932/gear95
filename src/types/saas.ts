@@ -18,6 +18,7 @@ export interface PaymentRecord {
   amountInr: number;
   amountPaise: number;
   razorpayPaymentId: string;
+  razorpayOrderId?: string;
   method: 'razorpay' | 'demo' | 'admin-grant';
   status: 'captured';
   createdAt: number;

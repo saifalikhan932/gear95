@@ -1,3 +1,5 @@
+import { isNativeApp } from './nativeFile';
+
 export const RAZORPAY_KEY_ID =
   import.meta.env.VITE_RAZORPAY_KEY_ID?.trim() || 'rzp_live_UAIF2hVByPKZym';
 
@@ -5,12 +7,39 @@ export const isRazorpayConfigured = Boolean(
   RAZORPAY_KEY_ID && !RAZORPAY_KEY_ID.startsWith('rzp_test_your_')
 );
 
+const DEFAULT_VERCEL_API_BASE = 'https://gear95.vercel.app';
+
+export function getRazorpayApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+  if (
+    typeof window !== 'undefined' &&
+    !isNativeApp() &&
+    (window.location.protocol === 'https:' ||
+      (window.location.protocol === 'http:' &&
+        window.location.hostname !== 'localhost' &&
+        window.location.hostname !== '127.0.0.1'))
+  ) {
+    return '';
+  }
+  return DEFAULT_VERCEL_API_BASE;
+}
+
+export interface RazorpaySuccessResponse {
+  razorpay_payment_id: string;
+  razorpay_order_id?: string;
+  razorpay_signature?: string;
+}
+
 export interface RazorpayOptions {
   key: string;
   amount: number;
   currency: string;
   name: string;
   description: string;
+  order_id: string;
   prefill?: {
     name?: string;
     email?: string;
@@ -18,7 +47,7 @@ export interface RazorpayOptions {
   theme?: {
     color?: string;
   };
-  handler: (response: { razorpay_payment_id: string }) => void;
+  handler: (response: RazorpaySuccessResponse) => void;
   modal?: {
     ondismiss?: () => void;
   };
@@ -36,6 +65,77 @@ declare global {
   interface Window {
     Razorpay?: new (options: RazorpayOptions) => RazorpayInstance;
   }
+}
+
+export interface CreatedRazorpayOrder {
+  orderId: string;
+  amount: number;
+  currency: string;
+  key: string;
+}
+
+export async function createRazorpayOrder(params: {
+  uid: string;
+  email: string;
+}): Promise<CreatedRazorpayOrder> {
+  const baseUrl = getRazorpayApiBaseUrl();
+  const res = await fetch(`${baseUrl}/api/create-razorpay-order`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      uid: params.uid,
+      email: params.email,
+    }),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    orderId?: string;
+    id?: string;
+    amount?: number;
+    currency?: string;
+    key?: string;
+    error?: string;
+  };
+
+  const orderId = data.orderId || data.id || '';
+  if (!res.ok || !orderId) {
+    throw new Error(
+      data.error || 'Unable to create Razorpay order. Please try again.'
+    );
+  }
+
+  return {
+    orderId,
+    amount: Number(data.amount) || 1900,
+    currency: data.currency || 'INR',
+    key: data.key || RAZORPAY_KEY_ID,
+  };
+}
+
+export async function verifyRazorpayPayment(params: {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}): Promise<boolean> {
+  const baseUrl = getRazorpayApiBaseUrl();
+  const res = await fetch(`${baseUrl}/api/verify-razorpay-payment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params),
+  });
+
+  const data = (await res.json().catch(() => ({}))) as {
+    verified?: boolean;
+    error?: string;
+  };
+
+  if (!res.ok || !data.verified) {
+    throw new Error(
+      data.error || 'Payment signature verification failed. Please contact support.'
+    );
+  }
+
+  return true;
 }
 
 let razorpayScriptPromise: Promise<boolean> | null = null;
@@ -100,57 +200,4 @@ export function loadRazorpayScript(): Promise<boolean> {
   });
 
   return razorpayScriptPromise;
-}
-
-export async function openRazorpayProCheckout(params: {
-  name: string;
-  email: string;
-  onSuccess: (paymentId: string) => void;
-  onDismiss?: () => void;
-  onError: (msg: string) => void;
-}): Promise<void> {
-  if (!isRazorpayConfigured) {
-    params.onError('Razorpay key is not configured. Use Test / Demo Unlock below.');
-    return;
-  }
-
-  const loaded = await loadRazorpayScript();
-  if (!loaded || !window.Razorpay) {
-    params.onError(
-      'Unable to load Razorpay Checkout. Check your internet connection or use Test / Demo Unlock.'
-    );
-    return;
-  }
-
-  try {
-    const rzp = new window.Razorpay({
-      key: RAZORPAY_KEY_ID || 'rzp_live_UAIF2hVByPKZym',
-      amount: 1900,
-      currency: 'INR',
-      name: 'Gear95',
-      description: 'Gear95 Pro - 1 Year Subscription',
-      prefill: {
-        name: params.name || '',
-        email: params.email || '',
-      },
-      theme: {
-        color: '#2563EB',
-      },
-      handler: (resp) => {
-        params.onSuccess(resp.razorpay_payment_id || `pay_${Date.now()}`);
-      },
-      modal: {
-        ondismiss: () => params.onDismiss?.(),
-      },
-    });
-
-    rzp.on?.('payment.failed', (resp) => {
-      params.onError(resp?.error?.description || 'Payment failed. Please try again.');
-    });
-    rzp.open();
-  } catch (err) {
-    params.onError(
-      err instanceof Error ? err.message : 'Unable to open Razorpay Checkout.'
-    );
-  }
 }

@@ -224,7 +224,8 @@ interface AuthContextValue {
   consumeTrialOrRequirePro: () => Promise<boolean>;
   activateProSubscription: (
     paymentId: string,
-    method: 'razorpay' | 'demo'
+    method: 'razorpay' | 'demo',
+    orderId?: string
   ) => Promise<void>;
   // Admin methods
   subscribeAdminData: (
@@ -896,11 +897,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const activateProSubscription = async (
     paymentId: string,
-    method: 'razorpay' | 'demo'
+    method: 'razorpay' | 'demo',
+    orderId?: string
   ) => {
     if (!user) return;
     const baseTime = Math.max(Date.now(), user.subscriptionExpiry || 0);
     const newExpiry = baseTime + ONE_YEAR_MS;
+
+    const updatedUser: SaasUserProfile = {
+      ...user,
+      subscriptionExpiry: newExpiry,
+    };
+
+    // Immediately update React state & local cache so isProActive unlocks without refresh
+    setUser(updatedUser);
+    if (emailVerified) {
+      writeCachedAuth(updatedUser, true);
+    }
 
     const paymentPayload: Omit<PaymentRecord, 'id'> = {
       uid: user.uid,
@@ -908,24 +921,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       amountInr: 19,
       amountPaise: 1900,
       razorpayPaymentId: paymentId,
+      ...(orderId ? { razorpayOrderId: orderId } : {}),
       method,
       status: 'captured',
       createdAt: Date.now(),
     };
 
     if (isFirebaseConfigured && db) {
-      await updateDoc(doc(db, 'users', user.uid), {
-        subscriptionExpiry: newExpiry,
-      });
-      await addDoc(collection(db, 'payments'), paymentPayload);
-      const updatedUser: SaasUserProfile = {
-        ...user,
-        subscriptionExpiry: newExpiry,
-      };
-      setUser(updatedUser);
-      if (emailVerified) {
-        writeCachedAuth(updatedUser, true);
-      }
+      await Promise.all([
+        updateDoc(doc(db, 'users', user.uid), {
+          subscriptionExpiry: newExpiry,
+        }),
+        addDoc(collection(db, 'payments'), paymentPayload),
+      ]);
     } else {
       const users = readDemoUsers().map((u) =>
         u.uid === user.uid ? { ...u, subscriptionExpiry: newExpiry } : u
