@@ -38,8 +38,23 @@ function createMainWindow() {
     mainWindow.show();
   });
 
-  // Open any external links in the user's default browser instead of an Electron popup
+  // Allow Firebase/Google OAuth & Razorpay popups in-app; open external links in default browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (
+      /^https:\/\/(gear95\.firebaseapp\.com|accounts\.google\.com|checkout\.razorpay\.com|api\.razorpay\.com)\b/i.test(
+        url
+      )
+    ) {
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          width: 520,
+          height: 680,
+          autoHideMenuBar: true,
+          parent: mainWindow,
+        },
+      };
+    }
     if (/^https?:\/\//i.test(url)) {
       shell.openExternal(url);
       return { action: 'deny' };

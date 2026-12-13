@@ -8,12 +8,14 @@ import React, {
 } from 'react';
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile,
   type User,
@@ -32,6 +34,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
+import { isNativeApp } from '../utils/nativeFile';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';
@@ -370,6 +373,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
+  const completeLoginWithUser = useCallback(
+    async (fbUser: User, explicitName?: string) => {
+      const profile = await upsertFirestoreUserOnLogin(fbUser, explicitName);
+      if (!profile) return;
+
+      if (profile.isBlocked) {
+        if (auth) {
+          await signOut(auth).catch(() => undefined);
+        }
+        localStorage.removeItem(LOCAL_SESSION_KEY);
+        clearCachedAuth();
+        clearPendingTrialSync();
+        localSessionIdRef.current = null;
+        setSessionKickedReason('blocked');
+        setUser(null);
+        setEmailVerified(false);
+        setLoading(false);
+        throw new Error('This account has been blocked by an administrator.');
+      }
+
+      const verified = isUserEmailVerified(fbUser);
+      setEmailVerified(verified);
+      setUser(profile);
+      if (verified) {
+        writeCachedAuth(profile, true);
+      } else {
+        clearCachedAuth();
+      }
+      setLoading(false);
+    },
+    [upsertFirestoreUserOnLogin]
+  );
+
+  const runTrackedAuthAction = useCallback(async (action: () => Promise<void>) => {
+    const promise = action();
+    pendingAuthActionRef.current = promise;
+    try {
+      await promise;
+    } finally {
+      if (pendingAuthActionRef.current === promise) {
+        pendingAuthActionRef.current = null;
+      }
+    }
+  }, []);
+
   // Firebase Auth & Real-Time Firestore Single-Device Lock Listener
   useEffect(() => {
     if (!isFirebaseConfigured || !auth || !db) {
@@ -430,6 +478,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     let isMounted = true;
     let unsubSnapshot: (() => void) | null = null;
+
+    const redirectCheckPromise = isDeviceOnline()
+      ? getRedirectResult(auth)
+          .then(async (result) => {
+            if (result?.user && isMounted) {
+              await completeLoginWithUser(result.user);
+            }
+          })
+          .catch(() => undefined)
+      : Promise.resolve();
+
+    pendingAuthActionRef.current = redirectCheckPromise;
+    void redirectCheckPromise.finally(() => {
+      if (pendingAuthActionRef.current === redirectCheckPromise) {
+        pendingAuthActionRef.current = null;
+      }
+    });
 
     const cachedOnBoot = readCachedAuth();
     if (
@@ -624,7 +689,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubAuth();
       if (unsubSnapshot) unsubSnapshot();
     };
-  }, [upsertFirestoreUserOnLogin, flushPendingTrialSync]);
+  }, [completeLoginWithUser, upsertFirestoreUserOnLogin, flushPendingTrialSync]);
 
   const demoLoginOrCreate = (email: string, displayName: string, uidPrefix = 'demo') => {
     const cleanEmail = email.trim().toLowerCase();
@@ -661,51 +726,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(target);
   };
 
-  const completeLoginWithUser = useCallback(
-    async (fbUser: User, explicitName?: string) => {
-      const profile = await upsertFirestoreUserOnLogin(fbUser, explicitName);
-      if (!profile) return;
-
-      if (profile.isBlocked) {
-        if (auth) {
-          await signOut(auth).catch(() => undefined);
-        }
-        localStorage.removeItem(LOCAL_SESSION_KEY);
-        clearCachedAuth();
-        clearPendingTrialSync();
-        localSessionIdRef.current = null;
-        setSessionKickedReason('blocked');
-        setUser(null);
-        setEmailVerified(false);
-        setLoading(false);
-        throw new Error('This account has been blocked by an administrator.');
-      }
-
-      const verified = isUserEmailVerified(fbUser);
-      setEmailVerified(verified);
-      setUser(profile);
-      if (verified) {
-        writeCachedAuth(profile, true);
-      } else {
-        clearCachedAuth();
-      }
-      setLoading(false);
-    },
-    [upsertFirestoreUserOnLogin]
-  );
-
-  const runTrackedAuthAction = useCallback(async (action: () => Promise<void>) => {
-    const promise = action();
-    pendingAuthActionRef.current = promise;
-    try {
-      await promise;
-    } finally {
-      if (pendingAuthActionRef.current === promise) {
-        pendingAuthActionRef.current = null;
-      }
-    }
-  }, []);
-
   const signInWithGoogle = async () => {
     setSessionKickedReason(null);
     if (!isFirebaseConfigured || !auth || !googleProvider) {
@@ -715,10 +735,46 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (!isDeviceOnline()) {
       throw new Error('Internet connection is required to sign in with Google.');
     }
+
+    const shouldFallbackToRedirect = (err: unknown): boolean => {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      return (
+        code === 'auth/popup-blocked' ||
+        code === 'auth/operation-not-supported-in-this-environment' ||
+        code === 'auth/cancelled-popup-request' ||
+        code === 'auth/web-storage-unsupported' ||
+        (isNativeApp() && code !== 'auth/popup-closed-by-user')
+      );
+    };
+
     try {
       await runTrackedAuthAction(async () => {
-        const cred = await signInWithPopup(auth, googleProvider);
-        await completeLoginWithUser(cred.user);
+        if (isNativeApp()) {
+          try {
+            const cred = await signInWithPopup(auth, googleProvider);
+            await completeLoginWithUser(cred.user);
+            return;
+          } catch (popupErr) {
+            if (!shouldFallbackToRedirect(popupErr)) {
+              throw popupErr;
+            }
+            await signInWithRedirect(auth, googleProvider);
+            return;
+          }
+        }
+
+        try {
+          const cred = await signInWithPopup(auth, googleProvider);
+          await completeLoginWithUser(cred.user);
+        } catch (popupErr) {
+          if (!shouldFallbackToRedirect(popupErr)) {
+            throw popupErr;
+          }
+          await signInWithRedirect(auth, googleProvider);
+        }
       });
     } catch (err) {
       throw formatAuthError(err);

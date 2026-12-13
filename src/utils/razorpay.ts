@@ -1,5 +1,3 @@
-import { isNativeApp } from './nativeFile';
-
 export const RAZORPAY_KEY_ID =
   import.meta.env.VITE_RAZORPAY_KEY_ID?.trim() || 'rzp_live_UAIF2hVByPKZym';
 
@@ -14,18 +12,11 @@ export function getRazorpayApiBaseUrl(): string {
   if (configured) {
     return configured.replace(/\/+$/, '');
   }
-  if (
-    typeof window !== 'undefined' &&
-    !isNativeApp() &&
-    (window.location.protocol === 'https:' ||
-      (window.location.protocol === 'http:' &&
-        window.location.hostname !== 'localhost' &&
-        window.location.hostname !== '127.0.0.1'))
-  ) {
-    return '';
-  }
   return DEFAULT_VERCEL_API_BASE;
 }
+
+export const RAZORPAY_CREATE_ORDER_URL = `${getRazorpayApiBaseUrl()}/api/create-razorpay-order`;
+export const RAZORPAY_VERIFY_PAYMENT_URL = `${getRazorpayApiBaseUrl()}/api/verify-razorpay-payment`;
 
 export interface RazorpaySuccessResponse {
   razorpay_payment_id: string;
@@ -78,8 +69,7 @@ export async function createRazorpayOrder(params: {
   uid: string;
   email: string;
 }): Promise<CreatedRazorpayOrder> {
-  const baseUrl = getRazorpayApiBaseUrl();
-  const res = await fetch(`${baseUrl}/api/create-razorpay-order`, {
+  const res = await fetch(RAZORPAY_CREATE_ORDER_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -117,8 +107,7 @@ export async function verifyRazorpayPayment(params: {
   razorpay_payment_id: string;
   razorpay_signature: string;
 }): Promise<boolean> {
-  const baseUrl = getRazorpayApiBaseUrl();
-  const res = await fetch(`${baseUrl}/api/verify-razorpay-payment`, {
+  const res = await fetch(RAZORPAY_VERIFY_PAYMENT_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(params),

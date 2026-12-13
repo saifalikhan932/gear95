@@ -4,6 +4,17 @@ const config: CapacitorConfig = {
   appId: 'com.gear95.pdfeditor',
   appName: 'Gear95',
   webDir: 'dist',
+  server: {
+    allowNavigation: [
+      'accounts.google.com',
+      '*.google.com',
+      '*.googleusercontent.com',
+      'gear95.firebaseapp.com',
+      '*.firebaseapp.com',
+      'checkout.razorpay.com',
+      'api.razorpay.com',
+    ],
+  },
   android: {
     allowMixedContent: false,
   },

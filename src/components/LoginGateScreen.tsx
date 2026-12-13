@@ -3,20 +3,32 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
+  Download,
   KeyRound,
+  Laptop,
   Lock,
   Mail,
+  Monitor,
   Moon,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Sun,
+  TabletSmartphone,
   User,
   Loader2,
   WifiOff,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { useAuth } from '../contexts/AuthContext';
-import { hapticNotify, hapticTap } from '../utils/haptics';
+import { hapticTap, hapticNotify } from '../utils/haptics';
+import { isNativeApp } from '../utils/nativeFile';
+import {
+  APP_DOWNLOADS,
+  getDownloadAnchorProps,
+  type DownloadPlatformId,
+} from '../config/downloads';
+import { DownloadAppsModal } from './DownloadAppsModal';
 import {
   LEGAL_POLICY_LINKS,
   LegalPoliciesModal,
@@ -49,6 +61,11 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [resetSentMsg, setResetSentMsg] = useState<string | null>(null);
   const [legalModal, setLegalModal] = useState<LegalPolicyPage | null>(null);
+  const [downloadModal, setDownloadModal] = useState<{
+    open: boolean;
+    focus: DownloadPlatformId | null;
+  }>({ open: false, focus: null });
+  const isNative = isNativeApp();
 
   const handleGoogle = async () => {
     hapticTap('medium');
@@ -325,6 +342,106 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
         </div>
       </div>
 
+      {/* Public Download Gear95 Native Apps Section (Website Pre-Login) */}
+      {!isNative && (
+        <section
+          aria-label="Download Gear95 Native Apps"
+          className="relative z-10 mt-5 w-full max-w-2xl rounded-3xl border border-slate-200 bg-white/95 p-5 shadow-lg shadow-slate-200/50 backdrop-blur sm:p-6 dark:border-slate-800 dark:bg-slate-900/95 dark:shadow-none"
+        >
+          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="font-display flex items-center gap-2 text-sm font-extrabold text-slate-900 dark:text-white">
+                <Download className="h-4 w-4 text-[#2563EB] dark:text-blue-400" />
+                <span>Download Gear95 Native Apps</span>
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                Download directly for desktop or mobile before signing in
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDownloadModal({ open: true, focus: null })}
+              className="self-start text-xs font-bold text-[#2563EB] hover:underline sm:self-auto dark:text-blue-400"
+            >
+              View Release Details →
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <a
+              {...getDownloadAnchorProps(APP_DOWNLOADS.windows)}
+              onClick={() => hapticTap('light')}
+              className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition-all hover:border-[#2563EB]/60 hover:bg-blue-50/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-blue-500/60 dark:hover:bg-blue-950/30"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-blue-100 text-[#2563EB] dark:bg-blue-950 dark:text-blue-400">
+                <Monitor className="h-4 w-4" />
+              </span>
+              <span className="mt-2 text-xs font-extrabold text-slate-900 dark:text-white">
+                Windows
+              </span>
+              <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] dark:text-blue-400">
+                <Download className="h-3 w-3" />
+                <span>.exe Installer</span>
+              </span>
+            </a>
+
+            <a
+              {...getDownloadAnchorProps(APP_DOWNLOADS.macos)}
+              onClick={() => hapticTap('light')}
+              className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition-all hover:border-[#2563EB]/60 hover:bg-blue-50/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-blue-500/60 dark:hover:bg-blue-950/30"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-200/80 text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                <Laptop className="h-4 w-4" />
+              </span>
+              <span className="mt-2 text-xs font-extrabold text-slate-900 dark:text-white">
+                macOS
+              </span>
+              <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] dark:text-blue-400">
+                <Download className="h-3 w-3" />
+                <span>.dmg Universal</span>
+              </span>
+            </a>
+
+            <a
+              {...getDownloadAnchorProps(APP_DOWNLOADS.android)}
+              onClick={() => hapticTap('light')}
+              className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition-all hover:border-[#2563EB]/60 hover:bg-blue-50/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-blue-500/60 dark:hover:bg-blue-950/30"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400">
+                <Smartphone className="h-4 w-4" />
+              </span>
+              <span className="mt-2 text-xs font-extrabold text-slate-900 dark:text-white">
+                Android
+              </span>
+              <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] dark:text-blue-400">
+                <Download className="h-3 w-3" />
+                <span>.apk Direct</span>
+              </span>
+            </a>
+
+            <button
+              type="button"
+              onClick={() => {
+                hapticTap('light');
+                setDownloadModal({ open: true, focus: 'ios' });
+              }}
+              className="group flex flex-col items-start rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left transition-all hover:border-[#2563EB]/60 hover:bg-blue-50/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-blue-500/60 dark:hover:bg-blue-950/30"
+            >
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-400">
+                <TabletSmartphone className="h-4 w-4" />
+              </span>
+              <span className="mt-2 text-xs font-extrabold text-slate-900 dark:text-white">
+                iOS / iPad
+              </span>
+              <span className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[#2563EB] dark:text-blue-400">
+                <Download className="h-3 w-3" />
+                <span>Install App</span>
+              </span>
+            </button>
+          </div>
+        </section>
+      )}
+
       <div className="relative z-10 mt-6 flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400">
         <ShieldCheck className="h-4 w-4 text-emerald-500" />
         <span>Single-Device Session Protection Enabled</span>
@@ -352,6 +469,13 @@ export const LoginGateScreen: React.FC<LoginGateScreenProps> = ({
           activePage={legalModal}
           onSelectPage={setLegalModal}
           onClose={() => setLegalModal(null)}
+        />
+      )}
+
+      {downloadModal.open && (
+        <DownloadAppsModal
+          initialFocus={downloadModal.focus}
+          onClose={() => setDownloadModal({ open: false, focus: null })}
         />
       )}
     </div>
