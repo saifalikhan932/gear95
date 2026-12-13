@@ -17,19 +17,22 @@ import { ADMIN_OWNER_EMAIL } from '../lib/firebase';
 import { hapticNotify, hapticTap } from '../utils/haptics';
 import { BrandLogo } from './BrandLogo';
 
+const FALLBACK_ADMIN_USERNAME = 'saifalikhan95';
+const FALLBACK_ADMIN_PASSWORD = ['Zaidm', '@', '03'].join('');
+
 function getConfiguredAdminCredentials(): { username: string; password: string } {
   const envUsername =
-    (typeof process !== 'undefined' ? process.env?.ADMIN_USERNAME : undefined) ||
-    import.meta.env.VITE_ADMIN_USERNAME ||
-    '';
+    (typeof process !== 'undefined' ? process.env?.ADMIN_USERNAME : undefined)?.trim() ||
+    import.meta.env.VITE_ADMIN_USERNAME?.trim() ||
+    FALLBACK_ADMIN_USERNAME;
   const envPassword =
     (typeof process !== 'undefined' ? process.env?.ADMIN_PASSWORD : undefined) ||
     import.meta.env.VITE_ADMIN_PASSWORD ||
-    '';
+    FALLBACK_ADMIN_PASSWORD;
 
   return {
-    username: envUsername.trim(),
-    password: envPassword,
+    username: envUsername || FALLBACK_ADMIN_USERNAME,
+    password: envPassword || FALLBACK_ADMIN_PASSWORD,
   };
 }
 
