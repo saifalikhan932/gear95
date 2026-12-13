@@ -1,7 +1,12 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Crown, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
-import { isRazorpayConfigured, openRazorpayProCheckout } from '../utils/razorpay';
+import {
+  isRazorpayConfigured,
+  loadRazorpayScript,
+  RAZORPAY_KEY_ID,
+  type RazorpayOptions,
+} from '../utils/razorpay';
 import { hapticNotify, hapticTap } from '../utils/haptics';
 
 interface UpgradeProModalProps {
@@ -13,33 +18,73 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  useEffect(() => {
+    void loadRazorpayScript();
+  }, []);
+
   const handleRazorpayPay = async () => {
     if (!user) return;
     hapticTap('medium');
     setBusy(true);
     setErrorMsg(null);
 
-    await openRazorpayProCheckout({
-      name: user.displayName,
-      email: user.email,
-      onSuccess: async (paymentId) => {
-        try {
-          await activateProSubscription(paymentId, 'razorpay');
-          hapticNotify('success');
-        } catch (err) {
-          setErrorMsg(err instanceof Error ? err.message : 'Failed to activate Pro.');
-        } finally {
-          setBusy(false);
-        }
-      },
-      onDismiss: () => {
+    if (!isRazorpayConfigured) {
+      setErrorMsg('Razorpay key is not configured. Use Test / Demo Unlock below.');
+      setBusy(false);
+      return;
+    }
+
+    const loaded = await loadRazorpayScript();
+    if (!loaded || !window.Razorpay) {
+      setErrorMsg(
+        'Unable to load Razorpay Checkout. Check your internet connection or use Test / Demo Unlock.'
+      );
+      setBusy(false);
+      return;
+    }
+
+    try {
+      const options: RazorpayOptions = {
+        key: RAZORPAY_KEY_ID || 'rzp_live_UAIF2hVByPKZym',
+        amount: 1900,
+        currency: 'INR',
+        name: 'Gear95',
+        description: 'Gear95 Pro - 1 Year Subscription',
+        prefill: {
+          name: user?.displayName || '',
+          email: user?.email || '',
+        },
+        theme: {
+          color: '#2563EB',
+        },
+        handler: async (response) => {
+          try {
+            const paymentId = response.razorpay_payment_id || `pay_${Date.now()}`;
+            await activateProSubscription(paymentId, 'razorpay');
+            hapticNotify('success');
+          } catch (err) {
+            setErrorMsg(err instanceof Error ? err.message : 'Failed to activate Pro.');
+          } finally {
+            setBusy(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setBusy(false);
+          },
+        },
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.on?.('payment.failed', (resp) => {
+        setErrorMsg(resp?.error?.description || 'Payment failed. Please try again.');
         setBusy(false);
-      },
-      onError: (msg) => {
-        setErrorMsg(msg);
-        setBusy(false);
-      },
-    });
+      });
+      rzp.open();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to open Razorpay Checkout.');
+      setBusy(false);
+    }
   };
 
   const handleDemoUnlock = async () => {

@@ -130,6 +130,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   const writingSessionRef = useRef(false);
+  const pendingAuthActionRef = useRef<Promise<void> | null>(null);
   const localSessionIdRef = useRef<string | null>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(LOCAL_SESSION_KEY) : null
   );
@@ -139,8 +140,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const upsertFirestoreUserOnLogin = useCallback(
-    async (fbUser: User, explicitName?: string) => {
-      if (!db) return;
+    async (fbUser: User, explicitName?: string): Promise<SaasUserProfile | null> => {
+      if (!db) return null;
       const newSessionId = generateSessionId();
       localSessionIdRef.current = newSessionId;
       localStorage.setItem(LOCAL_SESSION_KEY, newSessionId);
@@ -150,12 +151,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const ref = doc(db, 'users', fbUser.uid);
         const snap = await getDoc(ref);
         const now = Date.now();
+        const fullName = explicitName?.trim() || '';
+        const resolvedPhotoURL = fbUser.photoURL || null;
+
         if (!snap.exists()) {
           const fresh: SaasUserProfile = {
             uid: fbUser.uid,
             email: fbUser.email || '',
-            displayName: explicitName || fbUser.displayName || fbUser.email?.split('@')[0] || 'User',
-            photoURL: fbUser.photoURL || undefined,
+            displayName:
+              fbUser.displayName ||
+              fullName ||
+              fbUser.email?.split('@')[0] ||
+              'Gear95 User',
+            photoURL: resolvedPhotoURL,
             deviceSessionId: newSessionId,
             freeUsesRemaining: 2,
             subscriptionExpiry: null,
@@ -164,22 +172,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             lastLoginAt: now,
           };
           await setDoc(ref, fresh);
+          return fresh;
         } else {
+          const existing = snap.data();
+          const resolvedDisplayName =
+            fbUser.displayName ||
+            fullName ||
+            (existing.displayName as string) ||
+            fbUser.email?.split('@')[0] ||
+            'Gear95 User';
+          const resolvedExistingPhoto =
+            fbUser.photoURL || (existing.photoURL as string) || null;
+
           await setDoc(
             ref,
             {
-              email: fbUser.email || snap.data().email || '',
-              displayName:
-                explicitName ||
-                fbUser.displayName ||
-                snap.data().displayName ||
-                'User',
-              photoURL: fbUser.photoURL || snap.data().photoURL || '',
+              email: fbUser.email || (existing.email as string) || '',
+              displayName: resolvedDisplayName,
+              photoURL: resolvedExistingPhoto,
               deviceSessionId: newSessionId,
               lastLoginAt: now,
             },
             { merge: true }
           );
+
+          return {
+            uid: fbUser.uid,
+            email: fbUser.email || (existing.email as string) || '',
+            displayName: resolvedDisplayName,
+            photoURL: resolvedExistingPhoto,
+            deviceSessionId: newSessionId,
+            freeUsesRemaining:
+              typeof existing.freeUsesRemaining === 'number'
+                ? existing.freeUsesRemaining
+                : 2,
+            subscriptionExpiry: toMillis(existing.subscriptionExpiry),
+            isBlocked: Boolean(existing.isBlocked),
+            createdAt: toMillis(existing.createdAt) || now,
+            lastLoginAt: now,
+          };
         }
       } finally {
         writingSessionRef.current = false;
@@ -244,6 +275,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       };
     }
 
+    let isMounted = true;
     let unsubSnapshot: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
@@ -258,23 +290,70 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
+      if (pendingAuthActionRef.current) {
+        let actionFailed = false;
+        await pendingAuthActionRef.current.catch(() => {
+          actionFailed = true;
+        });
+        if (!isMounted || actionFailed || auth.currentUser?.uid !== fbUser.uid) {
+          return;
+        }
+      }
+
       if (!localSessionIdRef.current) {
-        await upsertFirestoreUserOnLogin(fbUser);
+        try {
+          const profile = await upsertFirestoreUserOnLogin(fbUser);
+          if (!isMounted || auth.currentUser?.uid !== fbUser.uid) {
+            return;
+          }
+          if (profile) {
+            if (profile.isBlocked) {
+              signOut(auth!).catch(() => undefined);
+              localStorage.removeItem(LOCAL_SESSION_KEY);
+              localSessionIdRef.current = null;
+              setSessionKickedReason('blocked');
+              setUser(null);
+              setLoading(false);
+              return;
+            }
+            setUser(profile);
+            setLoading(false);
+          }
+        } catch {
+          if (isMounted) setLoading(false);
+          return;
+        }
       }
 
       const userRef = doc(db!, 'users', fbUser.uid);
       unsubSnapshot = onSnapshot(
         userRef,
         (snap) => {
-          if (!snap.exists()) return;
+          if (!snap.exists()) {
+            if (!writingSessionRef.current && !snap.metadata.hasPendingWrites) {
+              void upsertFirestoreUserOnLogin(fbUser)
+                .then((profile) => {
+                  if (!isMounted || auth.currentUser?.uid !== fbUser.uid) return;
+                  if (profile && !profile.isBlocked) {
+                    setUser(profile);
+                  }
+                  setLoading(false);
+                })
+                .catch(() => {
+                  if (isMounted) setLoading(false);
+                });
+            }
+            return;
+          }
           if (writingSessionRef.current || snap.metadata.hasPendingWrites) return;
 
           const data = snap.data();
           const parsed: SaasUserProfile = {
             uid: fbUser.uid,
             email: (data.email as string) || fbUser.email || '',
-            displayName: (data.displayName as string) || fbUser.displayName || 'User',
-            photoURL: (data.photoURL as string) || fbUser.photoURL || undefined,
+            displayName:
+              (data.displayName as string) || fbUser.displayName || 'Gear95 User',
+            photoURL: (data.photoURL as string) || fbUser.photoURL || null,
             deviceSessionId: (data.deviceSessionId as string) || '',
             freeUsesRemaining:
               typeof data.freeUsesRemaining === 'number' ? data.freeUsesRemaining : 2,
@@ -318,6 +397,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
 
     return () => {
+      isMounted = false;
       unsubAuth();
       if (unsubSnapshot) unsubSnapshot();
     };
@@ -357,14 +437,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(target);
   };
 
+  const completeLoginWithUser = useCallback(
+    async (fbUser: User, explicitName?: string) => {
+      const profile = await upsertFirestoreUserOnLogin(fbUser, explicitName);
+      if (!profile) return;
+
+      if (profile.isBlocked) {
+        if (auth) {
+          await signOut(auth).catch(() => undefined);
+        }
+        localStorage.removeItem(LOCAL_SESSION_KEY);
+        localSessionIdRef.current = null;
+        setSessionKickedReason('blocked');
+        setUser(null);
+        setLoading(false);
+        throw new Error('This account has been blocked by an administrator.');
+      }
+
+      setUser(profile);
+      setLoading(false);
+    },
+    [upsertFirestoreUserOnLogin]
+  );
+
+  const runTrackedAuthAction = useCallback(async (action: () => Promise<void>) => {
+    const promise = action();
+    pendingAuthActionRef.current = promise;
+    try {
+      await promise;
+    } finally {
+      if (pendingAuthActionRef.current === promise) {
+        pendingAuthActionRef.current = null;
+      }
+    }
+  }, []);
+
   const signInWithGoogle = async () => {
     setSessionKickedReason(null);
     if (!isFirebaseConfigured || !auth || !googleProvider) {
       demoLoginOrCreate('demo.user@gear95.app', 'Gear95 Demo User', 'google');
       return;
     }
-    const cred = await signInWithPopup(auth, googleProvider);
-    await upsertFirestoreUserOnLogin(cred.user);
+    await runTrackedAuthAction(async () => {
+      const cred = await signInWithPopup(auth, googleProvider);
+      await completeLoginWithUser(cred.user);
+    });
   };
 
   const signInWithEmail = async (email: string, password: string) => {
@@ -376,8 +493,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoLoginOrCreate(email, email.split('@')[0], 'email');
       return;
     }
-    const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-    await upsertFirestoreUserOnLogin(cred.user);
+    await runTrackedAuthAction(async () => {
+      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+      await completeLoginWithUser(cred.user);
+    });
   };
 
   const signUpWithEmail = async (email: string, password: string, displayName: string) => {
@@ -389,11 +508,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoLoginOrCreate(email, displayName, 'email');
       return;
     }
-    const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-    if (displayName.trim()) {
-      await updateProfile(cred.user, { displayName: displayName.trim() });
-    }
-    await upsertFirestoreUserOnLogin(cred.user, displayName.trim());
+    await runTrackedAuthAction(async () => {
+      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+      const cleanName = displayName.trim();
+      if (cleanName) {
+        await updateProfile(cred.user, { displayName: cleanName });
+      }
+      await completeLoginWithUser(cred.user, cleanName);
+    });
   };
 
   const signOutUser = async () => {
@@ -505,8 +627,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return {
             uid: d.id,
             email: (data.email as string) || '',
-            displayName: (data.displayName as string) || 'User',
-            photoURL: (data.photoURL as string) || undefined,
+            displayName: (data.displayName as string) || 'Gear95 User',
+            photoURL: (data.photoURL as string) || null,
             deviceSessionId: (data.deviceSessionId as string) || '',
             freeUsesRemaining:
               typeof data.freeUsesRemaining === 'number' ? data.freeUsesRemaining : 2,

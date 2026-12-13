@@ -2,7 +2,7 @@ export interface SaasUserProfile {
   uid: string;
   email: string;
   displayName: string;
-  photoURL?: string;
+  photoURL?: string | null;
   deviceSessionId: string;
   freeUsesRemaining: number;
   subscriptionExpiry: number | null;
