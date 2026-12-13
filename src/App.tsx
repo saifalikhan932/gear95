@@ -18,9 +18,10 @@ import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { MobileBottomNav, type MobileTab } from './components/MobileBottomNav';
 import { MobileAboutView } from './components/MobileAboutView';
 import { LoginGateScreen } from './components/LoginGateScreen';
+import { EmailVerificationScreen } from './components/EmailVerificationScreen';
 import { SessionKickedModal } from './components/SessionKickedModal';
 import { UpgradeProModal } from './components/UpgradeProModal';
-import { AdminPinModal } from './components/AdminPinModal';
+import { AdminPinModal, AdminRouteGate } from './components/AdminPinModal';
 import { AdminDashboardView } from './components/AdminDashboardView';
 import {
   LEGAL_POLICY_LINKS,
@@ -77,6 +78,7 @@ export function App() {
   const {
     user,
     loading: authLoading,
+    emailVerified,
     sessionKickedReason,
     clearSessionKickedReason,
     showUpgradeModal,
@@ -119,18 +121,18 @@ export function App() {
   const isAdminOwner = Boolean(
     !authLoading &&
       user &&
+      emailVerified &&
       user.email?.toLowerCase() === ADMIN_OWNER_EMAIL &&
       auth.currentUser?.email?.toLowerCase() === ADMIN_OWNER_EMAIL
   );
 
-  const [pendingAdminPath, setPendingAdminPath] = useState<boolean>(() => {
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => {
     try {
       return isAdminPath(window.location.pathname);
     } catch {
       return false;
     }
   });
-  const [silentAdminRedirectHome, setSilentAdminRedirectHome] = useState<boolean>(false);
   const [showAdminPin, setShowAdminPin] = useState<boolean>(false);
   const [showAdminDashboard, setShowAdminDashboard] = useState<boolean>(false);
   const [adminVerified, setAdminVerified] = useState<boolean>(false);
@@ -145,9 +147,7 @@ export function App() {
   useEffect(() => {
     const onPopState = () => {
       setPublicLegalPage(resolveLegalPath(window.location.pathname));
-      if (isAdminPath(window.location.pathname)) {
-        setPendingAdminPath(true);
-      }
+      setIsAdminRoute(isAdminPath(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -155,31 +155,27 @@ export function App() {
 
   useEffect(() => {
     if (authLoading) return;
-
-    if (pendingAdminPath) {
-      setPendingAdminPath(false);
-      if (isAdminOwner) {
-        setShowAdminPin(true);
-      } else {
-        setShowAdminPin(false);
-        setShowAdminDashboard(false);
-        setRoute({ view: 'home' });
-        setSilentAdminRedirectHome(true);
-        try {
-          window.history.replaceState({}, '', '/');
-        } catch {
-          // ignore
-        }
-      }
-      return;
-    }
-
     if (!isAdminOwner && (showAdminPin || showAdminDashboard || adminVerified)) {
       setShowAdminPin(false);
       setShowAdminDashboard(false);
       setAdminVerified(false);
     }
-  }, [authLoading, pendingAdminPath, isAdminOwner, showAdminPin, showAdminDashboard, adminVerified]);
+  }, [authLoading, isAdminOwner, showAdminPin, showAdminDashboard, adminVerified]);
+
+  const exitAdmin = useCallback(() => {
+    setIsAdminRoute(false);
+    setShowAdminPin(false);
+    setShowAdminDashboard(false);
+    setAdminVerified(false);
+    setRoute({ view: 'home' });
+    try {
+      if (isAdminPath(window.location.pathname)) {
+        window.history.replaceState({}, '', '/');
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const openAdminIfOwner = isAdminOwner ? () => setShowAdminPin(true) : undefined;
 
@@ -260,10 +256,7 @@ export function App() {
     initialTab: EditorTab = 'edit',
     initialMode: EditorToolMode = 'edit-text'
   ) => {
-    if (!user) {
-      setSilentAdminRedirectHome(false);
-      return;
-    }
+    if (!user) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
     setRoute({
       view: 'editor',
@@ -275,10 +268,7 @@ export function App() {
   };
 
   const openBytesInEditor = (bytes: Uint8Array, fileName: string) => {
-    if (!user) {
-      setSilentAdminRedirectHome(false);
-      return;
-    }
+    if (!user) return;
     setRoute({
       view: 'editor',
       pdfBytes: bytes,
@@ -292,10 +282,7 @@ export function App() {
     initialTab: EditorTab = 'edit',
     initialMode: EditorToolMode = 'edit-text'
   ) => {
-    if (!user) {
-      setSilentAdminRedirectHome(false);
-      return;
-    }
+    if (!user) return;
     const bytes = await createSamplePdf();
     setRoute({
       view: 'editor',
@@ -307,10 +294,7 @@ export function App() {
   };
 
   const handleSelectTool = (toolId: ToolId) => {
-    if (!user) {
-      setSilentAdminRedirectHome(false);
-      return;
-    }
+    if (!user) return;
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (toolId === 'scan-pdf') {
       lastEditorReturnTabRef.current = mobileTab;
@@ -475,28 +459,31 @@ export function App() {
             }
           }}
         />
-      ) : showAdminDashboard && isAdminOwner ? (
-        <AdminDashboardView
-          verified={adminVerified}
-          onBack={() => {
-            setShowAdminDashboard(false);
-            setAdminVerified(false);
-            try {
-              if (window.location.pathname.toLowerCase().endsWith('/admin')) {
-                window.history.replaceState({}, '', '/');
-              }
-            } catch {
-              // ignore
-            }
-          }}
-        />
-      ) : authLoading && !pendingAdminPath ? (
+      ) : authLoading ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 text-slate-700 dark:bg-[#0F172A] dark:text-slate-200">
           <Loader2 className="h-9 w-9 animate-spin text-[#2563EB]" />
           <p className="mt-3 text-sm font-semibold">Loading Gear95...</p>
         </div>
-      ) : !user && !pendingAdminPath && !silentAdminRedirectHome ? (
+      ) : isAdminRoute || showAdminDashboard ? (
+        isAdminOwner && (adminVerified || showAdminDashboard) ? (
+          <AdminDashboardView verified={adminVerified} onBack={exitAdmin} />
+        ) : (
+          <AdminRouteGate
+            isAdminOwner={isAdminOwner}
+            onUnlockSuccess={() => {
+              setAdminVerified(true);
+              setShowAdminDashboard(true);
+            }}
+            onExitToHome={exitAdmin}
+          />
+        )
+      ) : !user ? (
         <LoginGateScreen
+          darkMode={darkMode}
+          onToggleDarkMode={() => setDarkMode((d) => !d)}
+        />
+      ) : !emailVerified ? (
+        <EmailVerificationScreen
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
         />

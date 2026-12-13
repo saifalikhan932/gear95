@@ -9,6 +9,9 @@ import React, {
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
@@ -32,11 +35,118 @@ import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase'
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';
+const CACHED_AUTH_KEY = 'gear95-cached-auth-v1';
+const PENDING_TRIAL_SYNC_KEY = 'gear95-pending-trial-sync-v1';
 const DEMO_CURRENT_UID_KEY = 'gear95-demo-current-uid-v1';
 const DEMO_USERS_KEY = 'gear95-demo-users-v1';
 const DEMO_PAYMENTS_KEY = 'gear95-demo-payments-v1';
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+
+function isDeviceOnline(): boolean {
+  return typeof navigator === 'undefined' ? true : navigator.onLine;
+}
+
+function isUserEmailVerified(fbUser: User): boolean {
+  if (fbUser.emailVerified) return true;
+  return fbUser.providerData.some((p) => p.providerId === 'google.com');
+}
+
+interface CachedAuthPayload {
+  user: SaasUserProfile;
+  emailVerified: boolean;
+}
+
+function readCachedAuth(): CachedAuthPayload | null {
+  try {
+    const raw = localStorage.getItem(CACHED_AUTH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedAuthPayload;
+    if (!parsed?.user?.uid) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedAuth(profile: SaasUserProfile, emailVerified: boolean) {
+  try {
+    localStorage.setItem(
+      CACHED_AUTH_KEY,
+      JSON.stringify({ user: profile, emailVerified })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function clearCachedAuth() {
+  try {
+    localStorage.removeItem(CACHED_AUTH_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function readPendingTrialSync(uid: string): number {
+  try {
+    const raw = localStorage.getItem(PENDING_TRIAL_SYNC_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw) as { uid?: string; count?: number };
+    if (parsed.uid !== uid || typeof parsed.count !== 'number') return 0;
+    return Math.max(0, parsed.count);
+  } catch {
+    return 0;
+  }
+}
+
+function writePendingTrialSync(uid: string, count: number) {
+  try {
+    if (count <= 0) {
+      localStorage.removeItem(PENDING_TRIAL_SYNC_KEY);
+    } else {
+      localStorage.setItem(PENDING_TRIAL_SYNC_KEY, JSON.stringify({ uid, count }));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function clearPendingTrialSync() {
+  try {
+    localStorage.removeItem(PENDING_TRIAL_SYNC_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function formatAuthError(err: unknown): Error {
+  if (err && typeof err === 'object' && 'code' in err) {
+    const code = String((err as { code?: unknown }).code || '');
+    switch (code) {
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+        return new Error('Incorrect email or password. Please try again.');
+      case 'auth/user-not-found':
+        return new Error('No account found with this email address.');
+      case 'auth/email-already-in-use':
+        return new Error('An account with this email already exists. Please sign in.');
+      case 'auth/invalid-email':
+        return new Error('Please enter a valid email address.');
+      case 'auth/weak-password':
+        return new Error('Password must be at least 6 characters.');
+      case 'auth/too-many-requests':
+        return new Error('Too many attempts. Please wait a moment and try again.');
+      case 'auth/network-request-failed':
+        return new Error('Network error. Please check your internet connection.');
+      case 'auth/popup-closed-by-user':
+        return new Error('Google Sign-In was cancelled.');
+      default:
+        break;
+    }
+  }
+  return err instanceof Error ? err : new Error('Authentication failed.');
+}
 
 function generateSessionId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -96,6 +206,8 @@ export type SessionKickReason = 'another-device' | 'blocked' | null;
 interface AuthContextValue {
   user: SaasUserProfile | null;
   loading: boolean;
+  emailVerified: boolean;
+  isOnline: boolean;
   isProActive: boolean;
   isDemoMode: boolean;
   sessionKickedReason: SessionKickReason;
@@ -105,6 +217,9 @@ interface AuthContextValue {
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName: string) => Promise<void>;
+  sendPasswordReset: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
+  refreshEmailVerification: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   consumeTrialOrRequirePro: () => Promise<boolean>;
   activateProSubscription: (
@@ -126,6 +241,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<SaasUserProfile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [emailVerified, setEmailVerified] = useState(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() => isDeviceOnline());
   const [sessionKickedReason, setSessionKickedReason] = useState<SessionKickReason>(null);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
@@ -138,6 +255,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const isProActive = Boolean(
     user && !user.isBlocked && user.subscriptionExpiry && user.subscriptionExpiry > Date.now()
   );
+
+  const flushPendingTrialSync = useCallback(async (uid?: string) => {
+    if (!isFirebaseConfigured || !db || !isDeviceOnline()) return;
+    const targetUid = uid || auth?.currentUser?.uid || readCachedAuth()?.user.uid;
+    if (!targetUid) return;
+    const pending = readPendingTrialSync(targetUid);
+    if (pending <= 0) return;
+
+    try {
+      await updateDoc(doc(db, 'users', targetUid), {
+        freeUsesRemaining: increment(-pending),
+      });
+      clearPendingTrialSync();
+    } catch {
+      // keep pending count to retry on next online event
+    }
+  }, []);
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      void flushPendingTrialSync();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [flushPendingTrialSync]);
 
   const upsertFirestoreUserOnLogin = useCallback(
     async (fbUser: User, explicitName?: string): Promise<SaasUserProfile | null> => {
@@ -230,8 +380,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           localStorage.removeItem(DEMO_CURRENT_UID_KEY);
           setSessionKickedReason('blocked');
           setUser(null);
+          setEmailVerified(false);
         } else {
           setUser(found);
+          setEmailVerified(Boolean(found));
         }
       }
       setLoading(false);
@@ -278,6 +430,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let isMounted = true;
     let unsubSnapshot: (() => void) | null = null;
 
+    const cachedOnBoot = readCachedAuth();
+    if (
+      !isDeviceOnline() &&
+      cachedOnBoot &&
+      cachedOnBoot.emailVerified &&
+      localSessionIdRef.current &&
+      cachedOnBoot.user.deviceSessionId === localSessionIdRef.current
+    ) {
+      setUser(cachedOnBoot.user);
+      setEmailVerified(true);
+      setLoading(false);
+    }
+
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
       if (unsubSnapshot) {
         unsubSnapshot();
@@ -285,10 +450,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (!fbUser) {
+        clearCachedAuth();
+        clearPendingTrialSync();
         setUser(null);
+        setEmailVerified(false);
         setLoading(false);
         return;
       }
+
+      const verified = isUserEmailVerified(fbUser);
+      setEmailVerified(verified);
 
       if (pendingAuthActionRef.current) {
         let actionFailed = false;
@@ -300,29 +471,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
+      const cached = readCachedAuth();
+      const hasMatchingCache = Boolean(
+        cached && cached.user.uid === fbUser.uid && cached.emailVerified && verified
+      );
+
+      if (!isDeviceOnline() && hasMatchingCache && cached) {
+        setUser(cached.user);
+        setLoading(false);
+      }
+
       if (!localSessionIdRef.current) {
-        try {
-          const profile = await upsertFirestoreUserOnLogin(fbUser);
-          if (!isMounted || auth.currentUser?.uid !== fbUser.uid) {
-            return;
-          }
-          if (profile) {
-            if (profile.isBlocked) {
-              signOut(auth!).catch(() => undefined);
-              localStorage.removeItem(LOCAL_SESSION_KEY);
-              localSessionIdRef.current = null;
-              setSessionKickedReason('blocked');
-              setUser(null);
-              setLoading(false);
+        if (!isDeviceOnline() && hasMatchingCache && cached) {
+          localSessionIdRef.current = cached.user.deviceSessionId;
+          setUser(cached.user);
+          setLoading(false);
+        } else {
+          try {
+            const profile = await upsertFirestoreUserOnLogin(fbUser);
+            if (!isMounted || auth.currentUser?.uid !== fbUser.uid) {
               return;
             }
-            setUser(profile);
-            setLoading(false);
+            if (profile) {
+              if (profile.isBlocked) {
+                signOut(auth!).catch(() => undefined);
+                localStorage.removeItem(LOCAL_SESSION_KEY);
+                clearCachedAuth();
+                clearPendingTrialSync();
+                localSessionIdRef.current = null;
+                setSessionKickedReason('blocked');
+                setUser(null);
+                setEmailVerified(false);
+                setLoading(false);
+                return;
+              }
+              setUser(profile);
+              if (verified) {
+                writeCachedAuth(profile, true);
+              }
+              setLoading(false);
+            }
+          } catch {
+            if (isMounted) setLoading(false);
+            return;
           }
-        } catch {
-          if (isMounted) setLoading(false);
-          return;
         }
+      }
+
+      if (isDeviceOnline()) {
+        void flushPendingTrialSync(fbUser.uid);
       }
 
       const userRef = doc(db!, 'users', fbUser.uid);
@@ -330,24 +527,36 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         userRef,
         (snap) => {
           if (!snap.exists()) {
-            if (!writingSessionRef.current && !snap.metadata.hasPendingWrites) {
+            if (
+              isDeviceOnline() &&
+              !writingSessionRef.current &&
+              !snap.metadata.hasPendingWrites
+            ) {
               void upsertFirestoreUserOnLogin(fbUser)
                 .then((profile) => {
                   if (!isMounted || auth.currentUser?.uid !== fbUser.uid) return;
                   if (profile && !profile.isBlocked) {
                     setUser(profile);
+                    if (isUserEmailVerified(fbUser)) {
+                      writeCachedAuth(profile, true);
+                    }
                   }
                   setLoading(false);
                 })
                 .catch(() => {
                   if (isMounted) setLoading(false);
                 });
+            } else if (!isDeviceOnline() && hasMatchingCache) {
+              setLoading(false);
             }
             return;
           }
           if (writingSessionRef.current || snap.metadata.hasPendingWrites) return;
 
           const data = snap.data();
+          const pendingTrials = readPendingTrialSync(fbUser.uid);
+          const rawRemaining =
+            typeof data.freeUsesRemaining === 'number' ? data.freeUsesRemaining : 2;
           const parsed: SaasUserProfile = {
             uid: fbUser.uid,
             email: (data.email as string) || fbUser.email || '',
@@ -355,8 +564,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               (data.displayName as string) || fbUser.displayName || 'Gear95 User',
             photoURL: (data.photoURL as string) || fbUser.photoURL || null,
             deviceSessionId: (data.deviceSessionId as string) || '',
-            freeUsesRemaining:
-              typeof data.freeUsesRemaining === 'number' ? data.freeUsesRemaining : 2,
+            freeUsesRemaining: Math.max(0, rawRemaining - pendingTrials),
             subscriptionExpiry: toMillis(data.subscriptionExpiry),
             isBlocked: Boolean(data.isBlocked),
             createdAt: toMillis(data.createdAt) || Date.now(),
@@ -366,9 +574,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (parsed.isBlocked) {
             signOut(auth!).catch(() => undefined);
             localStorage.removeItem(LOCAL_SESSION_KEY);
+            clearCachedAuth();
+            clearPendingTrialSync();
             localSessionIdRef.current = null;
             setSessionKickedReason('blocked');
             setUser(null);
+            setEmailVerified(false);
             setLoading(false);
             return;
           }
@@ -380,17 +591,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           ) {
             signOut(auth!).catch(() => undefined);
             localStorage.removeItem(LOCAL_SESSION_KEY);
+            clearCachedAuth();
+            clearPendingTrialSync();
             localSessionIdRef.current = null;
             setSessionKickedReason('another-device');
             setUser(null);
+            setEmailVerified(false);
             setLoading(false);
             return;
           }
 
+          const currentlyVerified = isUserEmailVerified(fbUser);
+          setEmailVerified(currentlyVerified);
           setUser(parsed);
+          if (currentlyVerified) {
+            writeCachedAuth(parsed, true);
+          }
           setLoading(false);
         },
         () => {
+          if (hasMatchingCache && cached) {
+            setUser(cached.user);
+          }
           setLoading(false);
         }
       );
@@ -401,7 +623,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubAuth();
       if (unsubSnapshot) unsubSnapshot();
     };
-  }, [upsertFirestoreUserOnLogin]);
+  }, [upsertFirestoreUserOnLogin, flushPendingTrialSync]);
 
   const demoLoginOrCreate = (email: string, displayName: string, uidPrefix = 'demo') => {
     const cleanEmail = email.trim().toLowerCase();
@@ -434,6 +656,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     localStorage.setItem(DEMO_CURRENT_UID_KEY, target.uid);
+    setEmailVerified(true);
     setUser(target);
   };
 
@@ -447,14 +670,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           await signOut(auth).catch(() => undefined);
         }
         localStorage.removeItem(LOCAL_SESSION_KEY);
+        clearCachedAuth();
+        clearPendingTrialSync();
         localSessionIdRef.current = null;
         setSessionKickedReason('blocked');
         setUser(null);
+        setEmailVerified(false);
         setLoading(false);
         throw new Error('This account has been blocked by an administrator.');
       }
 
+      const verified = isUserEmailVerified(fbUser);
+      setEmailVerified(verified);
       setUser(profile);
+      if (verified) {
+        writeCachedAuth(profile, true);
+      } else {
+        clearCachedAuth();
+      }
       setLoading(false);
     },
     [upsertFirestoreUserOnLogin]
@@ -478,10 +711,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoLoginOrCreate('demo.user@gear95.app', 'Gear95 Demo User', 'google');
       return;
     }
-    await runTrackedAuthAction(async () => {
-      const cred = await signInWithPopup(auth, googleProvider);
-      await completeLoginWithUser(cred.user);
-    });
+    if (!isDeviceOnline()) {
+      throw new Error('Internet connection is required to sign in with Google.');
+    }
+    try {
+      await runTrackedAuthAction(async () => {
+        const cred = await signInWithPopup(auth, googleProvider);
+        await completeLoginWithUser(cred.user);
+      });
+    } catch (err) {
+      throw formatAuthError(err);
+    }
   };
 
   const signInWithEmail = async (email: string, password: string) => {
@@ -493,10 +733,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoLoginOrCreate(email, email.split('@')[0], 'email');
       return;
     }
-    await runTrackedAuthAction(async () => {
-      const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-      await completeLoginWithUser(cred.user);
-    });
+    if (!isDeviceOnline()) {
+      throw new Error('Internet connection is required to sign in.');
+    }
+    try {
+      await runTrackedAuthAction(async () => {
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        await completeLoginWithUser(cred.user);
+      });
+    } catch (err) {
+      throw formatAuthError(err);
+    }
   };
 
   const signUpWithEmail = async (email: string, password: string, displayName: string) => {
@@ -508,26 +755,90 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       demoLoginOrCreate(email, displayName, 'email');
       return;
     }
-    await runTrackedAuthAction(async () => {
-      const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-      const cleanName = displayName.trim();
-      if (cleanName) {
-        await updateProfile(cred.user, { displayName: cleanName });
+    if (!isDeviceOnline()) {
+      throw new Error('Internet connection is required to create an account.');
+    }
+    try {
+      await runTrackedAuthAction(async () => {
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        const cleanName = displayName.trim();
+        if (cleanName) {
+          await updateProfile(cred.user, { displayName: cleanName });
+        }
+        await sendEmailVerification(cred.user);
+        await completeLoginWithUser(cred.user, cleanName);
+      });
+    } catch (err) {
+      throw formatAuthError(err);
+    }
+  };
+
+  const sendPasswordReset = async (email: string) => {
+    const cleanEmail = email.trim();
+    if (!cleanEmail) {
+      throw new Error('Please enter your email address.');
+    }
+    if (!isFirebaseConfigured || !auth) {
+      return;
+    }
+    if (!isDeviceOnline()) {
+      throw new Error('Internet connection is required to reset your password.');
+    }
+    try {
+      await sendPasswordResetEmail(auth, cleanEmail);
+    } catch (err) {
+      throw formatAuthError(err);
+    }
+  };
+
+  const resendVerificationEmail = async () => {
+    if (!isFirebaseConfigured || !auth || !auth.currentUser) {
+      return;
+    }
+    if (!isDeviceOnline()) {
+      throw new Error('Internet connection is required to resend the verification email.');
+    }
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (err) {
+      throw formatAuthError(err);
+    }
+  };
+
+  const refreshEmailVerification = async (): Promise<boolean> => {
+    if (!isFirebaseConfigured || !auth || !auth.currentUser) {
+      return true;
+    }
+    if (!isDeviceOnline()) {
+      throw new Error('Internet connection is required to check verification status.');
+    }
+    try {
+      await reload(auth.currentUser);
+      const verified = isUserEmailVerified(auth.currentUser);
+      setEmailVerified(verified);
+      if (verified && user) {
+        writeCachedAuth(user, true);
       }
-      await completeLoginWithUser(cred.user, cleanName);
-    });
+      return verified;
+    } catch (err) {
+      throw formatAuthError(err);
+    }
   };
 
   const signOutUser = async () => {
     localStorage.removeItem(LOCAL_SESSION_KEY);
+    clearCachedAuth();
+    clearPendingTrialSync();
     localSessionIdRef.current = null;
     if (!isFirebaseConfigured || !auth) {
       localStorage.removeItem(DEMO_CURRENT_UID_KEY);
       setUser(null);
+      setEmailVerified(false);
       return;
     }
     await signOut(auth);
     setUser(null);
+    setEmailVerified(false);
   };
 
   const consumeTrialOrRequirePro = async (): Promise<boolean> => {
@@ -538,22 +849,40 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     }
 
-    // Active Pro subscription -> unlimited access
+    // Active Pro subscription -> unlimited access (100% offline-capable)
     if (user.subscriptionExpiry && user.subscriptionExpiry > Date.now()) {
       return true;
     }
 
     // Check remaining free trials (starts at 2)
     if (user.freeUsesRemaining > 0) {
+      const nextRemaining = Math.max(0, user.freeUsesRemaining - 1);
+      const updatedUser: SaasUserProfile = {
+        ...user,
+        freeUsesRemaining: nextRemaining,
+      };
+      setUser(updatedUser);
+      if (emailVerified) {
+        writeCachedAuth(updatedUser, true);
+      }
+
       if (isFirebaseConfigured && db) {
-        await updateDoc(doc(db, 'users', user.uid), {
-          freeUsesRemaining: increment(-1),
-        });
+        if (isDeviceOnline()) {
+          try {
+            await updateDoc(doc(db, 'users', user.uid), {
+              freeUsesRemaining: increment(-1),
+            });
+          } catch {
+            const pending = readPendingTrialSync(user.uid);
+            writePendingTrialSync(user.uid, pending + 1);
+          }
+        } else {
+          const pending = readPendingTrialSync(user.uid);
+          writePendingTrialSync(user.uid, pending + 1);
+        }
       } else {
         const users = readDemoUsers().map((u) =>
-          u.uid === user.uid
-            ? { ...u, freeUsesRemaining: Math.max(0, u.freeUsesRemaining - 1) }
-            : u
+          u.uid === user.uid ? { ...u, freeUsesRemaining: nextRemaining } : u
         );
         writeDemoUsers(users);
       }
@@ -589,6 +918,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         subscriptionExpiry: newExpiry,
       });
       await addDoc(collection(db, 'payments'), paymentPayload);
+      const updatedUser: SaasUserProfile = {
+        ...user,
+        subscriptionExpiry: newExpiry,
+      };
+      setUser(updatedUser);
+      if (emailVerified) {
+        writeCachedAuth(updatedUser, true);
+      }
     } else {
       const users = readDemoUsers().map((u) =>
         u.uid === user.uid ? { ...u, subscriptionExpiry: newExpiry } : u
@@ -703,6 +1040,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       value={{
         user,
         loading,
+        emailVerified,
+        isOnline,
         isProActive,
         isDemoMode: !isFirebaseConfigured,
         sessionKickedReason,
@@ -712,6 +1051,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,
+        sendPasswordReset,
+        resendVerificationEmail,
+        refreshEmailVerification,
         signOutUser,
         consumeTrialOrRequirePro,
         activateProSubscription,

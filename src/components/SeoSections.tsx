@@ -238,7 +238,14 @@ export const Footer: React.FC<{ onGoHome: () => void; onOpenAdmin?: () => void }
               <BrandLogo size="sm" showTagline />
             </button>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              100% Client-Side PDF Processing • Zero Server Uploads • © {new Date().getFullYear()} Gear95
+              100% Client-Side PDF Processing • Zero Server Uploads • Support:{' '}
+              <a
+                href="mailto:computersaif932@gmail.com"
+                className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
+              >
+                computersaif932@gmail.com
+              </a>{' '}
+              • © {new Date().getFullYear()} Gear95
             </p>
           </div>
 

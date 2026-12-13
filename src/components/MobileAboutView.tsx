@@ -9,6 +9,7 @@ import {
   Fingerprint,
   Lock,
   LogOut,
+  Mail,
   Moon,
   Share2,
   ShieldCheck,
@@ -293,6 +294,18 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
           </button>
 
           <a
+            href="mailto:computersaif932@gmail.com"
+            onClick={() => hapticTap('light')}
+            className="flex w-full items-center justify-between px-5 py-3.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50"
+          >
+            <span className="flex items-center gap-3 text-sm font-semibold text-slate-800 dark:text-slate-200">
+              <Mail className="h-4 w-4 text-[#2563EB]" />
+              <span>Support: computersaif932@gmail.com</span>
+            </span>
+            <ExternalLink className="h-4 w-4 text-slate-400" />
+          </a>
+
+          <a
             href="https://play.google.com/store/apps/details?id=com.gear95.pdfeditor"
             target="_blank"
             rel="noopener noreferrer"
@@ -373,7 +386,14 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
                   <strong>2. Camera, Storage &amp; Biometric Permissions:</strong> Camera access is used exclusively when you capture document photos or OCR images. Storage access is used only to save exported PDFs/images into Documents/Gear95/ or open files you choose. Biometric authentication (Fingerprint / Face) is handled directly by your Android/iOS OS hardware prompt and biometric data never leaves your device.
                 </p>
                 <p>
-                  <strong>3. Local Preferences:</strong> Gear95 stores only local preferences (theme, pinned favorite tools, recent file metadata, and your Signatures Vault) on your device.
+                  <strong>3. Local Preferences &amp; Support:</strong> Gear95 stores only local preferences (theme, pinned favorite tools, recent file metadata, and your Signatures Vault) on your device. For privacy or account support, email{' '}
+                  <a
+                    href="mailto:computersaif932@gmail.com"
+                    className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
+                  >
+                    computersaif932@gmail.com
+                  </a>
+                  .
                 </p>
               </div>
             ) : (
@@ -385,7 +405,14 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
                   <strong>2. Document Responsibility:</strong> Because all editing, redaction, and password encryption occurs locally on your device, you retain full ownership and responsibility for keeping backups of important files prior to applying permanent redactions or password locks.
                 </p>
                 <p>
-                  <strong>3. No Warranty:</strong> The software is provided &ldquo;as is&rdquo; without warranties of any kind.
+                  <strong>3. Support &amp; No Warranty:</strong> The software is provided &ldquo;as is&rdquo; without warranties of any kind. Contact{' '}
+                  <a
+                    href="mailto:computersaif932@gmail.com"
+                    className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
+                  >
+                    computersaif932@gmail.com
+                  </a>{' '}
+                  for support.
                 </p>
               </div>
             )}

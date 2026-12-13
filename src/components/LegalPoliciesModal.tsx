@@ -193,10 +193,10 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
               <p className="mt-1">
                 You may request account deletion, data access, or privacy assistance at any time by writing to{' '}
                 <a
-                  href="mailto:saifalikhan932@gmail.com"
+                  href="mailto:computersaif932@gmail.com"
                   className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
                 >
-                  saifalikhan932@gmail.com
+                  computersaif932@gmail.com
                 </a>
                 .
               </p>
@@ -267,10 +267,10 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
               <p className="mt-1">
                 These Terms are governed by the laws of India, with jurisdiction in <strong>Gwalior, Madhya Pradesh (MP), India</strong>. For legal queries, contact{' '}
                 <a
-                  href="mailto:saifalikhan932@gmail.com"
+                  href="mailto:computersaif932@gmail.com"
                   className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
                 >
-                  saifalikhan932@gmail.com
+                  computersaif932@gmail.com
                 </a>
                 .
               </p>
@@ -337,10 +337,10 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
               <p className="mt-1">
                 To request a cancellation inquiry or refund within <strong>7 days</strong> of transaction date, email{' '}
                 <a
-                  href="mailto:saifalikhan932@gmail.com"
+                  href="mailto:computersaif932@gmail.com"
                   className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
                 >
-                  saifalikhan932@gmail.com
+                  computersaif932@gmail.com
                 </a>{' '}
                 with your registered Gear95 account email and Razorpay Payment ID. Approved refunds are processed back to your original payment method (UPI, Card, NetBanking, or Wallet) within <strong>5–7 business days</strong>.
               </p>
@@ -372,10 +372,10 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                   <span>Support Email</span>
                 </div>
                 <a
-                  href="mailto:saifalikhan932@gmail.com"
+                  href="mailto:computersaif932@gmail.com"
                   className="mt-1.5 block break-all text-sm font-bold text-[#2563EB] hover:underline dark:text-blue-400"
                 >
-                  saifalikhan932@gmail.com
+                  computersaif932@gmail.com
                 </a>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                   For ₹19/Year billing, refunds, KYC, and technical help
@@ -410,12 +410,12 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                   <p>
                     Thank you! Your message has been prepared. You can also send directly via email to{' '}
                     <a
-                      href={`mailto:saifalikhan932@gmail.com?subject=${encodeURIComponent(
+                      href={`mailto:computersaif932@gmail.com?subject=${encodeURIComponent(
                         `Gear95 Support Request from ${contactName || contactEmail}`
                       )}&body=${encodeURIComponent(contactMessage)}`}
                       className="underline"
                     >
-                      saifalikhan932@gmail.com
+                      computersaif932@gmail.com
                     </a>
                     .
                   </p>
@@ -478,7 +478,7 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                     Submit Message
                   </button>
                   <a
-                    href="mailto:saifalikhan932@gmail.com"
+                    href="mailto:computersaif932@gmail.com"
                     className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   >
                     Email Support Directly

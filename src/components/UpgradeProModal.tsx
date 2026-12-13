@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Crown, Loader2, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { CheckCircle2, Crown, Loader2, ShieldCheck, Sparkles, WifiOff, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   isRazorpayConfigured,
@@ -14,16 +14,24 @@ interface UpgradeProModalProps {
 }
 
 export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => {
-  const { user, activateProSubscription } = useAuth();
+  const { user, isOnline, activateProSubscription } = useAuth();
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    void loadRazorpayScript();
-  }, []);
+    if (isOnline) {
+      void loadRazorpayScript();
+    }
+  }, [isOnline]);
 
   const handleRazorpayPay = async () => {
     if (!user) return;
+    if (!isOnline) {
+      setErrorMsg(
+        'Internet connection is required to complete Razorpay checkout. Your offline PDF tools remain available once subscribed.'
+      );
+      return;
+    }
     hapticTap('medium');
     setBusy(true);
     setErrorMsg(null);
@@ -154,6 +162,15 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
             ))}
           </ul>
 
+          {!isOnline && (
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
+              <WifiOff className="h-4 w-4 shrink-0" />
+              <span>
+                You are offline. Connect to the internet to complete your ₹19 / Year Razorpay checkout.
+              </span>
+            </div>
+          )}
+
           {errorMsg && (
             <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
               {errorMsg}
@@ -163,7 +180,7 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
           <div className="mt-6 space-y-2.5">
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || !isOnline}
               onClick={handleRazorpayPay}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] py-3.5 text-sm font-bold text-white shadow-lg shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-50"
             >
