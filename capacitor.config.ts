@@ -39,6 +39,9 @@ const config: CapacitorConfig = {
         apple: false,
         twitter: false,
       },
+      google: {
+        webClientId: '297885056394.apps.googleusercontent.com',
+      },
       logLevel: 1,
     },
   },

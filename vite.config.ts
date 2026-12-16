@@ -1,10 +1,44 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function readGoogleServicesWebClientId(): string {
+  try {
+    const gsPath = path.resolve(process.cwd(), 'android/app/google-services.json');
+    if (!fs.existsSync(gsPath)) return '';
+    const raw = JSON.parse(fs.readFileSync(gsPath, 'utf8')) as {
+      client?: Array<{
+        oauth_client?: Array<{ client_id?: string; client_type?: number }>;
+        services?: {
+          appinvite_service?: {
+            other_platform_oauth_client?: Array<{
+              client_id?: string;
+              client_type?: number;
+            }>;
+          };
+        };
+      }>;
+    };
+    for (const c of raw.client || []) {
+      const direct = c.oauth_client?.find((o) => o.client_type === 3 && o.client_id);
+      if (direct?.client_id) return direct.client_id.trim();
+      const other = c.services?.appinvite_service?.other_platform_oauth_client?.find(
+        (o) => o.client_type === 3 && o.client_id
+      );
+      if (other?.client_id) return other.client_id.trim();
+    }
+  } catch {
+    // ignore malformed google-services.json
+  }
+  return '';
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
+  const googleServicesWebClientId = readGoogleServicesWebClientId();
 
   return {
     base: './',
@@ -52,6 +86,12 @@ export default defineConfig(({ mode }) => {
       ),
       'process.env.ADMIN_USERNAME': JSON.stringify(
         env.ADMIN_USERNAME || env.VITE_ADMIN_USERNAME || ''
+      ),
+      'process.env.GOOGLE_WEB_CLIENT_ID': JSON.stringify(
+        env.VITE_GOOGLE_WEB_CLIENT_ID ||
+          env.GOOGLE_WEB_CLIENT_ID ||
+          googleServicesWebClientId ||
+          '297885056394.apps.googleusercontent.com'
       ),
     },
     optimizeDeps: {

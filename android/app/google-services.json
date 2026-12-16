@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "297885056394",
+    "project_id": "gear95",
+    "storage_bucket": "gear95.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:297885056394:android:878310be112083b45ddc73",
+        "android_client_info": {
+          "package_name": "com.gear95.pdfeditor"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD3TEGIrcTlHtaGbq9cTdJs_gY9GHfmJpI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

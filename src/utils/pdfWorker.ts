@@ -26,7 +26,7 @@ export async function renderPdfPageToCanvas(
   const baseRotation = page.rotate || 0;
   const totalRotation = (baseRotation + extraRotation) % 360;
   const viewport = page.getViewport({ scale, rotation: totalRotation });
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.max(2.5, Math.min(window.devicePixelRatio || 1, 3));
 
   canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
   canvas.height = Math.max(1, Math.floor(viewport.height * dpr));

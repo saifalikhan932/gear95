@@ -97,6 +97,8 @@ export interface DetectedTextSpan {
   textColor: string;
   bgColor: string;
   baselineOffsetRatio: number;
+  letterSpacingEm?: number;
+  lineHeightRatio?: number;
 }
 
 export interface TextEditPatch {
@@ -115,6 +117,9 @@ export interface TextEditPatch {
   isItalic: boolean;
   textColor: string;
   bgColor: string;
+  baselineOffsetRatio?: number;
+  letterSpacingEm?: number;
+  lineHeightRatio?: number;
   deleted: boolean;
 }
 
@@ -139,6 +144,7 @@ export interface EditorObject {
   opacity?: number;
   // Image/Signature dataURL
   imageDataUrl?: string;
+  isSignature?: boolean;
   // Freehand points normalized [0..1] relative to page
   points?: Array<{ x: number; y: number }>;
   // Line endpoints normalized [0..1]

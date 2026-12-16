@@ -1,6 +1,8 @@
 import {
   PDFDocument,
   StandardFonts,
+  BlendMode,
+  setCharacterSpacing,
   rgb,
   degrees,
   LineCapStyle,
@@ -117,11 +119,12 @@ export async function exportEditedPdf(
     );
 
     for (const patch of patches) {
-      const padX = 1.5;
-      const padY = 1.5;
+      // Keep cover patch tightly bounded strictly to text glyphs so nearby table borders remain intact
+      const padX = 0.6;
+      const padY = 0.5;
       const rectX = box.x + patch.nx * box.width - padX;
-      const rectW = Math.max(6, patch.nw * box.width + padX * 2);
-      const rectH = Math.max(6, patch.nh * box.height + padY * 2);
+      const rectW = Math.max(4, patch.nw * box.width + padX * 2);
+      const rectH = Math.max(4, patch.nh * box.height + padY * 2);
       const rectY = box.y + (1 - (patch.ny + patch.nh)) * box.height - padY;
 
       page.drawRectangle({
@@ -135,15 +138,29 @@ export async function exportEditedPdf(
       if (!patch.deleted && patch.newText.trim().length > 0) {
         const font = pickFont(fontMap, patch.fontFamily, patch.isBold, patch.isItalic);
         const safeText = sanitizeWinAnsiText(patch.newText);
-        // Baseline positioned cleanly near bottom of text box
-        const baselineY = rectY + padY + Math.max(1, patch.fontSizePts * 0.2);
+        const fontSize = Math.max(5, patch.fontSizePts);
+        const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
+        const baselineY =
+          box.y + (1 - (patch.ny + patch.nh * baselineRatio)) * box.height;
+        const charSpacingPts =
+          patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
+            ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
+            : 0;
+
+        if (charSpacingPts !== 0) {
+          page.pushOperators(setCharacterSpacing(charSpacingPts));
+        }
         page.drawText(safeText, {
-          x: rectX + padX,
+          x: box.x + patch.nx * box.width,
           y: baselineY,
-          size: Math.max(5, patch.fontSizePts),
+          size: fontSize,
+          lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
           font,
           color: hexToRgb(patch.textColor || '#111827'),
         });
+        if (charSpacingPts !== 0) {
+          page.pushOperators(setCharacterSpacing(0));
+        }
       }
     }
 
@@ -257,6 +274,7 @@ export async function exportEditedPdf(
             y: objY,
             width: Math.max(8, objW),
             height: Math.max(8, objH),
+            ...(obj.isSignature ? { blendMode: BlendMode.Multiply } : {}),
           });
         } catch {
           // Fallback: convert arbitrary image data URL through canvas to PNG
@@ -279,6 +297,7 @@ export async function exportEditedPdf(
             y: objY,
             width: Math.max(8, objW),
             height: Math.max(8, objH),
+            ...(obj.isSignature ? { blendMode: BlendMode.Multiply } : {}),
           });
         }
       }

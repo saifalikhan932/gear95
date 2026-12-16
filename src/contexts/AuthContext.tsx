@@ -36,14 +36,8 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { SocialLogin } from '@capgo/capacitor-social-login';
-import {
-  auth,
-  db,
-  GOOGLE_IOS_CLIENT_ID,
-  GOOGLE_WEB_CLIENT_ID,
-  googleProvider,
-  isFirebaseConfigured,
-} from '../lib/firebase';
+import { auth, db, GOOGLE_IOS_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, googleProvider, isFirebaseConfigured } from '../lib/firebase';
+import { getDeviceFingerprintHash } from '../utils/deviceFingerprint';
 import { isNativeApp } from '../utils/nativeFile';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
@@ -201,7 +195,17 @@ function formatAuthError(err: unknown): Error {
   if (/cancel/i.test(rawMsg)) {
     return new Error('Google Sign-In was cancelled.');
   }
-  return err instanceof Error ? err : new Error('Authentication failed.');
+  if (/28444|developer console|sha-?1|signing/i.test(rawMsg)) {
+    return new Error(
+      `Google Sign-In SHA-1 / OAuth configuration mismatch (${rawMsg}). Ensure your Android signing SHA-1 and Firebase project 297885056394 Web Client ID are registered in Firebase Console.`
+    );
+  }
+  if (/no ?credential|16|reauth/i.test(rawMsg)) {
+    return new Error(
+      `Google Account Picker unavailable (${rawMsg}). Ensure a Google account is signed in on this device and try again.`
+    );
+  }
+  return err instanceof Error ? err : new Error(rawMsg || 'Authentication failed.');
 }
 
 function generateSessionId(): string {
@@ -318,9 +322,50 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const writingSessionRef = useRef(false);
   const pendingAuthActionRef = useRef<Promise<void> | null>(null);
   const socialLoginInitializedRef = useRef(false);
+  const deviceHashRef = useRef<string | null>(null);
   const localSessionIdRef = useRef<string | null>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(LOCAL_SESSION_KEY) : null
   );
+
+  const resolveDeviceHash = useCallback(async (): Promise<string> => {
+    if (deviceHashRef.current) return deviceHashRef.current;
+    const hash = await getDeviceFingerprintHash();
+    deviceHashRef.current = hash;
+    return hash;
+  }, []);
+
+  const readRemoteDeviceTrials = useCallback(async (hash: string): Promise<number> => {
+    if (!isFirebaseConfigured || !db || !isDeviceOnline()) return 0;
+    try {
+      const snap = await getDoc(doc(db, 'device_trials', hash));
+      if (!snap.exists()) return 0;
+      const raw = snap.data().trialsUsed;
+      return typeof raw === 'number' && Number.isFinite(raw)
+        ? Math.max(0, Math.min(MAX_FREE_TRIALS, raw))
+        : 0;
+    } catch {
+      return 0;
+    }
+  }, []);
+
+  const writeRemoteDeviceTrials = useCallback(async (hash: string, trialsUsed: number) => {
+    if (!isFirebaseConfigured || !db || !isDeviceOnline()) return;
+    const clamped = Math.max(0, Math.min(MAX_FREE_TRIALS, trialsUsed));
+    try {
+      await setDoc(
+        doc(db, 'device_trials', hash),
+        {
+          deviceHash: hash,
+          trialsUsed: clamped,
+          maxTrials: MAX_FREE_TRIALS,
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+    } catch {
+      // ignore if offline or blocked by rules
+    }
+  }, []);
 
   const guestTrialsRemaining = Math.max(0, MAX_FREE_TRIALS - guestTrialsUsed);
 
@@ -366,6 +411,42 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [flushPendingTrialSync]);
 
+  useEffect(() => {
+    if (!isFirebaseConfigured || !db) return;
+    let active = true;
+    let unsubDevice: (() => void) | null = null;
+
+    void resolveDeviceHash()
+      .then((hash) => {
+        if (!active || !db) return;
+        const devRef = doc(db, 'device_trials', hash);
+        unsubDevice = onSnapshot(
+          devRef,
+          (snap) => {
+            if (!snap.exists()) return;
+            const raw = snap.data().trialsUsed;
+            const remoteUsed =
+              typeof raw === 'number' && Number.isFinite(raw)
+                ? Math.max(0, Math.min(MAX_FREE_TRIALS, raw))
+                : 0;
+            const localUsed = readGuestTrialsUsed();
+            const merged = Math.max(localUsed, remoteUsed);
+            if (merged !== localUsed) {
+              writeGuestTrialsUsed(merged);
+            }
+            setGuestTrialsUsed(merged);
+          },
+          () => undefined
+        );
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+      if (unsubDevice) unsubDevice();
+    };
+  }, [resolveDeviceHash]);
+
   const upsertFirestoreUserOnLogin = useCallback(
     async (fbUser: User, explicitName?: string): Promise<SaasUserProfile | null> => {
       if (!db) return null;
@@ -376,14 +457,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       writingSessionRef.current = true;
       try {
         const ref = doc(db, 'users', fbUser.uid);
-        const snap = await getDoc(ref);
+        const deviceHash = await resolveDeviceHash().catch(() => null);
+        const [snap, remoteDeviceUsed] = await Promise.all([
+          getDoc(ref),
+          deviceHash ? readRemoteDeviceTrials(deviceHash) : Promise.resolve(0),
+        ]);
         const now = Date.now();
         const fullName = explicitName?.trim() || '';
         const resolvedPhotoURL = fbUser.photoURL || null;
-        const usedAsGuest = readGuestTrialsUsed();
+        const localGuestUsed = readGuestTrialsUsed();
+        const usedOnDevice = Math.max(localGuestUsed, remoteDeviceUsed);
 
         if (!snap.exists()) {
-          const initialFreeUses = Math.max(0, MAX_FREE_TRIALS - usedAsGuest);
+          const initialFreeUses = Math.max(0, MAX_FREE_TRIALS - usedOnDevice);
           const fresh: SaasUserProfile = {
             uid: fbUser.uid,
             email: fbUser.email || '',
@@ -401,10 +487,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             lastLoginAt: now,
           };
           await setDoc(ref, fresh, { merge: true });
-          if (usedAsGuest > 0) {
-            writeGuestTrialsUsed(0);
-            setGuestTrialsUsed(0);
+          if (deviceHash && usedOnDevice > 0) {
+            void writeRemoteDeviceTrials(deviceHash, usedOnDevice);
           }
+          if (localGuestUsed > 0) {
+            writeGuestTrialsUsed(0);
+          }
+          setGuestTrialsUsed(usedOnDevice);
           return fresh;
         } else {
           const existing = snap.data();
@@ -420,7 +509,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             typeof existing.freeUsesRemaining === 'number'
               ? existing.freeUsesRemaining
               : MAX_FREE_TRIALS;
-          const syncedRemaining = Math.max(0, existingRemaining - usedAsGuest);
+          const maxAllowedOnDevice = Math.max(0, MAX_FREE_TRIALS - usedOnDevice);
+          const syncedRemaining =
+            usedOnDevice > 0
+              ? Math.min(Math.max(0, existingRemaining - localGuestUsed), maxAllowedOnDevice)
+              : existingRemaining;
 
           await setDoc(
             ref,
@@ -430,15 +523,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               photoURL: resolvedExistingPhoto,
               deviceSessionId: newSessionId,
               lastLoginAt: now,
-              ...(usedAsGuest > 0 ? { freeUsesRemaining: syncedRemaining } : {}),
+              ...(syncedRemaining !== existingRemaining
+                ? { freeUsesRemaining: syncedRemaining }
+                : {}),
             },
             { merge: true }
           );
 
-          if (usedAsGuest > 0) {
+          if (localGuestUsed > 0) {
             writeGuestTrialsUsed(0);
-            setGuestTrialsUsed(0);
           }
+          if (deviceHash && usedOnDevice > 0) {
+            void writeRemoteDeviceTrials(deviceHash, usedOnDevice);
+          }
+          setGuestTrialsUsed(usedOnDevice);
 
           return {
             uid: fbUser.uid,
@@ -457,7 +555,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         writingSessionRef.current = false;
       }
     },
-    []
+    [resolveDeviceHash, readRemoteDeviceTrials, writeRemoteDeviceTrials]
   );
 
   const completeLoginWithUser = useCallback(
@@ -851,12 +949,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await runTrackedAuthAction(async () => {
         if (isNativeApp()) {
-          if (!GOOGLE_WEB_CLIENT_ID) {
-            throw new Error(
-              'Native Google Sign-In requires VITE_GOOGLE_WEB_CLIENT_ID in .env. Please sign in with Email & Password or configure your Google Web Client ID.'
-            );
-          }
-
           if (!socialLoginInitializedRef.current) {
             await SocialLogin.initialize({
               google: {
@@ -1036,15 +1128,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const consumeTrialOrRequirePro = async (): Promise<boolean> => {
-    // Guest Mode (not logged in): allow up to 2 free trials tracked in localStorage
+    const deviceHash = await resolveDeviceHash().catch(() => null);
+
+    // Guest Mode (not logged in): enforce tamper-proof device fingerprint + localStorage (max 2 trials)
     if (!user) {
-      const used = readGuestTrialsUsed();
-      if (used < MAX_FREE_TRIALS) {
-        const nextUsed = used + 1;
+      const localUsed = readGuestTrialsUsed();
+      const remoteUsed = deviceHash ? await readRemoteDeviceTrials(deviceHash) : 0;
+      const effectiveUsed = Math.max(localUsed, remoteUsed);
+
+      if (effectiveUsed < MAX_FREE_TRIALS) {
+        const nextUsed = effectiveUsed + 1;
         writeGuestTrialsUsed(nextUsed);
         setGuestTrialsUsed(nextUsed);
+        if (deviceHash) {
+          void writeRemoteDeviceTrials(deviceHash, nextUsed);
+        }
         return true;
       }
+      // Sync local counter so UI matches Firestore lock even in Incognito/cleared history
+      writeGuestTrialsUsed(MAX_FREE_TRIALS);
+      setGuestTrialsUsed(MAX_FREE_TRIALS);
       // 3rd attempt -> open AuthModal, then Razorpay Pro modal upon authentication
       setUpgradeAfterAuth(true);
       setShowAuthModal(true);
@@ -1069,9 +1172,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return false;
     }
 
+    // Enforce device fingerprint cap even across multiple accounts on the same physical device
+    const remoteUsed = deviceHash ? await readRemoteDeviceTrials(deviceHash) : 0;
+    const deviceCapRemaining = Math.max(0, MAX_FREE_TRIALS - remoteUsed);
+    const effectiveRemaining = Math.min(user.freeUsesRemaining, deviceCapRemaining);
+
     // Check remaining free trials (starts at 2)
-    if (user.freeUsesRemaining > 0) {
-      const nextRemaining = Math.max(0, user.freeUsesRemaining - 1);
+    if (effectiveRemaining > 0) {
+      const nextRemaining = Math.max(0, effectiveRemaining - 1);
       const updatedUser: SaasUserProfile = {
         ...user,
         freeUsesRemaining: nextRemaining,
@@ -1081,11 +1189,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         writeCachedAuth(updatedUser, true);
       }
 
+      const nextDeviceUsed = Math.min(
+        MAX_FREE_TRIALS,
+        Math.max(remoteUsed + 1, MAX_FREE_TRIALS - nextRemaining)
+      );
+      setGuestTrialsUsed(nextDeviceUsed);
+
       if (isFirebaseConfigured && db) {
+        if (deviceHash) {
+          void writeRemoteDeviceTrials(deviceHash, nextDeviceUsed);
+        }
         if (isDeviceOnline()) {
           try {
             await updateDoc(doc(db, 'users', user.uid), {
-              freeUsesRemaining: increment(-1),
+              freeUsesRemaining: nextRemaining,
             });
           } catch {
             const pending = readPendingTrialSync(user.uid);
@@ -1104,6 +1221,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return true;
     }
 
+    // Sync user state if device limit was reached externally
+    if (user.freeUsesRemaining !== 0) {
+      setUser({ ...user, freeUsesRemaining: 0 });
+    }
     // Out of trials and not Pro -> open ₹19/Year Razorpay paywall
     setShowUpgradeModal(true);
     return false;

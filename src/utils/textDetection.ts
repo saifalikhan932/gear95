@@ -38,6 +38,45 @@ function medianChannel(values: number[]): number {
 }
 
 /**
+ * Finds the dominant background color using quantized RGB bucket mode so thin
+ * nearby table grid lines never skew the sampled cell background color.
+ */
+function dominantBackgroundRgb(pixels: Array<[number, number, number]>): [number, number, number] {
+  if (pixels.length === 0) return [255, 255, 255];
+
+  const buckets = new Map<
+    string,
+    { count: number; sumR: number; sumG: number; sumB: number }
+  >();
+
+  for (const [r, g, b] of pixels) {
+    const key = `${r >> 3},${g >> 3},${b >> 3}`;
+    const entry = buckets.get(key);
+    if (entry) {
+      entry.count++;
+      entry.sumR += r;
+      entry.sumG += g;
+      entry.sumB += b;
+    } else {
+      buckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b });
+    }
+  }
+
+  let best = { count: 0, sumR: 255, sumG: 255, sumB: 255 };
+  for (const entry of buckets.values()) {
+    if (entry.count > best.count) {
+      best = entry;
+    }
+  }
+
+  return [
+    Math.round(best.sumR / Math.max(1, best.count)),
+    Math.round(best.sumG / Math.max(1, best.count)),
+    Math.round(best.sumB / Math.max(1, best.count)),
+  ];
+}
+
+/**
  * Samples the exact surrounding background color around a text bounding box
  * from the rendered HTML5 canvas, then finds the dominant foreground ink color inside it.
  */
@@ -57,7 +96,7 @@ function sampleColorsFromCanvas(
   const pw = Math.max(1, Math.floor(cssW * dpr));
   const ph = Math.max(1, Math.floor(cssH * dpr));
 
-  const pad = Math.max(2, Math.round(3 * dpr));
+  const pad = Math.max(2, Math.round(2 * dpr));
   const rx = Math.max(0, px - pad);
   const ry = Math.max(0, py - pad);
   const rw = Math.min(canvasW - rx, pw + pad * 2);
@@ -69,10 +108,8 @@ function sampleColorsFromCanvas(
 
   const imgData = ctx.getImageData(rx, ry, rw, rh).data;
 
-  // Sample perimeter pixels (2px ring outside the text box) for background
-  const bgR: number[] = [];
-  const bgG: number[] = [];
-  const bgB: number[] = [];
+  // Sample perimeter pixels (tight 2px ring outside the text box) for background
+  const bgPixels: Array<[number, number, number]> = [];
 
   const innerLeft = px - rx;
   const innerTop = py - ry;
@@ -85,22 +122,16 @@ function sampleColorsFromCanvas(
         row < innerTop || row >= innerBottom || col < innerLeft || col >= innerRight;
       if (isPerimeter) {
         const idx = (row * rw + col) * 4;
-        bgR.push(imgData[idx]);
-        bgG.push(imgData[idx + 1]);
-        bgB.push(imgData[idx + 2]);
+        bgPixels.push([imgData[idx], imgData[idx + 1], imgData[idx + 2]]);
       }
     }
   }
 
-  const bgRgb: [number, number, number] = [
-    medianChannel(bgR),
-    medianChannel(bgG),
-    medianChannel(bgB),
-  ];
+  const bgRgb = dominantBackgroundRgb(bgPixels);
 
   // Sample interior pixels with highest contrast against bgRgb for text ink color
-  let bestPixels: Array<{ dist: number; rgb: [number, number, number] }> = [];
-  const step = Math.max(1, Math.floor((pw * ph) / 900));
+  const bestPixels: Array<{ dist: number; rgb: [number, number, number] }> = [];
+  const step = Math.max(1, Math.floor((pw * ph) / 1200));
   let counter = 0;
   for (let row = Math.max(0, innerTop); row < Math.min(rh, innerBottom); row++) {
     for (let col = Math.max(0, innerLeft); col < Math.min(rw, innerRight); col++) {
@@ -108,7 +139,7 @@ function sampleColorsFromCanvas(
       const idx = (row * rw + col) * 4;
       const pxRgb: [number, number, number] = [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
       const dist = colorDistSq(pxRgb, bgRgb);
-      if (dist > 1400) {
+      if (dist > 1200) {
         bestPixels.push({ dist, rgb: pxRgb });
       }
     }
@@ -135,20 +166,43 @@ function sampleColorsFromCanvas(
 
 function classifyFont(
   fontName: string,
-  styleFontFamily?: string
+  styleFontFamily?: string,
+  skewX = 0
 ): { fontFamily: PdfStandardFont; isBold: boolean; isItalic: boolean } {
   const combined = `${fontName} ${styleFontFamily || ''}`.toLowerCase();
-  const isBold = /bold|black|heavy|semibold|demi|700|800|900/.test(combined);
-  const isItalic = /italic|oblique|slant/.test(combined);
+  const isBold = /bold|black|heavy|semibold|demi|\bw?700\b|\bw?800\b|\bw?900\b/.test(
+    combined
+  );
+  const isItalic =
+    /italic|oblique|slant/.test(combined) || Math.abs(skewX) > 0.1;
 
   let fontFamily: PdfStandardFont = 'helvetica';
-  if (/courier|mono|consolas|menlo|code/.test(combined)) {
+  if (/courier|mono|consolas|menlo|code|fira|jetbrains/.test(combined)) {
     fontFamily = 'courier';
-  } else if (/times|serif|georgia|garamond|cambria|palatino/.test(combined)) {
+  } else if (
+    /times|serif|georgia|garamond|cambria|palatino|baskerville|minion|charter|book/.test(
+      combined
+    )
+  ) {
     fontFamily = 'times';
   }
 
   return { fontFamily, isBold, isItalic };
+}
+
+function estimateLetterSpacingEm(
+  str: string,
+  cssWidth: number,
+  cssFontHeight: number,
+  fontFamily: PdfStandardFont
+): number {
+  const cleanLen = str.trim().length;
+  if (cleanLen <= 1 || cssFontHeight <= 0) return 0;
+  const avgAdvanceRatio = fontFamily === 'courier' ? 0.6 : fontFamily === 'times' ? 0.48 : 0.52;
+  const expectedWidth = cleanLen * cssFontHeight * avgAdvanceRatio;
+  const rawEm = (cssWidth - expectedWidth) / ((cleanLen - 1) * cssFontHeight);
+  if (Math.abs(rawEm) < 0.015) return 0;
+  return Number(Math.max(-0.03, Math.min(0.14, rawEm)).toFixed(3));
 }
 
 export async function extractEditableTextSpans(
@@ -177,13 +231,16 @@ export async function extractEditableTextSpans(
     const baselineX = tx[4];
     const baselineY = tx[5];
     const cssW = Math.max(4, (item.width || 0) * viewport.scale);
-    const cssH = Math.max(8, cssFontHeight * 1.18);
-    const topY = baselineY - cssFontHeight * 0.92;
+    // Tightly bound box to glyph metrics so nearby table grid lines remain untouched
+    const cssH = Math.max(6, cssFontHeight * 1.06);
+    const topY = baselineY - cssFontHeight * 0.86;
 
     const style = textContent.styles?.[item.fontName];
+    const skewRatio = tx[2] / Math.max(1, cssFontHeight);
     const { fontFamily, isBold, isItalic } = classifyFont(
       item.fontName || '',
-      style?.fontFamily
+      style?.fontFamily,
+      skewRatio
     );
 
     runs.push({
@@ -213,17 +270,18 @@ export async function extractEditableTextSpans(
     const prev = merged[merged.length - 1];
     if (prev) {
       const sameLine = Math.abs(prev.baselineY - run.baselineY) <= prev.height * 0.35;
-      const similarSize = Math.abs(prev.fontSizePts - run.fontSizePts) <= 1.8;
+      const similarSize = Math.abs(prev.fontSizePts - run.fontSizePts) <= 1.5;
       const sameStyle =
         prev.fontFamily === run.fontFamily &&
         prev.isBold === run.isBold &&
         prev.isItalic === run.isItalic;
       const gap = run.x - (prev.x + prev.width);
       // Merge if words are on the same line and within normal space width (avoid merging separate table columns)
-      const maxWordGap = prev.height * 1.35;
+      const maxWordGap = prev.height * 1.2;
 
       if (sameLine && similarSize && sameStyle && gap >= -2 && gap <= maxWordGap) {
-        const needsSpace = gap > prev.height * 0.16 && !prev.str.endsWith(' ') && !run.str.startsWith(' ');
+        const needsSpace =
+          gap > prev.height * 0.16 && !prev.str.endsWith(' ') && !run.str.startsWith(' ');
         prev.str = prev.str + (needsSpace ? ' ' : '') + run.str;
         const rightEdge = Math.max(prev.x + prev.width, run.x + run.width);
         prev.width = rightEdge - prev.x;
@@ -243,6 +301,17 @@ export async function extractEditableTextSpans(
       ? sampleColorsFromCanvas(ctx, dpr, run.x, run.y, run.width, run.height)
       : { bgColor: '#ffffff', textColor: '#0f172a' };
 
+    const cssFontHeight = run.fontSizePts * Math.max(0.1, viewport.scale);
+    const letterSpacingEm = estimateLetterSpacingEm(
+      run.str,
+      run.width,
+      cssFontHeight,
+      run.fontFamily
+    );
+    const lineHeightRatio = Number(
+      Math.max(1, Math.min(1.45, run.height / Math.max(1, cssFontHeight))).toFixed(2)
+    );
+
     return {
       id: `p${pageIndex}-span-${idx}`,
       pageIndex,
@@ -258,6 +327,8 @@ export async function extractEditableTextSpans(
       textColor: colors.textColor,
       bgColor: colors.bgColor,
       baselineOffsetRatio: (run.baselineY - run.y) / Math.max(1, run.height),
+      letterSpacingEm,
+      lineHeightRatio,
     };
   });
 }

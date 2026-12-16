@@ -630,6 +630,8 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           const fontFamily = patch ? patch.fontFamily : span.fontFamily;
           const isBold = patch ? patch.isBold : span.isBold;
           const isItalic = patch ? patch.isItalic : span.isItalic;
+          const letterSpacingEm = patch?.letterSpacingEm ?? span.letterSpacingEm ?? 0;
+          const lineHeightRatio = patch?.lineHeightRatio ?? span.lineHeightRatio ?? 1.06;
 
           const cssFontFamily =
             fontFamily === 'times'
@@ -693,6 +695,9 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                       isItalic: span.isItalic,
                       textColor: span.textColor,
                       bgColor: span.bgColor,
+                      baselineOffsetRatio: span.baselineOffsetRatio,
+                      letterSpacingEm: span.letterSpacingEm,
+                      lineHeightRatio: span.lineHeightRatio,
                       deleted: false,
                     };
                     onUpdateTextPatch({
@@ -706,11 +711,13 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     fontSize: `${Math.max(8, fontSizePx)}px`,
                     fontWeight: isBold ? 700 : 400,
                     fontStyle: isItalic ? 'italic' : 'normal',
+                    letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
+                    lineHeight: lineHeightRatio,
                     color: textColor,
                     backgroundColor: bgColor,
                     width: `${Math.max(span.nw * pageSize.width + 40, (patch?.newText.length ?? span.str.length) * fontSizePx * 0.62)}px`,
                   }}
-                  className="h-full border-none px-0.5 leading-none outline-none"
+                  className="h-full border-none px-0.5 outline-none"
                 />
               ) : isModified && !patch?.deleted ? (
                 <span
@@ -719,10 +726,11 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     fontSize: `${Math.max(8, fontSizePx)}px`,
                     fontWeight: isBold ? 700 : 400,
                     fontStyle: isItalic ? 'italic' : 'normal',
+                    letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
+                    lineHeight: lineHeightRatio,
                     color: textColor,
                     whiteSpace: 'pre',
                   }}
-                  className="leading-none"
                 >
                   {displayText}
                 </span>
@@ -882,6 +890,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     src={obj.imageDataUrl}
                     alt="Inserted PDF object"
                     draggable={false}
+                    style={obj.isSignature ? { mixBlendMode: 'multiply' } : undefined}
                     className="h-full w-full object-contain select-none"
                   />
                 )}
@@ -1341,6 +1350,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           nw: 0.28,
           nh: 0.1,
           imageDataUrl: dataUrl,
+          isSignature: true,
         },
       ],
     }));
@@ -1392,6 +1402,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       isItalic: activeSpan.isItalic,
       textColor: activeSpan.textColor,
       bgColor: activeSpan.bgColor,
+      baselineOffsetRatio: activeSpan.baselineOffsetRatio,
+      letterSpacingEm: activeSpan.letterSpacingEm,
+      lineHeightRatio: activeSpan.lineHeightRatio,
       deleted: false,
     };
     commitSnapshot((prev) => ({

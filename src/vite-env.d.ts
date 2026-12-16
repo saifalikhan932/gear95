@@ -5,5 +5,6 @@ declare const process: {
   env: {
     ADMIN_PASSWORD?: string;
     ADMIN_USERNAME?: string;
+    GOOGLE_WEB_CLIENT_ID?: string;
   };
 };

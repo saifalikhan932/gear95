@@ -34,6 +34,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
   const [typedStyle, setTypedStyle] = useState<'script' | 'hand' | 'serif'>('script');
 
   // Upload tab state
+  const [rawUploadedSrc, setRawUploadedSrc] = useState<string | null>(null);
   const [uploadedDataUrl, setUploadedDataUrl] = useState<string | null>(null);
   const [removeWhiteBg, setRemoveWhiteBg] = useState(true);
 
@@ -44,11 +45,13 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    canvas.width = 520;
-    canvas.height = 190;
+    // High-DPI (2x) drawing surface for razor-sharp PDF signature exports
+    canvas.width = 1040;
+    canvas.height = 380;
     const ctx = canvas.getContext('2d');
     if (ctx) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
+      ctx.clearRect(0, 0, 520, 190);
     }
   }, [tab]);
 
@@ -56,8 +59,8 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
     const canvas = canvasRef.current!;
     const rect = canvas.getBoundingClientRect();
     return {
-      x: ((e.clientX - rect.left) / rect.width) * canvas.width,
-      y: ((e.clientY - rect.top) / rect.height) * canvas.height,
+      x: ((e.clientX - rect.left) / rect.width) * 520,
+      y: ((e.clientY - rect.top) / rect.height) * 190,
     };
   };
 
@@ -93,37 +96,62 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
-    ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    ctx?.clearRect(0, 0, 520, 190);
     setHasDrawn(false);
   };
+
+  const processSignatureImage = (srcUrl: string, stripWhiteBg: boolean) => {
+    if (!stripWhiteBg) {
+      setUploadedDataUrl(srcUrl);
+      return;
+    }
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth;
+      c.height = img.naturalHeight;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0);
+      const imgData = ctx.getImageData(0, 0, c.width, c.height);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i];
+        const g = d[i + 1];
+        const b = d[i + 2];
+        const a = d[i + 3];
+        if (a === 0) continue;
+
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        const sat = maxC - minC;
+        const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+        if (lum > 224 && sat < 30) {
+          d[i + 3] = 0;
+        } else if (lum > 175 && sat < 36) {
+          const factor = (224 - lum) / 49;
+          d[i + 3] = Math.round(a * Math.max(0, Math.min(1, factor)));
+        }
+      }
+      ctx.putImageData(imgData, 0, 0);
+      setUploadedDataUrl(c.toDataURL('image/png'));
+    };
+    img.src = srcUrl;
+  };
+
+  useEffect(() => {
+    if (rawUploadedSrc) {
+      processSignatureImage(rawUploadedSrc, removeWhiteBg);
+    }
+  }, [rawUploadedSrc, removeWhiteBg]);
 
   const handleImageUpload = (file: File) => {
     const reader = new FileReader();
     reader.onload = () => {
       const srcUrl = reader.result as string;
-      if (!removeWhiteBg) {
-        setUploadedDataUrl(srcUrl);
-        return;
-      }
-      const img = new Image();
-      img.onload = () => {
-        const c = document.createElement('canvas');
-        c.width = img.naturalWidth;
-        c.height = img.naturalHeight;
-        const ctx = c.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0);
-        const imgData = ctx.getImageData(0, 0, c.width, c.height);
-        const d = imgData.data;
-        for (let i = 0; i < d.length; i += 4) {
-          if (d[i] > 235 && d[i + 1] > 235 && d[i + 2] > 235) {
-            d[i + 3] = 0;
-          }
-        }
-        ctx.putImageData(imgData, 0, 0);
-        setUploadedDataUrl(c.toDataURL('image/png'));
-      };
-      img.src = srcUrl;
+      setRawUploadedSrc(srcUrl);
+      processSignatureImage(srcUrl, removeWhiteBg);
     };
     reader.readAsDataURL(file);
   };
@@ -146,10 +174,11 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
     if (tab === 'type') {
       if (!typedName.trim()) return;
       const c = document.createElement('canvas');
-      c.width = 560;
-      c.height = 170;
+      c.width = 1120;
+      c.height = 340;
       const ctx = c.getContext('2d');
       if (!ctx) return;
+      ctx.setTransform(2, 0, 0, 2, 0, 0);
       const fontSpec =
         typedStyle === 'script'
           ? 'italic 68px "Dancing Script", cursive'
@@ -160,7 +189,7 @@ export const SignatureModal: React.FC<SignatureModalProps> = ({
       ctx.fillStyle = inkColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(typedName.trim(), c.width / 2, c.height / 2);
+      ctx.fillText(typedName.trim(), 560 / 2, 170 / 2);
       finalizeAndApply(c.toDataURL('image/png'), typedName.trim());
       return;
     }

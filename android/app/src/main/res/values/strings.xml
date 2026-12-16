@@ -4,4 +4,5 @@
     <string name="title_activity_main">Gear95</string>
     <string name="package_name">com.gear95.pdfeditor</string>
     <string name="custom_url_scheme">com.gear95.pdfeditor</string>
+    <string name="default_web_client_id">297885056394.apps.googleusercontent.com</string>
 </resources>

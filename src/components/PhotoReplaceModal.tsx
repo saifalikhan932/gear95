@@ -80,6 +80,8 @@ export const PhotoReplaceModal: React.FC<PhotoReplaceModalProps> = ({
     const dx = (targetWidth - drawW) / 2 + panX * maxOffsetX;
     const dy = (targetHeight - drawH) / 2 + panY * maxOffsetY;
 
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.filter = `brightness(${brightness}%) contrast(${contrast}%)`;
     ctx.drawImage(loadedImg, dx, dy, drawW, drawH);
     ctx.restore();
@@ -93,9 +95,9 @@ export const PhotoReplaceModal: React.FC<PhotoReplaceModalProps> = ({
   const handleApply = () => {
     if (!loadedImg) return;
     const outCanvas = document.createElement('canvas');
-    // High-resolution export width
-    const hiResW = safeRatio >= 1 ? 1200 : Math.round(1200 * safeRatio);
-    renderToCanvas(outCanvas, Math.max(600, hiResW));
+    // Ultra-sharp print-grade resolution export width
+    const hiResW = safeRatio >= 1 ? 1800 : Math.round(1800 * safeRatio);
+    renderToCanvas(outCanvas, Math.max(900, hiResW));
     onApplyPhoto(outCanvas.toDataURL('image/png'));
   };
 
