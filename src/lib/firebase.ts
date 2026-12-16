@@ -10,6 +10,10 @@ import {
 
 export const ADMIN_OWNER_EMAIL = 'computersaif932@gmail.com';
 export const SUPPORT_EMAIL = 'computersaif932@gmail.com';
+export const GOOGLE_WEB_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID?.trim() || '';
+export const GOOGLE_IOS_CLIENT_ID =
+  import.meta.env.VITE_GOOGLE_IOS_CLIENT_ID?.trim() || '';
 
 export const firebaseConfig = {
   apiKey:

@@ -42,7 +42,15 @@ export const Navbar: React.FC<NavbarProps> = ({
   isNative = false,
   onOpenAdmin,
 }) => {
-  const { user, isProActive, setShowUpgradeModal, signOutUser } = useAuth();
+  const {
+    user,
+    emailVerified,
+    isProActive,
+    guestTrialsRemaining,
+    openAuthModal,
+    setShowUpgradeModal,
+    signOutUser,
+  } = useAuth();
   const [openMenu, setOpenMenu] = useState<MenuKey>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [logoTaps, setLogoTaps] = useState(0);
@@ -457,16 +465,22 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Right: Plan Status + Quick Launch + Light/Dark Toggle */}
         <div className="flex items-center gap-2">
-          {user && (
+          {user ? (
             <button
               type="button"
               onClick={() => {
+                if (!emailVerified) {
+                  openAuthModal(!isProActive && user.freeUsesRemaining <= 0);
+                  return;
+                }
                 if (!isProActive) setShowUpgradeModal(true);
               }}
               title={
-                isProActive
-                  ? `Gear95 Pro Active (${user.email})`
-                  : `${user.freeUsesRemaining} Free Trials Left — Click to Upgrade to ₹19 / Year Pro`
+                !emailVerified
+                  ? `Verify your email (${user.email})`
+                  : isProActive
+                    ? `Gear95 Pro Active (${user.email})`
+                    : `${user.freeUsesRemaining} Free Trials Left — Click to Upgrade to ₹19 / Year Pro`
               }
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
                 isProActive
@@ -475,7 +489,26 @@ export const Navbar: React.FC<NavbarProps> = ({
               }`}
             >
               <Crown className="h-3.5 w-3.5" />
-              <span>{isProActive ? 'Pro' : `${user.freeUsesRemaining} Free`}</span>
+              <span>
+                {!emailVerified
+                  ? 'Verify Email'
+                  : isProActive
+                    ? 'Pro'
+                    : `${user.freeUsesRemaining} Free`}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => openAuthModal(true)}
+              title={`${guestTrialsRemaining} Free Guest Trials Left — Sign In or Upgrade to Pro ₹19 / Year`}
+              className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] transition-colors hover:bg-blue-100 dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60"
+            >
+              <Crown className="h-3.5 w-3.5 text-amber-500" />
+              <span>Sign In / Pro ₹19</span>
+              <span className="hidden rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] text-slate-700 sm:inline dark:bg-slate-900 dark:text-slate-200">
+                {guestTrialsRemaining} Free
+              </span>
             </button>
           )}
 
@@ -557,7 +590,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               </div>
             ))}
             <div className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
-              {user && (
+              {user ? (
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/60">
                   <div className="min-w-0">
                     <div className="truncate font-bold text-slate-900 dark:text-white">
@@ -579,6 +612,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <span>Sign Out</span>
                   </button>
                 </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileOpen(false);
+                    openAuthModal(true);
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs font-bold text-[#2563EB] dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Crown className="h-4 w-4 text-amber-500" />
+                    <span>Sign In / Pro ₹19</span>
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-slate-700 dark:bg-slate-900 dark:text-slate-200">
+                    {guestTrialsRemaining} Free Left
+                  </span>
+                </button>
               )}
               <button
                 type="button"

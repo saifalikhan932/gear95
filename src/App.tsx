@@ -17,8 +17,7 @@ import { BiometricLockScreen } from './components/BiometricLockScreen';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { MobileBottomNav, type MobileTab } from './components/MobileBottomNav';
 import { MobileAboutView } from './components/MobileAboutView';
-import { LoginGateScreen } from './components/LoginGateScreen';
-import { EmailVerificationScreen } from './components/EmailVerificationScreen';
+import { AuthModal } from './components/AuthModal';
 import { SessionKickedModal } from './components/SessionKickedModal';
 import { UpgradeProModal } from './components/UpgradeProModal';
 import { AdminPinModal, AdminRouteGate } from './components/AdminPinModal';
@@ -256,7 +255,6 @@ export function App() {
     initialTab: EditorTab = 'edit',
     initialMode: EditorToolMode = 'edit-text'
   ) => {
-    if (!user) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
     setRoute({
       view: 'editor',
@@ -268,7 +266,6 @@ export function App() {
   };
 
   const openBytesInEditor = (bytes: Uint8Array, fileName: string) => {
-    if (!user) return;
     setRoute({
       view: 'editor',
       pdfBytes: bytes,
@@ -282,7 +279,6 @@ export function App() {
     initialTab: EditorTab = 'edit',
     initialMode: EditorToolMode = 'edit-text'
   ) => {
-    if (!user) return;
     const bytes = await createSamplePdf();
     setRoute({
       view: 'editor',
@@ -294,7 +290,6 @@ export function App() {
   };
 
   const handleSelectTool = (toolId: ToolId) => {
-    if (!user) return;
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (toolId === 'scan-pdf') {
       lastEditorReturnTabRef.current = mobileTab;
@@ -459,7 +454,7 @@ export function App() {
             }
           }}
         />
-      ) : authLoading ? (
+      ) : authLoading && (isAdminRoute || showAdminDashboard) ? (
         <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 text-slate-700 dark:bg-[#0F172A] dark:text-slate-200">
           <Loader2 className="h-9 w-9 animate-spin text-[#2563EB]" />
           <p className="mt-3 text-sm font-semibold">Loading Gear95...</p>
@@ -477,16 +472,6 @@ export function App() {
             onExitToHome={exitAdmin}
           />
         )
-      ) : !user ? (
-        <LoginGateScreen
-          darkMode={darkMode}
-          onToggleDarkMode={() => setDarkMode((d) => !d)}
-        />
-      ) : !emailVerified ? (
-        <EmailVerificationScreen
-          darkMode={darkMode}
-          onToggleDarkMode={() => setDarkMode((d) => !d)}
-        />
       ) : route.view === 'editor' ? (
         <PdfEditorWorkspace
           pdfBytes={route.pdfBytes}
@@ -752,13 +737,15 @@ export function App() {
         />
       )}
 
-      {showOnboarding && user && !showAdminDashboard && (
+      {showOnboarding && !showAdminDashboard && (
         <OnboardingTourModal onComplete={completeOnboarding} />
       )}
 
-      {isLocked && user && !showAdminDashboard && (
+      {isLocked && !showAdminDashboard && (
         <BiometricLockScreen onUnlocked={() => setIsLocked(false)} />
       )}
+
+      <AuthModal />
 
       {showUpgradeModal && <UpgradeProModal onClose={() => setShowUpgradeModal(false)} />}
 

@@ -9,10 +9,12 @@ import React, {
 import {
   createUserWithEmailAndPassword,
   getRedirectResult,
+  GoogleAuthProvider,
   onAuthStateChanged,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInWithCredential,
   signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
@@ -33,13 +35,23 @@ import {
   Timestamp,
   updateDoc,
 } from 'firebase/firestore';
-import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
+import { SocialLogin } from '@capgo/capacitor-social-login';
+import {
+  auth,
+  db,
+  GOOGLE_IOS_CLIENT_ID,
+  GOOGLE_WEB_CLIENT_ID,
+  googleProvider,
+  isFirebaseConfigured,
+} from '../lib/firebase';
 import { isNativeApp } from '../utils/nativeFile';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';
 const CACHED_AUTH_KEY = 'gear95-cached-auth-v1';
 const PENDING_TRIAL_SYNC_KEY = 'gear95-pending-trial-sync-v1';
+const GUEST_TRIALS_KEY = 'gear95_guest_trials_used';
+const MAX_FREE_TRIALS = 2;
 const DEMO_CURRENT_UID_KEY = 'gear95-demo-current-uid-v1';
 const DEMO_USERS_KEY = 'gear95-demo-users-v1';
 const DEMO_PAYMENTS_KEY = 'gear95-demo-payments-v1';
@@ -123,6 +135,31 @@ function clearPendingTrialSync() {
   }
 }
 
+function readGuestTrialsUsed(): number {
+  try {
+    const raw = localStorage.getItem(GUEST_TRIALS_KEY);
+    if (!raw) return 0;
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed) || parsed < 0) return 0;
+    return Math.min(MAX_FREE_TRIALS, parsed);
+  } catch {
+    return 0;
+  }
+}
+
+function writeGuestTrialsUsed(count: number) {
+  try {
+    const clamped = Math.max(0, Math.min(MAX_FREE_TRIALS, count));
+    if (clamped === 0) {
+      localStorage.removeItem(GUEST_TRIALS_KEY);
+    } else {
+      localStorage.setItem(GUEST_TRIALS_KEY, String(clamped));
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function formatAuthError(err: unknown): Error {
   if (err && typeof err === 'object' && 'code' in err) {
     const code = String((err as { code?: unknown }).code || '');
@@ -136,8 +173,20 @@ function formatAuthError(err: unknown): Error {
         return new Error('An account with this email already exists. Please sign in.');
       case 'auth/invalid-email':
         return new Error('Please enter a valid email address.');
+      case 'auth/missing-email':
+        return new Error('Please enter your email address.');
+      case 'auth/missing-password':
+        return new Error('Please enter a password (minimum 6 characters).');
       case 'auth/weak-password':
         return new Error('Password must be at least 6 characters.');
+      case 'auth/operation-not-allowed':
+        return new Error(
+          'Email/Password sign-up is currently disabled in Firebase Auth. Please use Google Sign-In or contact support.'
+        );
+      case 'auth/unauthorized-domain':
+        return new Error(
+          'This domain is not authorized for authentication. Please use the official Gear95 app or website.'
+        );
       case 'auth/too-many-requests':
         return new Error('Too many attempts. Please wait a moment and try again.');
       case 'auth/network-request-failed':
@@ -147,6 +196,10 @@ function formatAuthError(err: unknown): Error {
       default:
         break;
     }
+  }
+  const rawMsg = err instanceof Error ? err.message : String(err || '');
+  if (/cancel/i.test(rawMsg)) {
+    return new Error('Google Sign-In was cancelled.');
   }
   return err instanceof Error ? err : new Error('Authentication failed.');
 }
@@ -213,8 +266,15 @@ interface AuthContextValue {
   isOnline: boolean;
   isProActive: boolean;
   isDemoMode: boolean;
+  guestTrialsUsed: number;
+  guestTrialsRemaining: number;
   sessionKickedReason: SessionKickReason;
   clearSessionKickedReason: () => void;
+  showAuthModal: boolean;
+  setShowAuthModal: (open: boolean) => void;
+  openAuthModal: (promptUpgradeAfter?: boolean) => void;
+  upgradeAfterAuth: boolean;
+  setUpgradeAfterAuth: (open: boolean) => void;
   showUpgradeModal: boolean;
   setShowUpgradeModal: (open: boolean) => void;
   signInWithGoogle: () => Promise<void>;
@@ -247,14 +307,27 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
   const [emailVerified, setEmailVerified] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => isDeviceOnline());
+  const [guestTrialsUsed, setGuestTrialsUsed] = useState<number>(() =>
+    readGuestTrialsUsed()
+  );
   const [sessionKickedReason, setSessionKickedReason] = useState<SessionKickReason>(null);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+  const [upgradeAfterAuth, setUpgradeAfterAuth] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
 
   const writingSessionRef = useRef(false);
   const pendingAuthActionRef = useRef<Promise<void> | null>(null);
+  const socialLoginInitializedRef = useRef(false);
   const localSessionIdRef = useRef<string | null>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(LOCAL_SESSION_KEY) : null
   );
+
+  const guestTrialsRemaining = Math.max(0, MAX_FREE_TRIALS - guestTrialsUsed);
+
+  const openAuthModal = useCallback((promptUpgradeAfter = true) => {
+    setUpgradeAfterAuth(promptUpgradeAfter);
+    setShowAuthModal(true);
+  }, []);
 
   const isProActive = Boolean(
     user && !user.isBlocked && user.subscriptionExpiry && user.subscriptionExpiry > Date.now()
@@ -307,8 +380,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const now = Date.now();
         const fullName = explicitName?.trim() || '';
         const resolvedPhotoURL = fbUser.photoURL || null;
+        const usedAsGuest = readGuestTrialsUsed();
 
         if (!snap.exists()) {
+          const initialFreeUses = Math.max(0, MAX_FREE_TRIALS - usedAsGuest);
           const fresh: SaasUserProfile = {
             uid: fbUser.uid,
             email: fbUser.email || '',
@@ -319,13 +394,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               'Gear95 User',
             photoURL: resolvedPhotoURL,
             deviceSessionId: newSessionId,
-            freeUsesRemaining: 2,
+            freeUsesRemaining: initialFreeUses,
             subscriptionExpiry: null,
             isBlocked: false,
             createdAt: now,
             lastLoginAt: now,
           };
-          await setDoc(ref, fresh);
+          await setDoc(ref, fresh, { merge: true });
+          if (usedAsGuest > 0) {
+            writeGuestTrialsUsed(0);
+            setGuestTrialsUsed(0);
+          }
           return fresh;
         } else {
           const existing = snap.data();
@@ -337,6 +416,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             'Gear95 User';
           const resolvedExistingPhoto =
             fbUser.photoURL || (existing.photoURL as string) || null;
+          const existingRemaining =
+            typeof existing.freeUsesRemaining === 'number'
+              ? existing.freeUsesRemaining
+              : MAX_FREE_TRIALS;
+          const syncedRemaining = Math.max(0, existingRemaining - usedAsGuest);
 
           await setDoc(
             ref,
@@ -346,9 +430,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               photoURL: resolvedExistingPhoto,
               deviceSessionId: newSessionId,
               lastLoginAt: now,
+              ...(usedAsGuest > 0 ? { freeUsesRemaining: syncedRemaining } : {}),
             },
             { merge: true }
           );
+
+          if (usedAsGuest > 0) {
+            writeGuestTrialsUsed(0);
+            setGuestTrialsUsed(0);
+          }
 
           return {
             uid: fbUser.uid,
@@ -356,10 +446,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             displayName: resolvedDisplayName,
             photoURL: resolvedExistingPhoto,
             deviceSessionId: newSessionId,
-            freeUsesRemaining:
-              typeof existing.freeUsesRemaining === 'number'
-                ? existing.freeUsesRemaining
-                : 2,
+            freeUsesRemaining: syncedRemaining,
             subscriptionExpiry: toMillis(existing.subscriptionExpiry),
             isBlocked: Boolean(existing.isBlocked),
             createdAt: toMillis(existing.createdAt) || now,
@@ -698,6 +785,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localSessionIdRef.current = newSessionId;
     localStorage.setItem(LOCAL_SESSION_KEY, newSessionId);
 
+    const usedAsGuest = readGuestTrialsUsed();
     let target = users.find((u) => u.email.toLowerCase() === cleanEmail);
     const now = Date.now();
     if (!target) {
@@ -705,8 +793,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         uid: `${uidPrefix}-${now}-${Math.random().toString(36).slice(2, 6)}`,
         email: cleanEmail,
         displayName: displayName.trim() || cleanEmail.split('@')[0],
+        photoURL: null,
         deviceSessionId: newSessionId,
-        freeUsesRemaining: 2,
+        freeUsesRemaining: Math.max(0, MAX_FREE_TRIALS - usedAsGuest),
         subscriptionExpiry: null,
         isBlocked: false,
         createdAt: now,
@@ -717,10 +806,20 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (target.isBlocked) {
         throw new Error('This account has been blocked by an administrator.');
       }
-      target = { ...target, displayName: displayName || target.displayName, deviceSessionId: newSessionId, lastLoginAt: now };
+      target = {
+        ...target,
+        displayName: displayName || target.displayName,
+        freeUsesRemaining: Math.max(0, target.freeUsesRemaining - usedAsGuest),
+        deviceSessionId: newSessionId,
+        lastLoginAt: now,
+      };
       writeDemoUsers(users.map((u) => (u.uid === target!.uid ? target! : u)));
     }
 
+    if (usedAsGuest > 0) {
+      writeGuestTrialsUsed(0);
+      setGuestTrialsUsed(0);
+    }
     localStorage.setItem(DEMO_CURRENT_UID_KEY, target.uid);
     setEmailVerified(true);
     setUser(target);
@@ -745,25 +844,51 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         code === 'auth/popup-blocked' ||
         code === 'auth/operation-not-supported-in-this-environment' ||
         code === 'auth/cancelled-popup-request' ||
-        code === 'auth/web-storage-unsupported' ||
-        (isNativeApp() && code !== 'auth/popup-closed-by-user')
+        code === 'auth/web-storage-unsupported'
       );
     };
 
     try {
       await runTrackedAuthAction(async () => {
         if (isNativeApp()) {
-          try {
-            const cred = await signInWithPopup(auth, googleProvider);
-            await completeLoginWithUser(cred.user);
-            return;
-          } catch (popupErr) {
-            if (!shouldFallbackToRedirect(popupErr)) {
-              throw popupErr;
-            }
-            await signInWithRedirect(auth, googleProvider);
-            return;
+          if (!GOOGLE_WEB_CLIENT_ID) {
+            throw new Error(
+              'Native Google Sign-In requires VITE_GOOGLE_WEB_CLIENT_ID in .env. Please sign in with Email & Password or configure your Google Web Client ID.'
+            );
           }
+
+          if (!socialLoginInitializedRef.current) {
+            await SocialLogin.initialize({
+              google: {
+                webClientId: GOOGLE_WEB_CLIENT_ID,
+                ...(GOOGLE_IOS_CLIENT_ID
+                  ? {
+                      iOSClientId: GOOGLE_IOS_CLIENT_ID,
+                      iOSServerClientId: GOOGLE_WEB_CLIENT_ID,
+                    }
+                  : {}),
+                mode: 'online',
+                skipAuthOnlyAuthorizationAfterSignIn: true,
+              },
+            });
+            socialLoginInitializedRef.current = true;
+          }
+
+          const loginRes = await SocialLogin.login({
+            provider: 'google',
+            options: {},
+          });
+          const idToken = (loginRes.result as { idToken?: string | null } | undefined)
+            ?.idToken;
+          if (!idToken) {
+            throw new Error(
+              'Google Sign-In did not return an ID token. Please try again.'
+            );
+          }
+          const credential = GoogleAuthProvider.credential(idToken);
+          const cred = await signInWithCredential(auth, credential);
+          await completeLoginWithUser(cred.user);
+          return;
         }
 
         try {
@@ -783,11 +908,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithEmail = async (email: string, password: string) => {
     setSessionKickedReason(null);
+    const cleanEmail = email.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid email address.');
+    }
+    if (password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
     if (!isFirebaseConfigured || !auth) {
-      if (!email.trim() || password.length < 6) {
-        throw new Error('Enter a valid email and password (min 6 characters).');
-      }
-      demoLoginOrCreate(email, email.split('@')[0], 'email');
+      demoLoginOrCreate(cleanEmail, cleanEmail.split('@')[0], 'email');
       return;
     }
     if (!isDeviceOnline()) {
@@ -795,7 +924,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     try {
       await runTrackedAuthAction(async () => {
-        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
         await completeLoginWithUser(cred.user);
       });
     } catch (err) {
@@ -805,11 +934,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signUpWithEmail = async (email: string, password: string, displayName: string) => {
     setSessionKickedReason(null);
+    const cleanEmail = email.trim();
+    const cleanName = displayName.trim();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Please enter a valid email address.');
+    }
+    if (password.length < 6) {
+      throw new Error('Password must be at least 6 characters.');
+    }
     if (!isFirebaseConfigured || !auth) {
-      if (!email.trim() || password.length < 6) {
-        throw new Error('Enter a valid email and password (min 6 characters).');
-      }
-      demoLoginOrCreate(email, displayName, 'email');
+      demoLoginOrCreate(cleanEmail, cleanName, 'email');
       return;
     }
     if (!isDeviceOnline()) {
@@ -817,13 +951,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     try {
       await runTrackedAuthAction(async () => {
-        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-        const cleanName = displayName.trim();
-        if (cleanName) {
-          await updateProfile(cred.user, { displayName: cleanName });
-        }
-        await sendEmailVerification(cred.user);
-        await completeLoginWithUser(cred.user, cleanName);
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
+        const resolvedName = cleanName || cleanEmail.split('@')[0] || 'Gear95 User';
+        await updateProfile(cred.user, { displayName: resolvedName }).catch(
+          () => undefined
+        );
+        await sendEmailVerification(cred.user).catch(() => undefined);
+        await completeLoginWithUser(cred.user, resolvedName);
       });
     } catch (err) {
       throw formatAuthError(err);
@@ -887,6 +1021,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearCachedAuth();
     clearPendingTrialSync();
     localSessionIdRef.current = null;
+    if (isNativeApp() && socialLoginInitializedRef.current) {
+      await SocialLogin.logout({ provider: 'google' }).catch(() => undefined);
+    }
     if (!isFirebaseConfigured || !auth) {
       localStorage.removeItem(DEMO_CURRENT_UID_KEY);
       setUser(null);
@@ -899,7 +1036,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const consumeTrialOrRequirePro = async (): Promise<boolean> => {
-    if (!user) return false;
+    // Guest Mode (not logged in): allow up to 2 free trials tracked in localStorage
+    if (!user) {
+      const used = readGuestTrialsUsed();
+      if (used < MAX_FREE_TRIALS) {
+        const nextUsed = used + 1;
+        writeGuestTrialsUsed(nextUsed);
+        setGuestTrialsUsed(nextUsed);
+        return true;
+      }
+      // 3rd attempt -> open AuthModal, then Razorpay Pro modal upon authentication
+      setUpgradeAfterAuth(true);
+      setShowAuthModal(true);
+      return false;
+    }
+
     if (user.isBlocked) {
       setSessionKickedReason('blocked');
       await signOutUser();
@@ -909,6 +1060,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // Active Pro subscription -> unlimited access (100% offline-capable)
     if (user.subscriptionExpiry && user.subscriptionExpiry > Date.now()) {
       return true;
+    }
+
+    // Require email verification before consuming cloud account trials
+    if (!emailVerified) {
+      setUpgradeAfterAuth(user.freeUsesRemaining <= 0);
+      setShowAuthModal(true);
+      return false;
     }
 
     // Check remaining free trials (starts at 2)
@@ -1108,8 +1266,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isOnline,
         isProActive,
         isDemoMode: !isFirebaseConfigured,
+        guestTrialsUsed,
+        guestTrialsRemaining,
         sessionKickedReason,
         clearSessionKickedReason: () => setSessionKickedReason(null),
+        showAuthModal,
+        setShowAuthModal,
+        openAuthModal,
+        upgradeAfterAuth,
+        setUpgradeAfterAuth,
         showUpgradeModal,
         setShowUpgradeModal,
         signInWithGoogle,
