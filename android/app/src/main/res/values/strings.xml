@@ -2,7 +2,8 @@
 <resources>
     <string name="app_name">Gear95</string>
     <string name="title_activity_main">Gear95</string>
-    <string name="package_name">com.gear95.pdfeditor</string>
-    <string name="custom_url_scheme">com.gear95.pdfeditor</string>
+    <string name="package_name">com.gear95.app</string>
+    <string name="custom_url_scheme">com.gear95.app</string>
+    <!-- google-services.json auto-generates default_web_client_id with this exact client_type 3 ID -->
     <string name="google_web_client_id">297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com</string>
 </resources>

@@ -14,34 +14,13 @@
       },
       "oauth_client": [
         {
-          "client_id": "297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
-      "api_key": [
-        {
-          "current_key": "AIzaSyB4_OJpIlrfFquPuVGEVtVvz2JgFl5tDNA"
-        }
-      ],
-      "services": {
-        "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
-        }
-      }
-    },
-    {
-      "client_info": {
-        "mobilesdk_app_id": "1:297885056394:android:54db527f0803a03b5ddc73",
-        "android_client_info": {
-          "package_name": "com.gear95.pdfeditor"
-        }
-      },
-      "oauth_client": [
+          "client_id": "297885056394-88nd2ask6spc4jph1qcpgutjrh3lmtj3.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.gear95.app",
+            "certificate_hash": "481d7a57e117fd10a1f740c1d371c8ac0a16032c"
+          }
+        },
         {
           "client_id": "297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com",
           "client_type": 3

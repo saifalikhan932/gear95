@@ -988,7 +988,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const loginRes = await SocialLogin.login({
             provider: 'google',
-            options: {},
+            options: {
+              style: 'bottom',
+              filterByAuthorizedAccounts: false,
+              autoSelectEnabled: false,
+              scopes: ['email', 'profile'],
+            },
           });
           const idToken = (loginRes.result as { idToken?: string | null } | undefined)
             ?.idToken;
