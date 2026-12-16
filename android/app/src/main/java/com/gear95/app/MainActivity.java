@@ -1,4 +1,4 @@
-package com.gear95.pdfeditor;
+package com.gear95.app;
 
 import android.content.Intent;
 import android.net.Uri;

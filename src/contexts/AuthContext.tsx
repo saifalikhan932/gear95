@@ -36,7 +36,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import { SocialLogin } from '@capgo/capacitor-social-login';
-import { auth, db, GOOGLE_IOS_CLIENT_ID, GOOGLE_WEB_CLIENT_ID, googleProvider, isFirebaseConfigured } from '../lib/firebase';
+import { auth, db, GOOGLE_IOS_CLIENT_ID, googleProvider, isFirebaseConfigured } from '../lib/firebase';
 import { getDeviceFingerprintHash } from '../utils/deviceFingerprint';
 import { isNativeApp } from '../utils/nativeFile';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
@@ -967,8 +967,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await runTrackedAuthAction(async () => {
         if (isNativeApp()) {
-          const activeWebClientId =
-            GOOGLE_WEB_CLIENT_ID || BUILTIN_GOOGLE_WEB_CLIENT_ID;
+          const activeWebClientId = BUILTIN_GOOGLE_WEB_CLIENT_ID;
           if (!socialLoginInitializedRef.current) {
             await SocialLogin.initialize({
               google: {

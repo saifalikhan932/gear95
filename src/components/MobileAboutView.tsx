@@ -101,7 +101,7 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
 
   const handleShareApp = async () => {
     hapticTap('light');
-    const playUrl = 'https://play.google.com/store/apps/details?id=com.gear95.pdfeditor';
+    const playUrl = 'https://play.google.com/store/apps/details?id=com.gear95.app';
     try {
       if (isNativeApp()) {
         await Share.share({
@@ -354,7 +354,7 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
           </a>
 
           <a
-            href="https://play.google.com/store/apps/details?id=com.gear95.pdfeditor"
+            href="https://play.google.com/store/apps/details?id=com.gear95.app"
             target="_blank"
             rel="noopener noreferrer"
             onClick={() => hapticTap('light')}
@@ -398,7 +398,7 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
 
       <div className="mt-5 flex items-center justify-center gap-2 text-xs font-medium text-slate-400">
         <FileText className="h-3.5 w-3.5" />
-        <span>Gear95 • Package com.gear95.pdfeditor</span>
+        <span>Gear95 • Package com.gear95.app</span>
         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
       </div>
 
