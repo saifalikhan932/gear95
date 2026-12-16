@@ -35,14 +35,15 @@ import {
   Timestamp,
   updateDoc,
 } from 'firebase/firestore';
-import { SocialLogin } from '@capgo/capacitor-social-login';
-import { auth, db, GOOGLE_IOS_CLIENT_ID, googleProvider, isFirebaseConfigured } from '../lib/firebase';
+import { App as CapApp } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
+import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
 import { getDeviceFingerprintHash } from '../utils/deviceFingerprint';
 import { isNativeApp } from '../utils/nativeFile';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
-const BUILTIN_GOOGLE_WEB_CLIENT_ID =
-  '297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com';
+const NATIVE_AUTH_URL = 'https://gear95.vercel.app/?native_auth=1';
+const NATIVE_AUTH_CALLBACK_PREFIX = 'gear95://auth-callback';
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';
 const CACHED_AUTH_KEY = 'gear95-cached-auth-v1';
 const PENDING_TRIAL_SYNC_KEY = 'gear95-pending-trial-sync-v1';
@@ -339,7 +340,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const writingSessionRef = useRef(false);
   const pendingAuthActionRef = useRef<Promise<void> | null>(null);
-  const socialLoginInitializedRef = useRef(false);
+  const pendingNativeOAuthRef = useRef<{
+    resolve: () => void;
+    reject: (err: Error) => void;
+    settled: boolean;
+    graceTimer: number | null;
+  } | null>(null);
+  const lastHandledCallbackUrlRef = useRef<string | null>(null);
   const deviceHashRef = useRef<string | null>(null);
   const localSessionIdRef = useRef<string | null>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(LOCAL_SESSION_KEY) : null
@@ -941,6 +948,142 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(target);
   };
 
+  const settlePendingNativeOAuth = useCallback((err?: unknown) => {
+    const pending = pendingNativeOAuthRef.current;
+    if (!pending || pending.settled) return;
+    pending.settled = true;
+    if (pending.graceTimer !== null) {
+      window.clearTimeout(pending.graceTimer);
+      pending.graceTimer = null;
+    }
+    pendingNativeOAuthRef.current = null;
+    if (err !== undefined) {
+      pending.reject(err instanceof Error ? err : new Error(String(err || 'Google Sign-In failed.')));
+    } else {
+      pending.resolve();
+    }
+  }, []);
+
+  const handleNativeAuthCallback = useCallback(
+    async (rawUrl: string) => {
+      if (!rawUrl || !rawUrl.toLowerCase().startsWith(NATIVE_AUTH_CALLBACK_PREFIX)) {
+        return;
+      }
+      if (lastHandledCallbackUrlRef.current === rawUrl) {
+        return;
+      }
+      lastHandledCallbackUrlRef.current = rawUrl;
+
+      const activePending = pendingNativeOAuthRef.current;
+      if (activePending && activePending.graceTimer !== null) {
+        window.clearTimeout(activePending.graceTimer);
+        activePending.graceTimer = null;
+      }
+
+      await Browser.close().catch(() => undefined);
+
+      let idToken = '';
+      let accessToken = '';
+      let authError = '';
+      try {
+        const parsed = new URL(rawUrl);
+        idToken = parsed.searchParams.get('idToken') || '';
+        accessToken = parsed.searchParams.get('accessToken') || '';
+        authError = parsed.searchParams.get('error') || '';
+        if (!idToken && !accessToken && !authError && parsed.hash) {
+          const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''));
+          idToken = hashParams.get('idToken') || '';
+          accessToken = hashParams.get('accessToken') || '';
+          authError = hashParams.get('error') || '';
+        }
+      } catch {
+        settlePendingNativeOAuth(new Error('Invalid Google authentication callback URL.'));
+        return;
+      }
+
+      if (authError) {
+        const err =
+          authError === 'USER_CANCELLED'
+            ? new Error('Google Sign-In was cancelled.')
+            : new Error(authError);
+        settlePendingNativeOAuth(err);
+        return;
+      }
+
+      if (!idToken && !accessToken) {
+        settlePendingNativeOAuth(
+          new Error('Google Sign-In did not return an authentication token. Please try again.')
+        );
+        return;
+      }
+
+      if (!isFirebaseConfigured || !auth) {
+        settlePendingNativeOAuth(new Error('Firebase Authentication is not configured.'));
+        return;
+      }
+
+      const finishCredentialSignIn = async () => {
+        const credential = GoogleAuthProvider.credential(idToken || null, accessToken || null);
+        const cred = await signInWithCredential(auth, credential);
+        await completeLoginWithUser(cred.user);
+      };
+
+      try {
+        if (pendingNativeOAuthRef.current && !pendingNativeOAuthRef.current.settled) {
+          await finishCredentialSignIn();
+          settlePendingNativeOAuth();
+        } else {
+          await runTrackedAuthAction(finishCredentialSignIn);
+        }
+      } catch (err) {
+        settlePendingNativeOAuth(formatAuthError(err));
+      }
+    },
+    [completeLoginWithUser, runTrackedAuthAction, settlePendingNativeOAuth]
+  );
+
+  // Native deep link & Chrome Custom Tabs / Safari listener for gear95://auth-callback
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    let mounted = true;
+    let urlListener: { remove: () => Promise<void> } | null = null;
+    let browserListener: { remove: () => Promise<void> } | null = null;
+
+    CapApp.addListener('appUrlOpen', ({ url }) => {
+      if (mounted && url) {
+        void handleNativeAuthCallback(url);
+      }
+    }).then((handle) => {
+      if (mounted) urlListener = handle;
+      else void handle.remove();
+    });
+
+    Browser.addListener('browserFinished', () => {
+      const pending = pendingNativeOAuthRef.current;
+      if (!pending || pending.settled || pending.graceTimer !== null) return;
+      pending.graceTimer = window.setTimeout(() => {
+        settlePendingNativeOAuth(new Error('Google Sign-In was cancelled before completing.'));
+      }, 1500);
+    }).then((handle) => {
+      if (mounted) browserListener = handle;
+      else void handle.remove();
+    });
+
+    CapApp.getLaunchUrl()
+      .then((launch) => {
+        if (mounted && launch?.url) {
+          void handleNativeAuthCallback(launch.url);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      mounted = false;
+      void urlListener?.remove();
+      void browserListener?.remove();
+    };
+  }, [handleNativeAuthCallback, settlePendingNativeOAuth]);
+
   const signInWithGoogle = async () => {
     setSessionKickedReason(null);
     if (!isFirebaseConfigured || !auth || !googleProvider) {
@@ -967,43 +1110,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await runTrackedAuthAction(async () => {
         if (isNativeApp()) {
-          const activeWebClientId = BUILTIN_GOOGLE_WEB_CLIENT_ID;
-          if (!socialLoginInitializedRef.current) {
-            await SocialLogin.initialize({
-              google: {
-                webClientId: activeWebClientId,
-                ...(GOOGLE_IOS_CLIENT_ID
-                  ? {
-                      iOSClientId: GOOGLE_IOS_CLIENT_ID,
-                      iOSServerClientId: activeWebClientId,
-                    }
-                  : {}),
-                mode: 'online',
-                skipAuthOnlyAuthorizationAfterSignIn: true,
-              },
+          if (pendingNativeOAuthRef.current && !pendingNativeOAuthRef.current.settled) {
+            settlePendingNativeOAuth(new Error('Replaced by a new Google Sign-In request.'));
+          }
+          lastHandledCallbackUrlRef.current = null;
+
+          const waitForNativeCallback = new Promise<void>((resolve, reject) => {
+            pendingNativeOAuthRef.current = {
+              resolve,
+              reject,
+              settled: false,
+              graceTimer: null,
+            };
+          });
+
+          try {
+            await Browser.open({
+              url: NATIVE_AUTH_URL,
+              toolbarColor: '#2563EB',
+              presentationStyle: 'fullscreen',
             });
-            socialLoginInitializedRef.current = true;
+          } catch (openErr) {
+            settlePendingNativeOAuth(openErr);
           }
 
-          const loginRes = await SocialLogin.login({
-            provider: 'google',
-            options: {
-              style: 'bottom',
-              filterByAuthorizedAccounts: false,
-              autoSelectEnabled: false,
-              scopes: ['email', 'profile'],
-            },
-          });
-          const idToken = (loginRes.result as { idToken?: string | null } | undefined)
-            ?.idToken;
-          if (!idToken) {
-            throw new Error(
-              'Google Sign-In did not return an ID token. Please try again.'
-            );
-          }
-          const credential = GoogleAuthProvider.credential(idToken);
-          const cred = await signInWithCredential(auth, credential);
-          await completeLoginWithUser(cred.user);
+          await waitForNativeCallback;
           return;
         }
 
@@ -1137,9 +1268,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     clearCachedAuth();
     clearPendingTrialSync();
     localSessionIdRef.current = null;
-    if (isNativeApp() && socialLoginInitializedRef.current) {
-      await SocialLogin.logout({ provider: 'google' }).catch(() => undefined);
-    }
     if (!isFirebaseConfigured || !auth) {
       localStorage.removeItem(DEMO_CURRENT_UID_KEY);
       setUser(null);

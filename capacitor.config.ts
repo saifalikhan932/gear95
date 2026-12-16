@@ -32,19 +32,6 @@ const config: CapacitorConfig = {
       backgroundColor: '#2563EB',
       style: 'DARK',
     },
-    SocialLogin: {
-      providers: {
-        google: true,
-        facebook: false,
-        apple: false,
-        twitter: false,
-      },
-      google: {
-        webClientId:
-          '297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com',
-      },
-      logLevel: 1,
-    },
   },
 };
 
