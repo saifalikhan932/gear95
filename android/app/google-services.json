@@ -7,20 +7,59 @@
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:297885056394:android:878310be112083b45ddc73",
+        "mobilesdk_app_id": "1:297885056394:android:54db527f0803a03b5ddc73",
         "android_client_info": {
-          "package_name": "com.gear95.pdfeditor"
+          "package_name": "com.gear95.app"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
-          "current_key": "AIzaSyD3TEGIrcTlHtaGbq9cTdJs_gY9GHfmJpI"
+          "current_key": "AIzaSyB4_OJpIlrfFquPuVGEVtVvz2JgFl5tDNA"
         }
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:297885056394:android:54db527f0803a03b5ddc73",
+        "android_client_info": {
+          "package_name": "com.gear95.pdfeditor"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB4_OJpIlrfFquPuVGEVtVvz2JgFl5tDNA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

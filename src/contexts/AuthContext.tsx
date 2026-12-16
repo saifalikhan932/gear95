@@ -41,6 +41,8 @@ import { getDeviceFingerprintHash } from '../utils/deviceFingerprint';
 import { isNativeApp } from '../utils/nativeFile';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
+const BUILTIN_GOOGLE_WEB_CLIENT_ID =
+  '297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com';
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';
 const CACHED_AUTH_KEY = 'gear95-cached-auth-v1';
 const PENDING_TRIAL_SYNC_KEY = 'gear95-pending-trial-sync-v1';
@@ -155,57 +157,73 @@ function writeGuestTrialsUsed(count: number) {
 }
 
 function formatAuthError(err: unknown): Error {
-  if (err && typeof err === 'object' && 'code' in err) {
-    const code = String((err as { code?: unknown }).code || '');
-    switch (code) {
-      case 'auth/invalid-credential':
-      case 'auth/wrong-password':
-        return new Error('Incorrect email or password. Please try again.');
-      case 'auth/user-not-found':
-        return new Error('No account found with this email address.');
-      case 'auth/email-already-in-use':
-        return new Error('An account with this email already exists. Please sign in.');
-      case 'auth/invalid-email':
-        return new Error('Please enter a valid email address.');
-      case 'auth/missing-email':
-        return new Error('Please enter your email address.');
-      case 'auth/missing-password':
-        return new Error('Please enter a password (minimum 6 characters).');
-      case 'auth/weak-password':
-        return new Error('Password must be at least 6 characters.');
-      case 'auth/operation-not-allowed':
-        return new Error(
-          'Email/Password sign-up is currently disabled in Firebase Auth. Please use Google Sign-In or contact support.'
-        );
-      case 'auth/unauthorized-domain':
-        return new Error(
-          'This domain is not authorized for authentication. Please use the official Gear95 app or website.'
-        );
-      case 'auth/too-many-requests':
-        return new Error('Too many attempts. Please wait a moment and try again.');
-      case 'auth/network-request-failed':
-        return new Error('Network error. Please check your internet connection.');
-      case 'auth/popup-closed-by-user':
-        return new Error('Google Sign-In was cancelled.');
-      default:
-        break;
-    }
-  }
-  const rawMsg = err instanceof Error ? err.message : String(err || '');
-  if (/cancel/i.test(rawMsg)) {
-    return new Error('Google Sign-In was cancelled.');
-  }
-  if (/28444|developer console|sha-?1|signing/i.test(rawMsg)) {
+  const code =
+    err && typeof err === 'object' && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMsg =
+    err instanceof Error
+      ? err.message
+      : err && typeof err === 'object' && 'message' in err
+        ? String((err as { message?: unknown }).message || '')
+        : String(err || '');
+
+  console.error('[Gear95 Auth Error]', { code, message: rawMsg, err });
+
+  if (/28444|developer console|sha-?1|signing/i.test(`${code} ${rawMsg}`)) {
     return new Error(
-      `Google Sign-In SHA-1 / OAuth configuration mismatch (${rawMsg}). Ensure your Android signing SHA-1 and Firebase project 297885056394 Web Client ID are registered in Firebase Console.`
+      `Google Sign-In SHA-1 / OAuth configuration mismatch (${code ? `[${code}] ` : ''}${rawMsg}). Ensure your Android signing SHA-1 and Firebase project 297885056394 Web Client ID are registered in Firebase Console.`
     );
   }
-  if (/no ?credential|16|reauth/i.test(rawMsg)) {
+  if (/no ?credential|16|reauth/i.test(`${code} ${rawMsg}`)) {
     return new Error(
-      `Google Account Picker unavailable (${rawMsg}). Ensure a Google account is signed in on this device and try again.`
+      `Google Account Picker unavailable (${code ? `[${code}] ` : ''}${rawMsg}). Ensure a Google account is signed in on this device and try again.`
     );
   }
-  return err instanceof Error ? err : new Error(rawMsg || 'Authentication failed.');
+
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+      return new Error('Incorrect email or password. Please try again.');
+    case 'auth/user-not-found':
+      return new Error('No account found with this email address.');
+    case 'auth/email-already-in-use':
+      return new Error('An account with this email already exists. Please sign in.');
+    case 'auth/invalid-email':
+      return new Error('Please enter a valid email address.');
+    case 'auth/missing-email':
+      return new Error('Please enter your email address.');
+    case 'auth/missing-password':
+      return new Error('Please enter a password (minimum 6 characters).');
+    case 'auth/weak-password':
+      return new Error('Password must be at least 6 characters.');
+    case 'auth/operation-not-allowed':
+      return new Error(
+        'Email/Password sign-up is currently disabled in Firebase Auth. Please use Google Sign-In or contact support.'
+      );
+    case 'auth/unauthorized-domain':
+      return new Error(
+        'This domain is not authorized for authentication. Please use the official Gear95 app or website.'
+      );
+    case 'auth/too-many-requests':
+      return new Error('Too many attempts. Please wait a moment and try again.');
+    case 'auth/network-request-failed':
+      return new Error('Network error. Please check your internet connection.');
+    case 'auth/popup-closed-by-user':
+      return new Error('Google Sign-In popup was closed before completing.');
+    case 'USER_CANCELLED':
+      return new Error(
+        `Google Sign-In cancelled (${code}${rawMsg ? `: ${rawMsg}` : ''}). If this happened immediately or after picking an account, verify your Android SHA-1 & Web Client ID in Firebase Console.`
+      );
+    default:
+      break;
+  }
+
+  if (code || rawMsg) {
+    const formatted = code && !rawMsg.includes(code) ? `[${code}] ${rawMsg}` : rawMsg || code;
+    return new Error(formatted);
+  }
+  return new Error('Authentication failed.');
 }
 
 function generateSessionId(): string {
@@ -949,14 +967,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await runTrackedAuthAction(async () => {
         if (isNativeApp()) {
+          const activeWebClientId =
+            GOOGLE_WEB_CLIENT_ID || BUILTIN_GOOGLE_WEB_CLIENT_ID;
           if (!socialLoginInitializedRef.current) {
             await SocialLogin.initialize({
               google: {
-                webClientId: GOOGLE_WEB_CLIENT_ID,
+                webClientId: activeWebClientId,
                 ...(GOOGLE_IOS_CLIENT_ID
                   ? {
                       iOSClientId: GOOGLE_IOS_CLIENT_ID,
-                      iOSServerClientId: GOOGLE_WEB_CLIENT_ID,
+                      iOSServerClientId: activeWebClientId,
                     }
                   : {}),
                 mode: 'online',

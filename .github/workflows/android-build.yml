@@ -50,6 +50,17 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug bundleRelease
 
+      - name: Print Android SHA-1 Certificate Fingerprints for Firebase
+        working-directory: android
+        run: |
+          echo "=================================================================="
+          echo "  GEAR95 ANDROID SIGNING SHA-1 FINGERPRINTS (COPY TO FIREBASE)"
+          echo "=================================================================="
+          keytool -printcert -jarfile app/build/outputs/apk/debug/app-debug.apk || true
+          echo "------------------------------------------------------------------"
+          ./gradlew signingReport --no-daemon
+          echo "=================================================================="
+
       - name: Rename generated APK and AAB artifacts
         run: |
           mv android/app/build/outputs/apk/debug/app-debug.apk Gear95.apk

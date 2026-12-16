@@ -91,7 +91,7 @@ export default defineConfig(({ mode }) => {
         env.VITE_GOOGLE_WEB_CLIENT_ID ||
           env.GOOGLE_WEB_CLIENT_ID ||
           googleServicesWebClientId ||
-          '297885056394.apps.googleusercontent.com'
+          '297885056394-7v1m9cjueaa0fj55dlfhm8p4oef9dib5.apps.googleusercontent.com'
       ),
     },
     optimizeDeps: {
