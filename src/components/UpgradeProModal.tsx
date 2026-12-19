@@ -164,28 +164,40 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
             <X className="h-4 w-4" />
           </button>
 
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider">
-            <Crown className="h-3.5 w-3.5 text-amber-300" />
-            Gear95 Pro
-          </span>
+          <div className="flex flex-wrap items-center gap-2 pr-8">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-white/20 px-3 py-1 text-[11px] font-bold uppercase tracking-wider">
+              <Crown className="h-3.5 w-3.5 text-amber-300" />
+              Gear95 Pro
+            </span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/20 px-2.5 py-1 text-[11px] font-bold text-emerald-100 ring-1 ring-emerald-300/35">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
+              140+ users upgraded to Gear95 Pro today
+            </span>
+          </div>
 
-          <div className="mt-3 flex items-baseline gap-1.5">
+          <div className="mt-3 flex flex-wrap items-baseline gap-2">
             <span className="font-display text-4xl font-extrabold">₹19</span>
             <span className="text-sm font-semibold text-blue-100">/ Year</span>
+            <span className="rounded-full bg-amber-300/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+              No Watermark • 365 Days
+            </span>
           </div>
+          <p className="mt-1.5 text-xs font-bold text-amber-200">
+            ₹19 / Year (Only ₹1.58/month — cheaper than a cup of tea!)
+          </p>
           <p className="mt-1 text-xs text-blue-100">
-            Your 2 free trials are complete. Upgrade for 1 Year Full Access (365 days) to unlimited PDF editing, conversions &amp; scans.
+            Your high-res preview is ready! Unlock instant clean downloads across Web, Android, Windows, macOS &amp; iOS.
           </p>
         </div>
 
         <div className="p-6">
           <ul className="space-y-2.5">
             {[
-              'Unlimited Inline Text Editing & Photo Replacement',
-              'Unlimited PDF to Word, Excel CSV, JPG & PNG Exports',
-              'Unlimited Camera Scans & Offline English/Hindi OCR',
-              'Reusable Signatures Vault, Merge, Split & AES-256 Lock',
-              'Zero Watermarks • 1 Year Full Access (365 Days)',
+              'No Watermark — Clean Official, Exam & Print-Ready Exports',
+              'Unlimited Offline Tools & Custom Business Stamps (PAID / APPROVED / Custom Seal)',
+              'ID Card A4 Print Sheet (85.6×54mm), Exam Photo/Sign KB Resizer & <100KB PDF Compress',
+              '1-Click Scan Shadow Cleaner, Bank Statement PDF to Excel CSV & AES-256 Lock',
+              'Unlimited Inline Text Editing, Signature Vault & OCR (1 Year Full Access)',
             ].map((item) => (
               <li
                 key={item}

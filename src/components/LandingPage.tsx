@@ -76,7 +76,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const showHero = !isNative || mobileTab === 'home';
   const showToolsGrid = !isNative || mobileTab === 'tools';
   const quickMobileTools = TOOLS.filter((t) =>
-    ['scan-pdf', 'edit-pdf', 'sign-pdf', 'merge-pdf'].includes(t.id)
+    [
+      'id-card-print',
+      'exam-resizer',
+      'clean-scan',
+      'pdf-to-excel',
+      'compress-pdf',
+      'scan-pdf',
+      'edit-pdf',
+      'merge-pdf',
+    ].includes(t.id)
   );
   const favoriteTools = favoriteIds.map((id) => getToolById(id)).filter(Boolean);
 

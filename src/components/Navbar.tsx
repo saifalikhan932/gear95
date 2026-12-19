@@ -139,7 +139,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'edit' && (
-              <div className="absolute left-0 mt-2 w-72 rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="absolute left-0 mt-2 max-h-[75vh] w-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                 {editTools.map((tool) => (
                   <button
                     key={tool.id}
@@ -183,7 +183,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'convert' && (
-              <div className="absolute left-0 mt-2 grid w-[480px] grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="absolute left-0 mt-2 grid max-h-[75vh] w-[480px] grid-cols-2 gap-1 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                 <div>
                   <div className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Convert from PDF

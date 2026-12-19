@@ -10,6 +10,8 @@ import { PdfEditorWorkspace } from './components/PdfEditorWorkspace';
 import { ToolWorkspace } from './components/ToolWorkspace';
 import { DocumentScannerView } from './components/DocumentScannerView';
 import { OcrToolView } from './components/OcrToolView';
+import { IdCardPrintToolView } from './components/IdCardPrintToolView';
+import { ExamResizerToolView } from './components/ExamResizerToolView';
 import { DownloadAppsModal } from './components/DownloadAppsModal';
 import { NativeSaveModal } from './components/NativeSaveModal';
 import { SaveAsModal } from './components/SaveAsModal';
@@ -57,6 +59,8 @@ type AppRoute =
   | { view: 'home' }
   | { view: 'scanner' }
   | { view: 'ocr' }
+  | { view: 'id-card' }
+  | { view: 'exam-resizer' }
   | { view: 'tool'; toolId: ToolId }
   | {
       view: 'editor-picker';
@@ -309,6 +313,16 @@ export function App() {
       setRoute({ view: 'ocr' });
       return;
     }
+    if (toolId === 'id-card-print') {
+      lastEditorReturnTabRef.current = mobileTab;
+      setRoute({ view: 'id-card' });
+      return;
+    }
+    if (toolId === 'exam-resizer') {
+      lastEditorReturnTabRef.current = mobileTab;
+      setRoute({ view: 'exam-resizer' });
+      return;
+    }
     const tool = getToolById(toolId);
     if (tool.opensEditor) {
       lastEditorReturnTabRef.current = mobileTab;
@@ -378,7 +392,12 @@ export function App() {
       }
       return true;
     }
-    if (route.view === 'scanner' || route.view === 'ocr') {
+    if (
+      route.view === 'scanner' ||
+      route.view === 'ocr' ||
+      route.view === 'id-card' ||
+      route.view === 'exam-resizer'
+    ) {
       setRoute({ view: 'home' });
       if (isNative) {
         setMobileTab(
@@ -573,6 +592,36 @@ export function App() {
               />
             )}
 
+            {route.view === 'id-card' && (
+              <IdCardPrintToolView
+                onBack={() => {
+                  setRoute({ view: 'home' });
+                  if (isNative) {
+                    setMobileTab(
+                      lastEditorReturnTabRef.current === 'editor'
+                        ? 'home'
+                        : lastEditorReturnTabRef.current
+                    );
+                  }
+                }}
+              />
+            )}
+
+            {route.view === 'exam-resizer' && (
+              <ExamResizerToolView
+                onBack={() => {
+                  setRoute({ view: 'home' });
+                  if (isNative) {
+                    setMobileTab(
+                      lastEditorReturnTabRef.current === 'editor'
+                        ? 'home'
+                        : lastEditorReturnTabRef.current
+                    );
+                  }
+                }}
+              />
+            )}
+
             {route.view === 'tool' && (
               <ToolWorkspace
                 tool={getToolById(route.toolId)}
@@ -711,7 +760,11 @@ export function App() {
           {isNative && (
             <MobileBottomNav
               activeTab={
-                route.view === 'tool' || route.view === 'scanner' || route.view === 'ocr'
+                route.view === 'tool' ||
+              route.view === 'scanner' ||
+              route.view === 'ocr' ||
+              route.view === 'id-card' ||
+              route.view === 'exam-resizer'
                   ? 'tools'
                   : mobileTab
               }

@@ -93,7 +93,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
   const runOcr = async () => {
     if (!imageUrl) return;
     hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
+    if (!requireAuthForAction()) return;
     setRunning(true);
     setProgress(0);
     setStatusLabel('Initializing OCR engine...');
@@ -132,7 +132,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
   const handleSaveTxt = async () => {
     if (!extractedText) return;
     hapticTap('medium');
-    if (!requireAuthForAction()) return;
+    if (!(await consumeTrialOrRequirePro())) return;
     const blob = new Blob([extractedText], { type: 'text/plain;charset=utf-8' });
     await downloadBytes(blob, `Gear95-OCR-${Date.now()}.txt`, 'text/plain', 'converted');
   };

@@ -32,7 +32,10 @@ export type ToolId =
   | 'unlock-pdf'
   | 'redact-pdf'
   | 'scan-pdf'
-  | 'ocr-pdf';
+  | 'ocr-pdf'
+  | 'id-card-print'
+  | 'exam-resizer'
+  | 'clean-scan';
 
 export interface ToolDefinition {
   id: ToolId;
@@ -67,7 +70,8 @@ export type EditorToolMode =
   | 'whiteout'
   | 'redact'
   | 'crop'
-  | 'replace-image';
+  | 'replace-image'
+  | 'stamps';
 
 export interface DetectedImageFrame {
   id: string;

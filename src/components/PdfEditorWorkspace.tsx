@@ -37,9 +37,17 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
+import {
+  Loader2 as CleanLoaderIcon,
+  Sparkles as CleanSparklesIcon,
+  Stamp as ProStampIcon,
+  X as CleanCloseIcon,
+} from 'lucide-react';
 import { Gear95Mark } from './BrandLogo';
 import { SignatureModal } from './SignatureModal';
 import { PhotoReplaceModal } from './PhotoReplaceModal';
+import { StampGeneratorModal } from './StampGeneratorModal';
+import { cleanScanCanvas, type ScanCleanMode } from '../utils/indianPdfTools';
 import {
   downloadBytes,
   loadPdfJsDocument,
@@ -617,6 +625,18 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
       {/* Underlying PDF Canvas */}
       <canvas ref={canvasRef} className="block" />
 
+      {/* Cleaned Scan Background Layer (underneath text patches & objects) */}
+      {pageObjects
+        .filter((o) => o.id.startsWith('clean-bg-') && o.imageDataUrl)
+        .map((bg) => (
+          <img
+            key={bg.id}
+            src={bg.imageDataUrl}
+            alt=""
+            className="pointer-events-none absolute inset-0 h-full w-full object-fill select-none"
+          />
+        ))}
+
       {/* Patched / Inline Editable Text Layer */}
       <div className="pointer-events-none absolute inset-0">
         {detectedSpans.map((span) => {
@@ -811,7 +831,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 
         {/* Box / Text / Image / Highlight / Whiteout / Redact Objects */}
         {pageObjects
-          .filter((o) => o.type !== 'draw' && o.type !== 'line')
+          .filter((o) => o.type !== 'draw' && o.type !== 'line' && !o.id.startsWith('clean-bg-'))
           .map((obj) => {
             const isSelected = selectedObjectId === obj.id;
             return (
@@ -1116,7 +1136,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   onExit,
   registerBackHandler,
 }) => {
-  const { consumeTrialOrRequirePro } = useAuth();
+  const { consumeTrialOrRequirePro, isProActive, setShowUpgradeModal } = useAuth();
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(true);
   const [docError, setDocError] = useState<string | null>(null);
@@ -1148,6 +1168,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   } | null>(null);
   const [showWatermarkPanel, setShowWatermarkPanel] = useState(false);
   const [showPageNumPanel, setShowPageNumPanel] = useState(false);
+  const [showStampModal, setShowStampModal] = useState(false);
+  const [showCleanScanModal, setShowCleanScanModal] = useState(false);
+  const [cleanMode, setCleanMode] = useState<ScanCleanMode>('clean-color');
+  const [cleanBusy, setCleanBusy] = useState(false);
+  const [cleanPreviewUrls, setCleanPreviewUrls] = useState<{
+    original: string;
+    cleaned: string;
+  } | null>(null);
 
   const [exporting, setExporting] = useState(false);
   const [downloadToast, setDownloadToast] = useState(false);
@@ -1283,6 +1311,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         setShowSignatureModal(false);
         return true;
       }
+      if (showStampModal) {
+        setShowStampModal(false);
+        return true;
+      }
+      if (showCleanScanModal) {
+        setShowCleanScanModal(false);
+        return true;
+      }
       if (showWatermarkPanel) {
         setShowWatermarkPanel(false);
         return true;
@@ -1294,7 +1330,15 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       return false;
     });
     return () => registerBackHandler(null);
-  }, [registerBackHandler, photoReplaceTarget, showSignatureModal, showWatermarkPanel, showPageNumPanel]);
+  }, [
+    registerBackHandler,
+    photoReplaceTarget,
+    showSignatureModal,
+    showStampModal,
+    showCleanScanModal,
+    showWatermarkPanel,
+    showPageNumPanel,
+  ]);
 
   const handleInsertImageFile = (file: File) => {
     const reader = new FileReader();
@@ -1356,6 +1400,95 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     }));
     setToolMode('select');
     setSelectedObjectId(id);
+  };
+
+  const handleInsertStamp = (pngDataUrl: string, aspectRatio: number) => {
+    setShowStampModal(false);
+    const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
+    if (!targetPage) return;
+    const nw = aspectRatio > 1.3 ? 0.28 : 0.2;
+    const nh = Math.min(0.32, Math.max(0.06, (nw * 0.72) / Math.max(0.35, aspectRatio)));
+    const id = `stamp-${Date.now()}`;
+    commitSnapshot((prev) => ({
+      ...prev,
+      objects: [
+        ...prev.objects,
+        {
+          id,
+          type: 'image',
+          pageIndex: targetPage.originalPageIndex,
+          nx: Math.max(0.05, 0.5 - nw / 2),
+          ny: Math.max(0.05, 0.55 - nh / 2),
+          nw,
+          nh,
+          imageDataUrl: pngDataUrl,
+          isSignature: false,
+        },
+      ],
+    }));
+    setToolMode('select');
+    setSelectedObjectId(id);
+  };
+
+  const generateCleanPreview = async (mode: ScanCleanMode) => {
+    const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
+    if (!pdfDoc || !targetPage) return;
+    setCleanBusy(true);
+    try {
+      const page = await pdfDoc.getPage(targetPage.originalPageIndex + 1);
+      const canvas = document.createElement('canvas');
+      await renderPdfPageToCanvas(page, canvas, 1.85, 0);
+      const original = canvas.toDataURL('image/jpeg', 0.88);
+      cleanScanCanvas(canvas, mode);
+      const cleaned = canvas.toDataURL('image/jpeg', 0.91);
+      setCleanPreviewUrls({ original, cleaned });
+    } catch (err) {
+      console.error('Failed to preview clean scan in editor:', err);
+    } finally {
+      setCleanBusy(false);
+    }
+  };
+
+  const handleOpenCleanScan = () => {
+    setShowCleanScanModal(true);
+    void generateCleanPreview(cleanMode);
+  };
+
+  const handleApplyCleanPage = async () => {
+    const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
+    if (!pdfDoc || !targetPage) return;
+    setCleanBusy(true);
+    try {
+      const page = await pdfDoc.getPage(targetPage.originalPageIndex + 1);
+      const canvas = document.createElement('canvas');
+      await renderPdfPageToCanvas(page, canvas, 2.2, 0);
+      cleanScanCanvas(canvas, cleanMode);
+      const cleanedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
+      const bgPrefix = `clean-bg-${targetPage.originalPageIndex}-`;
+      const id = `${bgPrefix}${Date.now()}`;
+      commitSnapshot((prev) => ({
+        ...prev,
+        objects: [
+          {
+            id,
+            type: 'image',
+            pageIndex: targetPage.originalPageIndex,
+            nx: 0,
+            ny: 0,
+            nw: 1,
+            nh: 1,
+            imageDataUrl: cleanedDataUrl,
+            isSignature: false,
+          },
+          ...prev.objects.filter((o) => !o.id.startsWith(bgPrefix)),
+        ],
+      }));
+      setShowCleanScanModal(false);
+    } catch (err) {
+      console.error('Failed to clean active page:', err);
+    } finally {
+      setCleanBusy(false);
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -1611,6 +1744,22 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             }}
           />
           <ToolbarBtn
+            active={toolMode === 'stamps' || showStampModal}
+            icon={ProStampIcon}
+            label="Stamps (Pro)"
+            highlight
+            onClick={() => {
+              setToolMode('stamps');
+              setShowStampModal(true);
+            }}
+          />
+          <ToolbarBtn
+            active={showCleanScanModal}
+            icon={CleanSparklesIcon}
+            label="Clean Scan"
+            onClick={handleOpenCleanScan}
+          />
+          <ToolbarBtn
             active={toolMode === 'whiteout'}
             icon={Eraser}
             label="Whiteout"
@@ -1850,6 +1999,22 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 highlight
                 onClick={() => setToolMode('replace-image')}
               />
+              <ToolbarBtn
+                active={toolMode === 'stamps' || showStampModal}
+                icon={ProStampIcon}
+                label="Stamps (Pro)"
+                highlight
+                onClick={() => {
+                  setToolMode('stamps');
+                  setShowStampModal(true);
+                }}
+              />
+              <ToolbarBtn
+                active={showCleanScanModal}
+                icon={CleanSparklesIcon}
+                label="Clean Scan"
+                onClick={handleOpenCleanScan}
+              />
             </>
           )}
 
@@ -1917,6 +2082,16 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 label="Add Text Box"
                 onClick={() => setToolMode('add-text')}
               />
+              <ToolbarBtn
+                active={toolMode === 'stamps' || showStampModal}
+                icon={ProStampIcon}
+                label="Stamps & Seals"
+                highlight
+                onClick={() => {
+                  setToolMode('stamps');
+                  setShowStampModal(true);
+                }}
+              />
             </>
           )}
 
@@ -1945,6 +2120,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 icon={Crop}
                 label="Crop Page"
                 onClick={() => setToolMode(toolMode === 'crop' ? 'select' : 'crop')}
+              />
+              <ToolbarBtn
+                active={showCleanScanModal}
+                icon={CleanSparklesIcon}
+                label="Clean Scan"
+                highlight
+                onClick={handleOpenCleanScan}
               />
               {snapshot.pages[activePageIndex]?.crop && (
                 <button
@@ -2588,6 +2770,130 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           onClose={() => setShowSignatureModal(false)}
           onApplySignature={handleApplySignature}
         />
+      )}
+
+      {showStampModal && (
+        <StampGeneratorModal
+          isProActive={isProActive}
+          onClose={() => {
+            setShowStampModal(false);
+            setToolMode('select');
+          }}
+          onInsertStamp={handleInsertStamp}
+          onRequireProUpgrade={() => {
+            setShowStampModal(false);
+            setShowUpgradeModal(true);
+          }}
+        />
+      )}
+
+      {showCleanScanModal && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-2xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB]">
+                  <CleanSparklesIcon className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900">
+                    Clean & Whiten Current Page
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Remove camera shadows, gray lighting & yellow paper tint offline
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCleanScanModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <CleanCloseIcon className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5">
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: 'clean-color' as const, label: 'Clean Color' },
+                  { id: 'strong-whiten' as const, label: 'Strong Whiten' },
+                  { id: 'crisp-bw' as const, label: 'Crisp Document B&W' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setCleanMode(opt.id);
+                      void generateCleanPreview(opt.id);
+                    }}
+                    className={`rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
+                      cleanMode === opt.id
+                        ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-2.5 text-center">
+                  <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                    Before
+                  </div>
+                  <div className="flex h-52 items-center justify-center overflow-hidden rounded-xl bg-white">
+                    {cleanPreviewUrls ? (
+                      <img
+                        src={cleanPreviewUrls.original}
+                        alt="Before cleaning"
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    ) : (
+                      <CleanLoaderIcon className="h-6 w-6 animate-spin text-[#2563EB]" />
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-2.5 text-center">
+                  <div className="mb-1.5 text-[11px] font-bold uppercase tracking-wide text-[#2563EB]">
+                    After (Crisp White)
+                  </div>
+                  <div className="flex h-52 items-center justify-center overflow-hidden rounded-xl bg-white">
+                    {cleanBusy ? (
+                      <CleanLoaderIcon className="h-6 w-6 animate-spin text-[#2563EB]" />
+                    ) : cleanPreviewUrls ? (
+                      <img
+                        src={cleanPreviewUrls.cleaned}
+                        alt="After cleaning"
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowCleanScanModal(false)}
+                  className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={cleanBusy}
+                  onClick={handleApplyCleanPage}
+                  className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-2.5 text-xs font-bold text-white shadow-md hover:bg-[#1D4ED8] disabled:opacity-60"
+                >
+                  {cleanBusy && <CleanLoaderIcon className="h-3.5 w-3.5 animate-spin" />}
+                  Apply Clean Scan to Page
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {photoReplaceTarget && (

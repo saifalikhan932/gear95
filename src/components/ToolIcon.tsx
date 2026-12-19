@@ -27,6 +27,10 @@ import {
   EyeOff,
   ScanLine,
   ScanText,
+  CreditCard,
+  UserCheck,
+  Sparkles,
+  BadgeCheck,
   File,
 } from 'lucide-react';
 
@@ -58,6 +62,10 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   EyeOff,
   ScanLine,
   ScanText,
+  CreditCard,
+  UserCheck,
+  Sparkles,
+  BadgeCheck,
 };
 
 export const ToolIcon: React.FC<{ name: string; className?: string }> = ({

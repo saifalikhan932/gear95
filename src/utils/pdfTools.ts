@@ -190,6 +190,7 @@ export async function pdfToWordDocx(bytes: Uint8Array): Promise<Blob> {
 export async function pdfToCsvTables(bytes: Uint8Array): Promise<{
   csv: string;
   previewRows: string[][];
+  totalRows: number;
 }> {
   const pdf = await loadPdfJsDocument(bytes);
   const allRows: string[][] = [];
@@ -197,44 +198,87 @@ export async function pdfToCsvTables(bytes: Uint8Array): Promise<{
   for (let p = 1; p <= pdf.numPages; p++) {
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
-    const cells: Array<{ x: number; y: number; str: string }> = [];
+    const rawItems: Array<{ x: number; y: number; w: number; h: number; str: string }> = [];
 
     for (const raw of content.items) {
       if (!('str' in raw) || !raw.str.trim()) continue;
-      cells.push({ x: raw.transform[4], y: raw.transform[5], str: raw.str.trim() });
+      const h = Math.max(6, Math.abs(raw.transform[3] || raw.height || 10));
+      const w = Math.max(2, raw.width || raw.str.length * h * 0.45);
+      rawItems.push({
+        x: raw.transform[4],
+        y: raw.transform[5],
+        w,
+        h,
+        str: raw.str.replace(/\s+/g, ' ').trim(),
+      });
     }
 
-    if (cells.length === 0) continue;
+    if (rawItems.length === 0) continue;
 
-    // Cluster rows by Y coordinate
-    const rowBuckets: Array<{ y: number; cells: typeof cells }> = [];
-    for (const c of cells) {
-      let bucket = rowBuckets.find((b) => Math.abs(b.y - c.y) <= 5);
-      if (!bucket) {
-        bucket = { y: c.y, cells: [] };
-        rowBuckets.push(bucket);
+    // 1. Cluster raw text spans into visual rows by Y coordinate
+    const rowBuckets: Array<{ y: number; items: typeof rawItems }> = [];
+    for (const item of rawItems) {
+      const tol = Math.max(3.5, item.h * 0.42);
+      const bucket = rowBuckets.find((b) => Math.abs(b.y - item.y) <= tol);
+      if (bucket) {
+        bucket.items.push(item);
+      } else {
+        rowBuckets.push({ y: item.y, items: [item] });
       }
-      bucket.cells.push(c);
     }
     rowBuckets.sort((a, b) => b.y - a.y);
 
-    // Infer column anchors from X positions across page
-    const sortedX = cells.map((c) => c.x).sort((a, b) => a - b);
-    const colAnchors: number[] = [];
-    for (const x of sortedX) {
-      if (colAnchors.length === 0 || x - colAnchors[colAnchors.length - 1] > 28) {
-        colAnchors.push(x);
+    // 2. Merge tightly spaced adjacent tokens on each row into cohesive cells
+    const mergedRows: Array<Array<{ x: number; rightX: number; centerX: number; str: string }>> = [];
+    for (const row of rowBuckets) {
+      row.items.sort((a, b) => a.x - b.x);
+      const rowCells: Array<{ x: number; rightX: number; centerX: number; str: string; h: number }> = [];
+      for (const item of row.items) {
+        const prev = rowCells[rowCells.length - 1];
+        const gap = prev ? item.x - prev.rightX : Infinity;
+        if (prev && gap <= Math.max(5, prev.h * 0.55)) {
+          prev.str = `${prev.str} ${item.str}`;
+          prev.rightX = Math.max(prev.rightX, item.x + item.w);
+          prev.centerX = (prev.x + prev.rightX) / 2;
+        } else {
+          rowCells.push({
+            x: item.x,
+            rightX: item.x + item.w,
+            centerX: item.x + item.w / 2,
+            str: item.str,
+            h: item.h,
+          });
+        }
+      }
+      if (rowCells.length > 0) {
+        mergedRows.push(rowCells);
       }
     }
 
+    if (mergedRows.length === 0) continue;
+
+    // 3. Build page-wide column anchors by clustering X starts & midpoints cleanly
+    const allCells = mergedRows.flat();
+    const candidateCols = allCells
+      .map((c) => ({ x: c.x, rightX: c.rightX }))
+      .sort((a, b) => a.x - b.x);
+
+    const colAnchors: number[] = [];
+    for (const c of candidateCols) {
+      const existing = colAnchors.find((ax) => Math.abs(ax - c.x) <= 22);
+      if (existing === undefined) {
+        colAnchors.push(c.x);
+      }
+    }
+    colAnchors.sort((a, b) => a - b);
+
     if (pdf.numPages > 1) {
-      allRows.push([`Page ${p}`]);
+      allRows.push([`--- Page ${p} ---`]);
     }
 
-    for (const row of rowBuckets) {
-      row.cells.sort((a, b) => a.x - b.x);
+    for (const rowCells of mergedRows) {
       const cols = new Array(Math.max(1, colAnchors.length)).fill('');
-      for (const cell of row.cells) {
+      for (const cell of rowCells) {
         let bestIdx = 0;
         let bestDist = Infinity;
         for (let i = 0; i < colAnchors.length; i++) {
@@ -246,7 +290,6 @@ export async function pdfToCsvTables(bytes: Uint8Array): Promise<{
         }
         cols[bestIdx] = cols[bestIdx] ? `${cols[bestIdx]} ${cell.str}` : cell.str;
       }
-      // Trim trailing empty columns
       while (cols.length > 1 && cols[cols.length - 1] === '') {
         cols.pop();
       }
@@ -262,7 +305,7 @@ export async function pdfToCsvTables(bytes: Uint8Array): Promise<{
   };
 
   const csv = '\uFEFF' + allRows.map((r) => r.map(escapeCsv).join(',')).join('\r\n');
-  return { csv, previewRows: allRows.slice(0, 60) };
+  return { csv, previewRows: allRows.slice(0, 120), totalRows: allRows.length };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -607,39 +650,129 @@ export async function transformPdfPages(
   return await out.save();
 }
 
+export type CompressLevel =
+  | 'lossless'
+  | 'balanced'
+  | 'maximum'
+  | 'under-100kb'
+  | 'under-200kb'
+  | 'under-500kb'
+  | 'custom-kb';
+
+async function encodePdfFromRenderedPages(
+  renderedPages: Array<{ canvas: HTMLCanvasElement; widthPts: number; heightPts: number }>,
+  quality: number
+): Promise<Uint8Array> {
+  const out = await PDFDocument.create();
+  for (const item of renderedPages) {
+    const jpgDataUrl = item.canvas.toDataURL('image/jpeg', quality);
+    const bin = atob(jpgDataUrl.slice(jpgDataUrl.indexOf(',') + 1));
+    const jpgBytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      jpgBytes[i] = bin.charCodeAt(i);
+    }
+    const img = await out.embedJpg(jpgBytes);
+    const outPage = out.addPage([item.widthPts, item.heightPts]);
+    outPage.drawImage(img, {
+      x: 0,
+      y: 0,
+      width: item.widthPts,
+      height: item.heightPts,
+    });
+  }
+  return await out.save({ useObjectStreams: true });
+}
+
 export async function compressPdf(
   bytes: Uint8Array,
-  level: 'lossless' | 'balanced' | 'maximum'
+  level: CompressLevel,
+  customTargetKb = 150
 ): Promise<Uint8Array> {
   if (level === 'lossless') {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
     return await doc.save({ useObjectStreams: true, addDefaultPage: false });
   }
 
-  const scale = level === 'balanced' ? 1.35 : 0.95;
-  const quality = level === 'balanced' ? 0.72 : 0.48;
+  const targetKbMap: Partial<Record<CompressLevel, number>> = {
+    'under-100kb': 96,
+    'under-200kb': 194,
+    'under-500kb': 490,
+    'custom-kb': Math.max(25, Math.round(customTargetKb)),
+  };
 
+  const targetKb = targetKbMap[level];
   const pdf = await loadPdfJsDocument(bytes);
-  const out = await PDFDocument.create();
 
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const origViewport = page.getViewport({ scale: 1 });
-    const canvas = document.createElement('canvas');
-    await renderPdfPageToCanvas(page, canvas, scale);
-    const jpgDataUrl = canvas.toDataURL('image/jpeg', quality);
-    const jpgBytes = await fetch(jpgDataUrl).then((r) => r.arrayBuffer());
-    const img = await out.embedJpg(jpgBytes);
-    const outPage = out.addPage([origViewport.width, origViewport.height]);
-    outPage.drawImage(img, {
-      x: 0,
-      y: 0,
-      width: origViewport.width,
-      height: origViewport.height,
-    });
+  if (!targetKb) {
+    const scale = level === 'balanced' ? 1.35 : 0.95;
+    const quality = level === 'balanced' ? 0.72 : 0.48;
+    const rendered: Array<{ canvas: HTMLCanvasElement; widthPts: number; heightPts: number }> = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const vp = page.getViewport({ scale: 1 });
+      const canvas = document.createElement('canvas');
+      await renderPdfPageToCanvas(page, canvas, scale);
+      rendered.push({ canvas, widthPts: vp.width, heightPts: vp.height });
+    }
+    return await encodePdfFromRenderedPages(rendered, quality);
   }
 
-  return await out.save({ useObjectStreams: true });
+  // First try lossless structure optimization in case PDF is already compact
+  const targetBytes = targetKb * 1024;
+  try {
+    const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
+    const lossless = await doc.save({ useObjectStreams: true, addDefaultPage: false });
+    if (lossless.length <= targetBytes) {
+      return lossless;
+    }
+  } catch {
+    // continue with raster re-compression
+  }
+
+  // Target-KB compression: iterate scale tiers + binary-search JPEG quality
+  const scaleTiers =
+    targetKb <= 120
+      ? [1.05, 0.78, 0.56]
+      : targetKb <= 250
+        ? [1.3, 0.95, 0.72]
+        : [1.55, 1.15, 0.85];
+
+  let smallestOverall: Uint8Array | null = null;
+
+  for (const scale of scaleTiers) {
+    const rendered: Array<{ canvas: HTMLCanvasElement; widthPts: number; heightPts: number }> = [];
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      const vp = page.getViewport({ scale: 1 });
+      const canvas = document.createElement('canvas');
+      await renderPdfPageToCanvas(page, canvas, scale);
+      rendered.push({ canvas, widthPts: vp.width, heightPts: vp.height });
+    }
+
+    let low = 0.16;
+    let high = 0.86;
+    let bestFittingAtScale: Uint8Array | null = null;
+
+    for (let iter = 0; iter < 5; iter++) {
+      const mid = (low + high) / 2;
+      const candidate = await encodePdfFromRenderedPages(rendered, mid);
+      if (!smallestOverall || candidate.length < smallestOverall.length) {
+        smallestOverall = candidate;
+      }
+      if (candidate.length <= targetBytes) {
+        bestFittingAtScale = candidate;
+        low = mid;
+      } else {
+        high = mid;
+      }
+    }
+
+    if (bestFittingAtScale) {
+      return bestFittingAtScale;
+    }
+  }
+
+  return smallestOverall ?? bytes;
 }
 
 /* -------------------------------------------------------------------------- */

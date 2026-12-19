@@ -88,6 +88,56 @@ function sanitizeWinAnsiText(text: string): string {
   return text.replace(/[^\x20-\x7E\xA0-\xFF\n]/g, '?');
 }
 
+async function drawImageObjectOnPage(
+  outDoc: PDFDocument,
+  page: PDFPage,
+  box: { x: number; y: number; width: number; height: number },
+  obj: EditorSnapshot['objects'][number]
+) {
+  if (!obj.imageDataUrl) return;
+  const objX = box.x + obj.nx * box.width;
+  const objW = obj.nw * box.width;
+  const objH = obj.nh * box.height;
+  const objY = box.y + (1 - (obj.ny + obj.nh)) * box.height;
+  try {
+    const isPng = obj.imageDataUrl.startsWith('data:image/png');
+    const imgBytes = await fetch(obj.imageDataUrl).then((r) => r.arrayBuffer());
+    const embedded = isPng
+      ? await outDoc.embedPng(imgBytes)
+      : await outDoc.embedJpg(imgBytes);
+    page.drawImage(embedded, {
+      x: objX,
+      y: objY,
+      width: Math.max(8, objW),
+      height: Math.max(8, objH),
+      ...(obj.isSignature ? { blendMode: BlendMode.Multiply } : {}),
+    });
+  } catch {
+    // Fallback: convert arbitrary image data URL through canvas to PNG
+    const img = new Image();
+    img.src = obj.imageDataUrl;
+    await new Promise<void>((res, rej) => {
+      img.onload = () => res();
+      img.onerror = () => rej();
+    });
+    const tmp = document.createElement('canvas');
+    tmp.width = img.naturalWidth || 200;
+    tmp.height = img.naturalHeight || 80;
+    const tctx = tmp.getContext('2d');
+    tctx?.drawImage(img, 0, 0);
+    const pngUrl = tmp.toDataURL('image/png');
+    const pngBytes = await fetch(pngUrl).then((r) => r.arrayBuffer());
+    const embedded = await outDoc.embedPng(pngBytes);
+    page.drawImage(embedded, {
+      x: objX,
+      y: objY,
+      width: Math.max(8, objW),
+      height: Math.max(8, objH),
+      ...(obj.isSignature ? { blendMode: BlendMode.Multiply } : {}),
+    });
+  }
+}
+
 export async function exportEditedPdf(
   originalBytes: Uint8Array,
   snapshot: EditorSnapshot
@@ -112,6 +162,16 @@ export async function exportEditedPdf(
     }
 
     const box = getPageBox(page);
+
+    // 0. Draw cleaned scan backgrounds underneath text patches and annotations
+    const cleanBgObjects = snapshot.objects.filter(
+      (obj) =>
+        obj.pageIndex === pageState.originalPageIndex &&
+        obj.id.startsWith('clean-bg-')
+    );
+    for (const bgObj of cleanBgObjects) {
+      await drawImageObjectOnPage(outDoc, page, box, bgObj);
+    }
 
     // 1. Apply inline text edit patches for this originalPageIndex
     const patches = Object.values(snapshot.textPatches).filter(
@@ -166,7 +226,9 @@ export async function exportEditedPdf(
 
     // 2. Apply placed objects (text, images, signatures, shapes, drawings, whiteouts, redactions)
     const pageObjects = snapshot.objects.filter(
-      (obj) => obj.pageIndex === pageState.originalPageIndex
+      (obj) =>
+        obj.pageIndex === pageState.originalPageIndex &&
+        !obj.id.startsWith('clean-bg-')
     );
 
     for (const obj of pageObjects) {
@@ -263,43 +325,7 @@ export async function exportEditedPdf(
           });
         });
       } else if (obj.type === 'image' && obj.imageDataUrl) {
-        try {
-          const isPng = obj.imageDataUrl.startsWith('data:image/png');
-          const imgBytes = await fetch(obj.imageDataUrl).then((r) => r.arrayBuffer());
-          const embedded = isPng
-            ? await outDoc.embedPng(imgBytes)
-            : await outDoc.embedJpg(imgBytes);
-          page.drawImage(embedded, {
-            x: objX,
-            y: objY,
-            width: Math.max(8, objW),
-            height: Math.max(8, objH),
-            ...(obj.isSignature ? { blendMode: BlendMode.Multiply } : {}),
-          });
-        } catch {
-          // Fallback: convert arbitrary image data URL through canvas to PNG
-          const img = new Image();
-          img.src = obj.imageDataUrl;
-          await new Promise<void>((res, rej) => {
-            img.onload = () => res();
-            img.onerror = () => rej();
-          });
-          const tmp = document.createElement('canvas');
-          tmp.width = img.naturalWidth || 200;
-          tmp.height = img.naturalHeight || 80;
-          const tctx = tmp.getContext('2d');
-          tctx?.drawImage(img, 0, 0);
-          const pngUrl = tmp.toDataURL('image/png');
-          const pngBytes = await fetch(pngUrl).then((r) => r.arrayBuffer());
-          const embedded = await outDoc.embedPng(pngBytes);
-          page.drawImage(embedded, {
-            x: objX,
-            y: objY,
-            width: Math.max(8, objW),
-            height: Math.max(8, objH),
-            ...(obj.isSignature ? { blendMode: BlendMode.Multiply } : {}),
-          });
-        }
+        await drawImageObjectOnPage(outDoc, page, box, obj);
       }
     }
 
