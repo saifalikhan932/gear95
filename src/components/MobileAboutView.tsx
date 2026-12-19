@@ -46,7 +46,6 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
     user,
     emailVerified,
     isProActive,
-    guestTrialsRemaining,
     openAuthModal,
     setShowUpgradeModal,
     signOutUser,
@@ -214,21 +213,21 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <div className="text-sm font-bold text-slate-900 dark:text-white">
-                  Guest Mode
+                  Sign In to Edit &amp; Export
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-300">
-                  Try 2 free exports before signing in
+                  Unlock 2 free PDF trials after signing in, then ₹19 / Year Pro
                 </div>
               </div>
               <span className="inline-flex shrink-0 items-center rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#2563EB] shadow-xs dark:bg-slate-900 dark:text-blue-400">
-                {guestTrialsRemaining} Free Left
+                2 Free Trials
               </span>
             </div>
             <button
               type="button"
               onClick={() => {
                 hapticTap('medium');
-                openAuthModal(true);
+                openAuthModal(false);
               }}
               className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-[#1D4ED8] px-3 py-2.5 text-xs font-bold text-white shadow-sm hover:from-[#1D4ED8] hover:to-[#1E40AF]"
             >

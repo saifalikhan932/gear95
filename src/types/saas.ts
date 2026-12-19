@@ -4,6 +4,7 @@ export interface SaasUserProfile {
   displayName: string;
   photoURL?: string | null;
   deviceSessionId: string;
+  trialsUsed: number;
   freeUsesRemaining: number;
   subscriptionExpiry: number | null;
   isBlocked: boolean;

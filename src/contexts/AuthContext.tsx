@@ -27,7 +27,6 @@ import {
   collection,
   doc,
   getDoc,
-  increment,
   onSnapshot,
   orderBy,
   query,
@@ -38,16 +37,16 @@ import {
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
-import { getDeviceFingerprintHash } from '../utils/deviceFingerprint';
 import { isNativeApp } from '../utils/nativeFile';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
 const NATIVE_AUTH_URL = 'https://gear95.vercel.app/?native_auth=1';
 const NATIVE_AUTH_CALLBACK_PREFIX = 'gear95://auth-callback';
+const LAST_OAUTH_CALLBACK_KEY = 'gear95-last-oauth-callback-v1';
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';
 const CACHED_AUTH_KEY = 'gear95-cached-auth-v1';
 const PENDING_TRIAL_SYNC_KEY = 'gear95-pending-trial-sync-v1';
-const GUEST_TRIALS_KEY = 'gear95_guest_trials_used';
+const LEGACY_GUEST_TRIALS_KEY = 'gear95_guest_trials_used';
 const MAX_FREE_TRIALS = 2;
 const DEMO_CURRENT_UID_KEY = 'gear95-demo-current-uid-v1';
 const DEMO_USERS_KEY = 'gear95-demo-users-v1';
@@ -69,13 +68,43 @@ interface CachedAuthPayload {
   emailVerified: boolean;
 }
 
+function normalizeTrialCounts(
+  rawTrialsUsed: unknown,
+  rawFreeRemaining: unknown
+): { trialsUsed: number; freeUsesRemaining: number } {
+  let trialsUsed = 0;
+  if (typeof rawTrialsUsed === 'number' && Number.isFinite(rawTrialsUsed)) {
+    trialsUsed = Math.max(0, Math.min(MAX_FREE_TRIALS, Math.round(rawTrialsUsed)));
+  } else if (typeof rawFreeRemaining === 'number' && Number.isFinite(rawFreeRemaining)) {
+    trialsUsed = Math.max(
+      0,
+      Math.min(MAX_FREE_TRIALS, MAX_FREE_TRIALS - Math.round(rawFreeRemaining))
+    );
+  }
+  return {
+    trialsUsed,
+    freeUsesRemaining: Math.max(0, MAX_FREE_TRIALS - trialsUsed),
+  };
+}
+
 function readCachedAuth(): CachedAuthPayload | null {
   try {
     const raw = localStorage.getItem(CACHED_AUTH_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedAuthPayload;
     if (!parsed?.user?.uid) return null;
-    return parsed;
+    const normalized = normalizeTrialCounts(
+      parsed.user.trialsUsed,
+      parsed.user.freeUsesRemaining
+    );
+    return {
+      ...parsed,
+      user: {
+        ...parsed.user,
+        trialsUsed: normalized.trialsUsed,
+        freeUsesRemaining: normalized.freeUsesRemaining,
+      },
+    };
   } catch {
     return null;
   }
@@ -127,31 +156,6 @@ function writePendingTrialSync(uid: string, count: number) {
 function clearPendingTrialSync() {
   try {
     localStorage.removeItem(PENDING_TRIAL_SYNC_KEY);
-  } catch {
-    // ignore
-  }
-}
-
-function readGuestTrialsUsed(): number {
-  try {
-    const raw = localStorage.getItem(GUEST_TRIALS_KEY);
-    if (!raw) return 0;
-    const parsed = Number.parseInt(raw, 10);
-    if (!Number.isFinite(parsed) || parsed < 0) return 0;
-    return Math.min(MAX_FREE_TRIALS, parsed);
-  } catch {
-    return 0;
-  }
-}
-
-function writeGuestTrialsUsed(count: number) {
-  try {
-    const clamped = Math.max(0, Math.min(MAX_FREE_TRIALS, count));
-    if (clamped === 0) {
-      localStorage.removeItem(GUEST_TRIALS_KEY);
-    } else {
-      localStorage.setItem(GUEST_TRIALS_KEY, String(clamped));
-    }
   } catch {
     // ignore
   }
@@ -247,7 +251,16 @@ function toMillis(val: unknown): number | null {
 function readDemoUsers(): SaasUserProfile[] {
   try {
     const raw = localStorage.getItem(DEMO_USERS_KEY);
-    return raw ? (JSON.parse(raw) as SaasUserProfile[]) : [];
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as SaasUserProfile[];
+    return parsed.map((u) => {
+      const counts = normalizeTrialCounts(u.trialsUsed, u.freeUsesRemaining);
+      return {
+        ...u,
+        trialsUsed: counts.trialsUsed,
+        freeUsesRemaining: counts.freeUsesRemaining,
+      };
+    });
   } catch {
     return [];
   }
@@ -289,8 +302,7 @@ interface AuthContextValue {
   isOnline: boolean;
   isProActive: boolean;
   isDemoMode: boolean;
-  guestTrialsUsed: number;
-  guestTrialsRemaining: number;
+  completingGoogleAuth: boolean;
   sessionKickedReason: SessionKickReason;
   clearSessionKickedReason: () => void;
   showAuthModal: boolean;
@@ -307,6 +319,7 @@ interface AuthContextValue {
   resendVerificationEmail: () => Promise<void>;
   refreshEmailVerification: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
+  requireAuthForAction: () => boolean;
   consumeTrialOrRequirePro: () => Promise<boolean>;
   activateProSubscription: (
     paymentId: string,
@@ -330,9 +343,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [loading, setLoading] = useState(true);
   const [emailVerified, setEmailVerified] = useState(false);
   const [isOnline, setIsOnline] = useState<boolean>(() => isDeviceOnline());
-  const [guestTrialsUsed, setGuestTrialsUsed] = useState<number>(() =>
-    readGuestTrialsUsed()
-  );
+  const [completingGoogleAuth, setCompletingGoogleAuth] = useState(false);
   const [sessionKickedReason, setSessionKickedReason] = useState<SessionKickReason>(null);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [upgradeAfterAuth, setUpgradeAfterAuth] = useState(false);
@@ -344,57 +355,23 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     resolve: () => void;
     reject: (err: Error) => void;
     settled: boolean;
+    callbackReceived: boolean;
     graceTimer: number | null;
   } | null>(null);
-  const lastHandledCallbackUrlRef = useRef<string | null>(null);
-  const deviceHashRef = useRef<string | null>(null);
+  const handledCallbackUrlsRef = useRef<Set<string>>(new Set());
   const localSessionIdRef = useRef<string | null>(
     typeof localStorage !== 'undefined' ? localStorage.getItem(LOCAL_SESSION_KEY) : null
   );
 
-  const resolveDeviceHash = useCallback(async (): Promise<string> => {
-    if (deviceHashRef.current) return deviceHashRef.current;
-    const hash = await getDeviceFingerprintHash();
-    deviceHashRef.current = hash;
-    return hash;
-  }, []);
-
-  const readRemoteDeviceTrials = useCallback(async (hash: string): Promise<number> => {
-    if (!isFirebaseConfigured || !db || !isDeviceOnline()) return 0;
+  useEffect(() => {
     try {
-      const snap = await getDoc(doc(db, 'device_trials', hash));
-      if (!snap.exists()) return 0;
-      const raw = snap.data().trialsUsed;
-      return typeof raw === 'number' && Number.isFinite(raw)
-        ? Math.max(0, Math.min(MAX_FREE_TRIALS, raw))
-        : 0;
+      localStorage.removeItem(LEGACY_GUEST_TRIALS_KEY);
     } catch {
-      return 0;
+      // ignore storage errors
     }
   }, []);
 
-  const writeRemoteDeviceTrials = useCallback(async (hash: string, trialsUsed: number) => {
-    if (!isFirebaseConfigured || !db || !isDeviceOnline()) return;
-    const clamped = Math.max(0, Math.min(MAX_FREE_TRIALS, trialsUsed));
-    try {
-      await setDoc(
-        doc(db, 'device_trials', hash),
-        {
-          deviceHash: hash,
-          trialsUsed: clamped,
-          maxTrials: MAX_FREE_TRIALS,
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
-    } catch {
-      // ignore if offline or blocked by rules
-    }
-  }, []);
-
-  const guestTrialsRemaining = Math.max(0, MAX_FREE_TRIALS - guestTrialsUsed);
-
-  const openAuthModal = useCallback((promptUpgradeAfter = true) => {
+  const openAuthModal = useCallback((promptUpgradeAfter = false) => {
     setUpgradeAfterAuth(promptUpgradeAfter);
     setShowAuthModal(true);
   }, []);
@@ -411,8 +388,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (pending <= 0) return;
 
     try {
-      await updateDoc(doc(db, 'users', targetUid), {
-        freeUsesRemaining: increment(-pending),
+      const ref = doc(db, 'users', targetUid);
+      const snap = await getDoc(ref);
+      const data = snap.exists() ? snap.data() : {};
+      const current = normalizeTrialCounts(data.trialsUsed, data.freeUsesRemaining);
+      const nextUsed = Math.min(MAX_FREE_TRIALS, current.trialsUsed + pending);
+      const nextRemaining = Math.max(0, MAX_FREE_TRIALS - nextUsed);
+      await updateDoc(ref, {
+        trialsUsed: nextUsed,
+        freeUsesRemaining: nextRemaining,
       });
       clearPendingTrialSync();
     } catch {
@@ -436,42 +420,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [flushPendingTrialSync]);
 
-  useEffect(() => {
-    if (!isFirebaseConfigured || !db) return;
-    let active = true;
-    let unsubDevice: (() => void) | null = null;
-
-    void resolveDeviceHash()
-      .then((hash) => {
-        if (!active || !db) return;
-        const devRef = doc(db, 'device_trials', hash);
-        unsubDevice = onSnapshot(
-          devRef,
-          (snap) => {
-            if (!snap.exists()) return;
-            const raw = snap.data().trialsUsed;
-            const remoteUsed =
-              typeof raw === 'number' && Number.isFinite(raw)
-                ? Math.max(0, Math.min(MAX_FREE_TRIALS, raw))
-                : 0;
-            const localUsed = readGuestTrialsUsed();
-            const merged = Math.max(localUsed, remoteUsed);
-            if (merged !== localUsed) {
-              writeGuestTrialsUsed(merged);
-            }
-            setGuestTrialsUsed(merged);
-          },
-          () => undefined
-        );
-      })
-      .catch(() => undefined);
-
-    return () => {
-      active = false;
-      if (unsubDevice) unsubDevice();
-    };
-  }, [resolveDeviceHash]);
-
   const upsertFirestoreUserOnLogin = useCallback(
     async (fbUser: User, explicitName?: string): Promise<SaasUserProfile | null> => {
       if (!db) return null;
@@ -482,19 +430,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       writingSessionRef.current = true;
       try {
         const ref = doc(db, 'users', fbUser.uid);
-        const deviceHash = await resolveDeviceHash().catch(() => null);
-        const [snap, remoteDeviceUsed] = await Promise.all([
-          getDoc(ref),
-          deviceHash ? readRemoteDeviceTrials(deviceHash) : Promise.resolve(0),
-        ]);
+        const snap = await getDoc(ref);
         const now = Date.now();
         const fullName = explicitName?.trim() || '';
         const resolvedPhotoURL = fbUser.photoURL || null;
-        const localGuestUsed = readGuestTrialsUsed();
-        const usedOnDevice = Math.max(localGuestUsed, remoteDeviceUsed);
 
         if (!snap.exists()) {
-          const initialFreeUses = Math.max(0, MAX_FREE_TRIALS - usedOnDevice);
           const fresh: SaasUserProfile = {
             uid: fbUser.uid,
             email: fbUser.email || '',
@@ -505,20 +446,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               'Gear95 User',
             photoURL: resolvedPhotoURL,
             deviceSessionId: newSessionId,
-            freeUsesRemaining: initialFreeUses,
+            trialsUsed: 0,
+            freeUsesRemaining: MAX_FREE_TRIALS,
             subscriptionExpiry: null,
             isBlocked: false,
             createdAt: now,
             lastLoginAt: now,
           };
           await setDoc(ref, fresh, { merge: true });
-          if (deviceHash && usedOnDevice > 0) {
-            void writeRemoteDeviceTrials(deviceHash, usedOnDevice);
-          }
-          if (localGuestUsed > 0) {
-            writeGuestTrialsUsed(0);
-          }
-          setGuestTrialsUsed(usedOnDevice);
           return fresh;
         } else {
           const existing = snap.data();
@@ -530,15 +465,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             'Gear95 User';
           const resolvedExistingPhoto =
             fbUser.photoURL || (existing.photoURL as string) || null;
-          const existingRemaining =
-            typeof existing.freeUsesRemaining === 'number'
-              ? existing.freeUsesRemaining
-              : MAX_FREE_TRIALS;
-          const maxAllowedOnDevice = Math.max(0, MAX_FREE_TRIALS - usedOnDevice);
-          const syncedRemaining =
-            usedOnDevice > 0
-              ? Math.min(Math.max(0, existingRemaining - localGuestUsed), maxAllowedOnDevice)
-              : existingRemaining;
+          const counts = normalizeTrialCounts(
+            existing.trialsUsed,
+            existing.freeUsesRemaining
+          );
 
           await setDoc(
             ref,
@@ -547,21 +477,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               displayName: resolvedDisplayName,
               photoURL: resolvedExistingPhoto,
               deviceSessionId: newSessionId,
+              trialsUsed: counts.trialsUsed,
+              freeUsesRemaining: counts.freeUsesRemaining,
               lastLoginAt: now,
-              ...(syncedRemaining !== existingRemaining
-                ? { freeUsesRemaining: syncedRemaining }
-                : {}),
             },
             { merge: true }
           );
-
-          if (localGuestUsed > 0) {
-            writeGuestTrialsUsed(0);
-          }
-          if (deviceHash && usedOnDevice > 0) {
-            void writeRemoteDeviceTrials(deviceHash, usedOnDevice);
-          }
-          setGuestTrialsUsed(usedOnDevice);
 
           return {
             uid: fbUser.uid,
@@ -569,7 +490,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             displayName: resolvedDisplayName,
             photoURL: resolvedExistingPhoto,
             deviceSessionId: newSessionId,
-            freeUsesRemaining: syncedRemaining,
+            trialsUsed: counts.trialsUsed,
+            freeUsesRemaining: counts.freeUsesRemaining,
             subscriptionExpiry: toMillis(existing.subscriptionExpiry),
             isBlocked: Boolean(existing.isBlocked),
             createdAt: toMillis(existing.createdAt) || now,
@@ -580,7 +502,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         writingSessionRef.current = false;
       }
     },
-    [resolveDeviceHash, readRemoteDeviceTrials, writeRemoteDeviceTrials]
+    []
   );
 
   const completeLoginWithUser = useCallback(
@@ -831,8 +753,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           const data = snap.data();
           const pendingTrials = readPendingTrialSync(fbUser.uid);
-          const rawRemaining =
-            typeof data.freeUsesRemaining === 'number' ? data.freeUsesRemaining : 2;
+          const baseCounts = normalizeTrialCounts(
+            data.trialsUsed,
+            data.freeUsesRemaining
+          );
+          const trialsUsed = Math.min(MAX_FREE_TRIALS, baseCounts.trialsUsed + pendingTrials);
+          const freeUsesRemaining = Math.max(0, MAX_FREE_TRIALS - trialsUsed);
           const parsed: SaasUserProfile = {
             uid: fbUser.uid,
             email: (data.email as string) || fbUser.email || '',
@@ -840,7 +766,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               (data.displayName as string) || fbUser.displayName || 'Gear95 User',
             photoURL: (data.photoURL as string) || fbUser.photoURL || null,
             deviceSessionId: (data.deviceSessionId as string) || '',
-            freeUsesRemaining: Math.max(0, rawRemaining - pendingTrials),
+            trialsUsed,
+            freeUsesRemaining,
             subscriptionExpiry: toMillis(data.subscriptionExpiry),
             isBlocked: Boolean(data.isBlocked),
             createdAt: toMillis(data.createdAt) || Date.now(),
@@ -908,7 +835,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     localSessionIdRef.current = newSessionId;
     localStorage.setItem(LOCAL_SESSION_KEY, newSessionId);
 
-    const usedAsGuest = readGuestTrialsUsed();
     let target = users.find((u) => u.email.toLowerCase() === cleanEmail);
     const now = Date.now();
     if (!target) {
@@ -918,7 +844,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         displayName: displayName.trim() || cleanEmail.split('@')[0],
         photoURL: null,
         deviceSessionId: newSessionId,
-        freeUsesRemaining: Math.max(0, MAX_FREE_TRIALS - usedAsGuest),
+        trialsUsed: 0,
+        freeUsesRemaining: MAX_FREE_TRIALS,
         subscriptionExpiry: null,
         isBlocked: false,
         createdAt: now,
@@ -932,17 +859,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       target = {
         ...target,
         displayName: displayName || target.displayName,
-        freeUsesRemaining: Math.max(0, target.freeUsesRemaining - usedAsGuest),
         deviceSessionId: newSessionId,
         lastLoginAt: now,
       };
       writeDemoUsers(users.map((u) => (u.uid === target!.uid ? target! : u)));
     }
 
-    if (usedAsGuest > 0) {
-      writeGuestTrialsUsed(0);
-      setGuestTrialsUsed(0);
-    }
     localStorage.setItem(DEMO_CURRENT_UID_KEY, target.uid);
     setEmailVerified(true);
     setUser(target);
@@ -969,18 +891,28 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!rawUrl || !rawUrl.toLowerCase().startsWith(NATIVE_AUTH_CALLBACK_PREFIX)) {
         return;
       }
-      if (lastHandledCallbackUrlRef.current === rawUrl) {
+      if (handledCallbackUrlsRef.current.has(rawUrl)) {
         return;
       }
-      lastHandledCallbackUrlRef.current = rawUrl;
+      try {
+        if (localStorage.getItem(LAST_OAUTH_CALLBACK_KEY) === rawUrl) {
+          handledCallbackUrlsRef.current.add(rawUrl);
+          return;
+        }
+        localStorage.setItem(LAST_OAUTH_CALLBACK_KEY, rawUrl);
+      } catch {
+        // ignore storage failures
+      }
+      handledCallbackUrlsRef.current.add(rawUrl);
 
       const activePending = pendingNativeOAuthRef.current;
-      if (activePending && activePending.graceTimer !== null) {
-        window.clearTimeout(activePending.graceTimer);
-        activePending.graceTimer = null;
+      if (activePending) {
+        activePending.callbackReceived = true;
+        if (activePending.graceTimer !== null) {
+          window.clearTimeout(activePending.graceTimer);
+          activePending.graceTimer = null;
+        }
       }
-
-      await Browser.close().catch(() => undefined);
 
       let idToken = '';
       let accessToken = '';
@@ -997,11 +929,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           authError = hashParams.get('error') || '';
         }
       } catch {
+        await Browser.close().catch(() => undefined);
         settlePendingNativeOAuth(new Error('Invalid Google authentication callback URL.'));
         return;
       }
 
       if (authError) {
+        await Browser.close().catch(() => undefined);
         const err =
           authError === 'USER_CANCELLED'
             ? new Error('Google Sign-In was cancelled.')
@@ -1011,6 +945,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (!idToken && !accessToken) {
+        await Browser.close().catch(() => undefined);
         settlePendingNativeOAuth(
           new Error('Google Sign-In did not return an authentication token. Please try again.')
         );
@@ -1018,9 +953,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (!isFirebaseConfigured || !auth) {
+        await Browser.close().catch(() => undefined);
         settlePendingNativeOAuth(new Error('Firebase Authentication is not configured.'));
         return;
       }
+
+      setCompletingGoogleAuth(true);
+      await Browser.close().catch(() => undefined);
 
       const finishCredentialSignIn = async () => {
         const credential = GoogleAuthProvider.credential(idToken || null, accessToken || null);
@@ -1037,17 +976,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } catch (err) {
         settlePendingNativeOAuth(formatAuthError(err));
+      } finally {
+        setCompletingGoogleAuth(false);
       }
     },
     [completeLoginWithUser, runTrackedAuthAction, settlePendingNativeOAuth]
   );
 
-  // Native deep link & Chrome Custom Tabs / Safari listener for gear95://auth-callback
+  // Native deep link, cold-start launchUrl & appStateChange resume listener
   useEffect(() => {
     if (!isNativeApp()) return;
     let mounted = true;
     let urlListener: { remove: () => Promise<void> } | null = null;
+    let appStateListener: { remove: () => Promise<void> } | null = null;
     let browserListener: { remove: () => Promise<void> } | null = null;
+
+    const checkLaunchUrl = () => {
+      CapApp.getLaunchUrl()
+        .then((launch) => {
+          if (mounted && launch?.url) {
+            void handleNativeAuthCallback(launch.url);
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    checkLaunchUrl();
 
     CapApp.addListener('appUrlOpen', ({ url }) => {
       if (mounted && url) {
@@ -1058,28 +1012,39 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       else void handle.remove();
     });
 
+    CapApp.addListener('appStateChange', ({ isActive }) => {
+      if (mounted && isActive) {
+        checkLaunchUrl();
+      }
+    }).then((handle) => {
+      if (mounted) appStateListener = handle;
+      else void handle.remove();
+    });
+
     Browser.addListener('browserFinished', () => {
+      checkLaunchUrl();
       const pending = pendingNativeOAuthRef.current;
-      if (!pending || pending.settled || pending.graceTimer !== null) return;
+      if (!pending || pending.settled || pending.callbackReceived || pending.graceTimer !== null) {
+        return;
+      }
       pending.graceTimer = window.setTimeout(() => {
-        settlePendingNativeOAuth(new Error('Google Sign-In was cancelled before completing.'));
-      }, 1500);
+        checkLaunchUrl();
+        window.setTimeout(() => {
+          const latest = pendingNativeOAuthRef.current;
+          if (latest && !latest.settled && !latest.callbackReceived) {
+            settlePendingNativeOAuth(new Error('Google Sign-In was cancelled before completing.'));
+          }
+        }, 150);
+      }, 2500);
     }).then((handle) => {
       if (mounted) browserListener = handle;
       else void handle.remove();
     });
 
-    CapApp.getLaunchUrl()
-      .then((launch) => {
-        if (mounted && launch?.url) {
-          void handleNativeAuthCallback(launch.url);
-        }
-      })
-      .catch(() => undefined);
-
     return () => {
       mounted = false;
       void urlListener?.remove();
+      void appStateListener?.remove();
       void browserListener?.remove();
     };
   }, [handleNativeAuthCallback, settlePendingNativeOAuth]);
@@ -1113,13 +1078,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (pendingNativeOAuthRef.current && !pendingNativeOAuthRef.current.settled) {
             settlePendingNativeOAuth(new Error('Replaced by a new Google Sign-In request.'));
           }
-          lastHandledCallbackUrlRef.current = null;
 
           const waitForNativeCallback = new Promise<void>((resolve, reject) => {
             pendingNativeOAuthRef.current = {
               resolve,
               reject,
               settled: false,
+              callbackReceived: false,
               graceTimer: null,
             };
           });
@@ -1279,36 +1244,31 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setEmailVerified(false);
   };
 
-  const consumeTrialOrRequirePro = async (): Promise<boolean> => {
-    const deviceHash = await resolveDeviceHash().catch(() => null);
-
-    // Guest Mode (not logged in): enforce tamper-proof device fingerprint + localStorage (max 2 trials)
+  const requireAuthForAction = useCallback((): boolean => {
     if (!user) {
-      const localUsed = readGuestTrialsUsed();
-      const remoteUsed = deviceHash ? await readRemoteDeviceTrials(deviceHash) : 0;
-      const effectiveUsed = Math.max(localUsed, remoteUsed);
-
-      if (effectiveUsed < MAX_FREE_TRIALS) {
-        const nextUsed = effectiveUsed + 1;
-        writeGuestTrialsUsed(nextUsed);
-        setGuestTrialsUsed(nextUsed);
-        if (deviceHash) {
-          void writeRemoteDeviceTrials(deviceHash, nextUsed);
-        }
-        return true;
-      }
-      // Sync local counter so UI matches Firestore lock even in Incognito/cleared history
-      writeGuestTrialsUsed(MAX_FREE_TRIALS);
-      setGuestTrialsUsed(MAX_FREE_TRIALS);
-      // 3rd attempt -> open AuthModal, then Razorpay Pro modal upon authentication
-      setUpgradeAfterAuth(true);
+      setUpgradeAfterAuth(false);
       setShowAuthModal(true);
       return false;
     }
 
     if (user.isBlocked) {
       setSessionKickedReason('blocked');
-      await signOutUser();
+      void signOutUser();
+      return false;
+    }
+
+    if (!emailVerified) {
+      setUpgradeAfterAuth(user.freeUsesRemaining <= 0);
+      setShowAuthModal(true);
+      return false;
+    }
+
+    return true;
+  }, [user, emailVerified]);
+
+  const consumeTrialOrRequirePro = async (): Promise<boolean> => {
+    // Require logged-in & verified account before any trial or edit/convert/scan/export action
+    if (!requireAuthForAction() || !user) {
       return false;
     }
 
@@ -1317,23 +1277,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return true;
     }
 
-    // Require email verification before consuming cloud account trials
-    if (!emailVerified) {
-      setUpgradeAfterAuth(user.freeUsesRemaining <= 0);
-      setShowAuthModal(true);
-      return false;
-    }
+    const currentCounts = normalizeTrialCounts(user.trialsUsed, user.freeUsesRemaining);
 
-    // Enforce device fingerprint cap even across multiple accounts on the same physical device
-    const remoteUsed = deviceHash ? await readRemoteDeviceTrials(deviceHash) : 0;
-    const deviceCapRemaining = Math.max(0, MAX_FREE_TRIALS - remoteUsed);
-    const effectiveRemaining = Math.min(user.freeUsesRemaining, deviceCapRemaining);
-
-    // Check remaining free trials (starts at 2)
-    if (effectiveRemaining > 0) {
-      const nextRemaining = Math.max(0, effectiveRemaining - 1);
+    // 2 free logged-in trials tracked on users/{uid}.trialsUsed (max 2)
+    if (currentCounts.trialsUsed < MAX_FREE_TRIALS) {
+      const nextUsed = currentCounts.trialsUsed + 1;
+      const nextRemaining = Math.max(0, MAX_FREE_TRIALS - nextUsed);
       const updatedUser: SaasUserProfile = {
         ...user,
+        trialsUsed: nextUsed,
         freeUsesRemaining: nextRemaining,
       };
       setUser(updatedUser);
@@ -1341,19 +1293,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         writeCachedAuth(updatedUser, true);
       }
 
-      const nextDeviceUsed = Math.min(
-        MAX_FREE_TRIALS,
-        Math.max(remoteUsed + 1, MAX_FREE_TRIALS - nextRemaining)
-      );
-      setGuestTrialsUsed(nextDeviceUsed);
-
       if (isFirebaseConfigured && db) {
-        if (deviceHash) {
-          void writeRemoteDeviceTrials(deviceHash, nextDeviceUsed);
-        }
         if (isDeviceOnline()) {
           try {
             await updateDoc(doc(db, 'users', user.uid), {
+              trialsUsed: nextUsed,
               freeUsesRemaining: nextRemaining,
             });
           } catch {
@@ -1366,18 +1310,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       } else {
         const users = readDemoUsers().map((u) =>
-          u.uid === user.uid ? { ...u, freeUsesRemaining: nextRemaining } : u
+          u.uid === user.uid
+            ? { ...u, trialsUsed: nextUsed, freeUsesRemaining: nextRemaining }
+            : u
         );
         writeDemoUsers(users);
       }
       return true;
     }
 
-    // Sync user state if device limit was reached externally
-    if (user.freeUsesRemaining !== 0) {
-      setUser({ ...user, freeUsesRemaining: 0 });
-    }
-    // Out of trials and not Pro -> open ₹19/Year Razorpay paywall
+    // After 2 logged-in trials are used, open ₹19/Year Razorpay Pro modal on 3rd action
     setShowUpgradeModal(true);
     return false;
   };
@@ -1456,14 +1398,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const unsubUsers = onSnapshot(uq, (snap) => {
         const list: SaasUserProfile[] = snap.docs.map((d) => {
           const data = d.data();
+          const counts = normalizeTrialCounts(data.trialsUsed, data.freeUsesRemaining);
           return {
             uid: d.id,
             email: (data.email as string) || '',
             displayName: (data.displayName as string) || 'Gear95 User',
             photoURL: (data.photoURL as string) || null,
             deviceSessionId: (data.deviceSessionId as string) || '',
-            freeUsesRemaining:
-              typeof data.freeUsesRemaining === 'number' ? data.freeUsesRemaining : 2,
+            trialsUsed: counts.trialsUsed,
+            freeUsesRemaining: counts.freeUsesRemaining,
             subscriptionExpiry: toMillis(data.subscriptionExpiry),
             isBlocked: Boolean(data.isBlocked),
             createdAt: toMillis(data.createdAt) || Date.now(),
@@ -1539,8 +1482,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isOnline,
         isProActive,
         isDemoMode: !isFirebaseConfigured,
-        guestTrialsUsed,
-        guestTrialsRemaining,
+        completingGoogleAuth,
         sessionKickedReason,
         clearSessionKickedReason: () => setSessionKickedReason(null),
         showAuthModal,
@@ -1557,6 +1499,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         resendVerificationEmail,
         refreshEmailVerification,
         signOutUser,
+        requireAuthForAction,
         consumeTrialOrRequirePro,
         activateProSubscription,
         subscribeAdminData,

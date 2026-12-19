@@ -27,7 +27,7 @@ interface OcrToolViewProps {
 type OcrLang = 'eng' | 'hin' | 'eng+hin';
 
 export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor }) => {
-  const { consumeTrialOrRequirePro } = useAuth();
+  const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [language, setLanguage] = useState<OcrLang>('eng');
   const [running, setRunning] = useState(false);
@@ -41,6 +41,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
   const handleCaptureCamera = async () => {
     hapticTap('medium');
     setErrorMsg(null);
+    if (!requireAuthForAction()) return;
     if (!isNativeApp()) {
       fileInputRef.current?.click();
       return;
@@ -66,6 +67,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
   };
 
   const handleFileUpload = async (file: File) => {
+    if (!requireAuthForAction()) return;
     setErrorMsg(null);
     setExtractedText('');
 
@@ -130,6 +132,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
   const handleSaveTxt = async () => {
     if (!extractedText) return;
     hapticTap('medium');
+    if (!requireAuthForAction()) return;
     const blob = new Blob([extractedText], { type: 'text/plain;charset=utf-8' });
     await downloadBytes(blob, `Gear95-OCR-${Date.now()}.txt`, 'text/plain', 'converted');
   };
@@ -137,6 +140,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
   const handleCreatePdf = async () => {
     if (!extractedText) return;
     hapticTap('medium');
+    if (!requireAuthForAction()) return;
     const bytes = await htmlOrTextToPdf(extractedText, false);
     onOpenInEditor(bytes, `Gear95-OCR-${Date.now()}.pdf`);
   };
@@ -194,7 +198,10 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
 
           <button
             type="button"
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              if (!requireAuthForAction()) return;
+              fileInputRef.current?.click();
+            }}
             className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm font-bold text-slate-800 hover:border-blue-300 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
           >
             <ImagePlus className="h-4 w-4 text-[#2563EB] dark:text-blue-400" />

@@ -109,7 +109,7 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
   onBack,
   onOpenInEditor,
 }) => {
-  const { consumeTrialOrRequirePro } = useAuth();
+  const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
   const [pages, setPages] = useState<ScannedPage[]>([]);
   const [defaultFilter, setDefaultFilter] = useState<ScanFilter>('enhance');
   const [busy, setBusy] = useState(false);
@@ -133,6 +133,7 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
   const captureWithCamera = async (source: 'camera' | 'photos') => {
     hapticTap('medium');
     setErrorMsg(null);
+    if (!requireAuthForAction()) return;
 
     if (!isNativeApp()) {
       fallbackInputRef.current?.click();
@@ -163,6 +164,7 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
   };
 
   const handleFallbackFiles = async (fileList: FileList) => {
+    if (!requireAuthForAction()) return;
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -262,6 +264,7 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
   const handleOpenInEditor = async () => {
     if (pages.length === 0) return;
     hapticTap('medium');
+    if (!requireAuthForAction()) return;
     setBusy(true);
     try {
       const bytes = await buildPdfBytes();

@@ -78,10 +78,12 @@ export function App() {
     user,
     loading: authLoading,
     emailVerified,
+    completingGoogleAuth,
     sessionKickedReason,
     clearSessionKickedReason,
     showUpgradeModal,
     setShowUpgradeModal,
+    requireAuthForAction,
   } = useAuth();
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -255,6 +257,7 @@ export function App() {
     initialTab: EditorTab = 'edit',
     initialMode: EditorToolMode = 'edit-text'
   ) => {
+    if (!requireAuthForAction()) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
     setRoute({
       view: 'editor',
@@ -266,6 +269,7 @@ export function App() {
   };
 
   const openBytesInEditor = (bytes: Uint8Array, fileName: string) => {
+    if (!requireAuthForAction()) return;
     setRoute({
       view: 'editor',
       pdfBytes: bytes,
@@ -279,6 +283,7 @@ export function App() {
     initialTab: EditorTab = 'edit',
     initialMode: EditorToolMode = 'edit-text'
   ) => {
+    if (!requireAuthForAction()) return;
     const bytes = await createSamplePdf();
     setRoute({
       view: 'editor',
@@ -615,10 +620,14 @@ export function App() {
                     onDrop={(e) => {
                       e.preventDefault();
                       setPickerDragging(false);
+                      if (!requireAuthForAction()) return;
                       const f = e.dataTransfer.files?.[0];
                       if (f) openFileInEditor(f, route.initialTab, route.initialMode);
                     }}
-                    onClick={() => pickerInputRef.current?.click()}
+                    onClick={() => {
+                      if (!requireAuthForAction()) return;
+                      pickerInputRef.current?.click();
+                    }}
                     className={`mt-8 cursor-pointer rounded-3xl border-2 border-dashed p-12 text-center transition-all ${
                       pickerDragging
                         ? 'border-[#2563EB] bg-blue-50 dark:bg-blue-950/40'
@@ -746,6 +755,20 @@ export function App() {
       )}
 
       <AuthModal />
+
+      {completingGoogleAuth && (
+        <div className="fixed inset-0 z-[120] flex flex-col items-center justify-center bg-slate-950/75 p-6 text-center backdrop-blur-sm">
+          <div className="w-full max-w-xs rounded-2xl border border-slate-200/80 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <Loader2 className="mx-auto h-9 w-9 animate-spin text-[#2563EB]" />
+            <p className="mt-3 text-base font-bold text-slate-900 dark:text-white">
+              Completing Google Sign-In...
+            </p>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Setting up your Gear95 account and free trials.
+            </p>
+          </div>
+        </div>
+      )}
 
       {showUpgradeModal && <UpgradeProModal onClose={() => setShowUpgradeModal(false)} />}
 

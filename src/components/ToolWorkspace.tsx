@@ -204,7 +204,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   onBack,
   onOpenInEditor,
 }) => {
-  const { consumeTrialOrRequirePro } = useAuth();
+  const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
   const [files, setFiles] = useState<LoadedFileItem[]>([]);
   const [dragging, setDragging] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -290,6 +290,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     isVisualPageTool;
 
   const loadFiles = async (incoming: FileList | File[]) => {
+    if (!requireAuthForAction()) return;
     setErrorMsg(null);
     setStatusMsg(null);
     const list = Array.from(incoming);
@@ -342,6 +343,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   };
 
   const handleLoadSamplePdf = async () => {
+    if (!requireAuthForAction()) return;
     setErrorMsg(null);
     const sampleBytes = await createSamplePdf();
     const file = new File([sampleBytes.slice()], 'gear95-sample.pdf', {
@@ -648,7 +650,10 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => fileInputRef.current?.click()}
+                onClick={() => {
+                  if (!requireAuthForAction()) return;
+                  fileInputRef.current?.click();
+                }}
                 className="text-xs font-semibold text-blue-600 hover:underline dark:text-blue-400"
               >
                 Or load .html / .txt file
@@ -688,7 +693,10 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
               setDragging(false);
               if (e.dataTransfer.files) loadFiles(e.dataTransfer.files);
             }}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              if (!requireAuthForAction()) return;
+              fileInputRef.current?.click();
+            }}
             className={`cursor-pointer rounded-2xl border-2 border-dashed p-8 text-center transition-all ${
               dragging
                 ? 'border-[#2563EB] bg-blue-50/70 dark:bg-blue-950/30'

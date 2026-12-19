@@ -46,7 +46,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     user,
     emailVerified,
     isProActive,
-    guestTrialsRemaining,
     openAuthModal,
     setShowUpgradeModal,
     signOutUser,
@@ -500,14 +499,14 @@ export const Navbar: React.FC<NavbarProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => openAuthModal(true)}
-              title={`${guestTrialsRemaining} Free Guest Trials Left — Sign In or Upgrade to Pro ₹19 / Year`}
+              onClick={() => openAuthModal(false)}
+              title="Sign In or Create Account for 2 Free PDF Trials • Pro ₹19 / Year"
               className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] transition-colors hover:bg-blue-100 dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60"
             >
               <Crown className="h-3.5 w-3.5 text-amber-500" />
               <span>Sign In / Pro ₹19</span>
               <span className="hidden rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] text-slate-700 sm:inline dark:bg-slate-900 dark:text-slate-200">
-                {guestTrialsRemaining} Free
+                2 Free Trials
               </span>
             </button>
           )}
@@ -617,7 +616,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   type="button"
                   onClick={() => {
                     setMobileOpen(false);
-                    openAuthModal(true);
+                    openAuthModal(false);
                   }}
                   className="flex w-full items-center justify-between rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs font-bold text-[#2563EB] dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300"
                 >
@@ -626,7 +625,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <span>Sign In / Pro ₹19</span>
                   </span>
                   <span className="rounded-full bg-white px-2 py-0.5 text-[10px] text-slate-700 dark:bg-slate-900 dark:text-slate-200">
-                    {guestTrialsRemaining} Free Left
+                    2 Free Trials
                   </span>
                 </button>
               )}

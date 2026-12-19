@@ -33,7 +33,7 @@ export const AuthModal: React.FC = () => {
     isProActive,
     isDemoMode,
     isOnline,
-    guestTrialsRemaining,
+    completingGoogleAuth,
     showAuthModal,
     setShowAuthModal,
     upgradeAfterAuth,
@@ -306,11 +306,7 @@ export const AuthModal: React.FC = () => {
               <BrandLogo size="md" />
               <span className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-400">
                 <Sparkles className="h-3 w-3" />
-                <span>
-                  {guestTrialsRemaining <= 0
-                    ? '2 Free Trials Used • Sign In for ₹19 / Year Pro'
-                    : `${guestTrialsRemaining} Free Guest Trials Left • Pro ₹19 / Year`}
-                </span>
+                <span>2 Free PDF Trials After Sign-In • Pro ₹19 / Year</span>
               </span>
               <h2 className="font-display mt-2.5 text-xl font-extrabold text-slate-900 dark:text-white">
                 {mode === 'signin'
@@ -322,9 +318,9 @@ export const AuthModal: React.FC = () => {
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {mode === 'reset'
                   ? 'Enter your email and we will send a password reset link'
-                  : guestTrialsRemaining <= 0
-                    ? 'Sign in or create an account to continue to Gear95 Pro (₹19 / Year)'
-                    : 'Save your account & unlock unlimited PDF tools for ₹19 / Year'}
+                  : completingGoogleAuth
+                    ? 'Completing Google Sign-In...'
+                    : 'Sign in or create an account to edit, convert, scan & export PDFs'}
               </p>
             </div>
 

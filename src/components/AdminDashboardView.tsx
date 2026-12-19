@@ -255,7 +255,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           )}
                         </td>
                         <td className="px-5 py-3.5 font-bold">
-                          {u.freeUsesRemaining} / 2
+                          {u.freeUsesRemaining} / 2 ({u.trialsUsed} used)
                         </td>
                         <td className="px-5 py-3.5 text-slate-500 dark:text-slate-400">
                           {new Date(u.lastLoginAt).toLocaleString()}

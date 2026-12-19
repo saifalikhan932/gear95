@@ -21,6 +21,7 @@ import { AdSlot } from './AdSlot';
 import { SeoSections } from './SeoSections';
 import { RecentFilesPanel } from './RecentFilesPanel';
 import { APP_DOWNLOADS, getDownloadAnchorProps, type DownloadPlatformId } from '../config/downloads';
+import { useAuth } from '../contexts/AuthContext';
 import { getFavoriteToolIds, toggleFavoriteToolId } from '../utils/favorites';
 import { hapticTap } from '../utils/haptics';
 
@@ -45,6 +46,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   mobileTab = 'home',
   onGoToToolsTab,
 }) => {
+  const { requireAuthForAction } = useAuth();
   const [dragging, setDragging] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'all' | ToolCategory>('all');
@@ -54,6 +56,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     setDragging(false);
+    if (!requireAuthForAction()) return;
     const file = e.dataTransfer.files?.[0];
     if (file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) {
       onOpenPdfInEditor(file);
@@ -126,11 +129,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             }}
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
-            onClick={() => fileInputRef.current?.click()}
+            onClick={() => {
+              if (!requireAuthForAction()) return;
+              fileInputRef.current?.click();
+            }}
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') fileInputRef.current?.click();
+              if (e.key === 'Enter' || e.key === ' ') {
+                if (!requireAuthForAction()) return;
+                fileInputRef.current?.click();
+              }
             }}
             className={`group mx-auto mt-8 max-w-2xl cursor-pointer rounded-3xl border-2 border-dashed p-8 transition-all sm:p-10 ${
               dragging
@@ -163,7 +172,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-500 dark:text-slate-400">
             <button
               type="button"
-              onClick={onTrySamplePdf}
+              onClick={() => {
+                if (!requireAuthForAction()) return;
+                onTrySamplePdf();
+              }}
               className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 font-semibold text-blue-600 shadow-xs transition-colors hover:border-blue-300 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400 dark:hover:bg-slate-700"
             >
               <Wand2 className="h-3.5 w-3.5" />
@@ -180,7 +192,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </button>
             )}
             <span className="hidden sm:inline">•</span>
-            <span>No account required</span>
+            <span>Sign in for 2 free PDF trials</span>
             <span>•</span>
             <span>Zero file size limits</span>
           </div>

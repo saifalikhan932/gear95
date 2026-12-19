@@ -33,6 +33,7 @@ function buildCallbackUrl(params: {
   if (params.idToken) qs.set('idToken', params.idToken);
   if (params.accessToken) qs.set('accessToken', params.accessToken);
   if (params.error) qs.set('error', params.error);
+  qs.set('ts', String(Date.now()));
   const query = qs.toString();
   return query ? `${CALLBACK_SCHEME}?${query}` : CALLBACK_SCHEME;
 }
