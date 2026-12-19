@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { useAuth } from '../contexts/AuthContext';
-import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
+import { STUDENT_ID_TOOLS, TOOL_CATEGORIES, TOOLS } from '../data/tools';
 import type { ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { APP_DOWNLOADS, getDownloadAnchorProps, type DownloadPlatformId } from '../config/downloads';
@@ -292,8 +292,35 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'all' && (
-              <div className="fixed inset-x-4 top-[68px] mx-auto max-w-6xl rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-5">
+              <div className="fixed inset-x-4 top-[68px] mx-auto max-h-[82vh] max-w-7xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
+                  <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 dark:border-blue-900/60 dark:bg-blue-950/30">
+                    <h4 className="mb-2.5 border-b border-blue-200/80 pb-1.5 text-xs font-extrabold uppercase tracking-wider text-[#2563EB] dark:border-blue-800 dark:text-blue-400">
+                      STUDENT &amp; ID TOOLS
+                    </h4>
+                    <div className="space-y-1.5">
+                      {STUDENT_ID_TOOLS.map((tool) => (
+                        <button
+                          key={`student-${tool.id}`}
+                          type="button"
+                          onClick={() => handlePick(tool.id)}
+                          className="flex w-full items-start gap-2.5 rounded-lg bg-white/80 px-2.5 py-2 text-left text-sm font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-blue-100/70 hover:text-[#2563EB] dark:bg-slate-900/70 dark:text-slate-100 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+                        >
+                          <span className={`mt-0.5 shrink-0 ${tool.accentText}`}>
+                            <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-xs font-bold leading-snug">{tool.name}</span>
+                            {tool.badge && (
+                              <span className="mt-0.5 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#2563EB] dark:bg-blue-950 dark:text-blue-300">
+                                {tool.badge}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   {TOOL_CATEGORIES.map((cat) => (
                     <div key={cat.id}>
                       <h4 className="mb-2.5 border-b border-slate-100 pb-1.5 text-xs font-bold uppercase tracking-wider text-blue-600 dark:border-slate-800 dark:text-blue-400">
@@ -553,10 +580,11 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => setMobileOpen(!mobileOpen)}
-              aria-label="Toggle Menu"
-              className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 text-slate-700 md:hidden dark:border-slate-700 dark:text-slate-200"
+              aria-label="All Tools Menu"
+              className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-slate-200 px-2.5 text-slate-700 md:hidden dark:border-slate-700 dark:text-slate-200"
             >
               {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              <span className="hidden text-xs font-bold min-[430px]:inline">All Tools</span>
             </button>
           )}
         </div>
@@ -566,6 +594,26 @@ export const Navbar: React.FC<NavbarProps> = ({
       {!isNative && mobileOpen && (
         <div className="max-h-[75vh] overflow-y-auto border-t border-slate-200 bg-white px-4 py-4 md:hidden dark:border-slate-800 dark:bg-slate-900">
           <div className="space-y-4">
+            <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 dark:border-blue-900/60 dark:bg-blue-950/30">
+              <div className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#2563EB] dark:text-blue-400">
+                STUDENT &amp; ID TOOLS
+              </div>
+              <div className="grid grid-cols-1 gap-1.5 min-[400px]:grid-cols-2">
+                {STUDENT_ID_TOOLS.map((tool) => (
+                  <button
+                    key={`mobile-student-${tool.id}`}
+                    type="button"
+                    onClick={() => handlePick(tool.id)}
+                    className="flex items-center gap-2 rounded-lg border border-blue-100 bg-white px-2.5 py-2 text-left text-xs font-bold text-slate-800 shadow-2xs hover:bg-blue-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <span className={`shrink-0 ${tool.accentText}`}>
+                      <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{tool.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
             {TOOL_CATEGORIES.map((cat) => (
               <div key={cat.id}>
                 <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">

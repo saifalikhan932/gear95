@@ -413,3 +413,14 @@ export const TOOLS: ToolDefinition[] = [
 
 export const getToolById = (id: ToolId): ToolDefinition =>
   TOOLS.find((t) => t.id === id) ?? TOOLS[0];
+
+export const STUDENT_ID_TOOL_IDS: ToolId[] = [
+  'id-card-print',
+  'exam-resizer',
+  'clean-scan',
+  'pdf-to-excel',
+];
+
+export const STUDENT_ID_TOOLS: ToolDefinition[] = STUDENT_ID_TOOL_IDS.map((id) =>
+  TOOLS.find((t) => t.id === id)
+).filter((t): t is ToolDefinition => Boolean(t));

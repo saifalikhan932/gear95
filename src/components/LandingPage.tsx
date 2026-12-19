@@ -14,8 +14,8 @@ import {
   Clock,
   Star,
 } from 'lucide-react';
-import { TOOL_CATEGORIES, TOOLS, getToolById } from '../data/tools';
-import type { ToolCategory, ToolId } from '../types/pdf';
+import { STUDENT_ID_TOOLS, TOOL_CATEGORIES, TOOLS, getToolById } from '../data/tools';
+import type { ToolCategory, ToolDefinition, ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { AdSlot } from './AdSlot';
 import { SeoSections } from './SeoSections';
@@ -35,6 +35,89 @@ interface LandingPageProps {
   mobileTab?: 'home' | 'tools';
   onGoToToolsTab?: () => void;
 }
+
+interface ToolGridCardProps {
+  tool: ToolDefinition;
+  isFav: boolean;
+  featured?: boolean;
+  onSelect: (id: ToolId) => void;
+  onToggleFavorite: (e: React.MouseEvent, id: ToolId) => void;
+}
+
+const ToolGridCard: React.FC<ToolGridCardProps> = ({
+  tool,
+  isFav,
+  featured = false,
+  onSelect,
+  onToggleFavorite,
+}) => (
+  <div
+    role="button"
+    tabIndex={0}
+    onClick={() => {
+      hapticTap('light');
+      onSelect(tool.id);
+    }}
+    onKeyDown={(e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        onSelect(tool.id);
+      }
+    }}
+    className={`group relative flex cursor-pointer flex-col items-start rounded-2xl border text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-600/5 ${
+      featured
+        ? 'border-blue-200/90 bg-gradient-to-br from-white via-white to-blue-50/70 p-5 sm:p-6 dark:border-blue-900/70 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/30 dark:hover:border-blue-500'
+        : 'border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70'
+    }`}
+  >
+    <div className="absolute right-3.5 top-3.5 flex items-center gap-1.5">
+      {tool.badge && (
+        <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:bg-blue-950 dark:text-blue-300">
+          <Sparkles className="h-2.5 w-2.5" />
+          {tool.badge}
+        </span>
+      )}
+      <button
+        type="button"
+        aria-label={isFav ? `Unpin ${tool.name}` : `Pin ${tool.name} to Home`}
+        title={isFav ? 'Unpin from Home' : 'Pin to Home'}
+        onClick={(e) => onToggleFavorite(e, tool.id)}
+        className={`rounded-lg p-1.5 transition-colors ${
+          isFav
+            ? 'bg-amber-50 text-amber-500 dark:bg-amber-950/50 dark:text-amber-400'
+            : 'text-slate-300 hover:bg-slate-100 hover:text-amber-400 dark:text-slate-600 dark:hover:bg-slate-800'
+        }`}
+      >
+        <Star className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`} />
+      </button>
+    </div>
+
+    <div
+      className={`mb-4 flex items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${
+        featured ? 'h-14 w-14 shadow-xs' : 'h-12 w-12'
+      } ${tool.accentBg} ${tool.accentText}`}
+    >
+      <ToolIcon name={tool.iconName} className={featured ? 'h-7 w-7' : 'h-6 w-6'} />
+    </div>
+
+    <h3
+      className={`font-display font-bold text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400 ${
+        featured ? 'text-lg font-extrabold' : 'text-base'
+      }`}
+    >
+      {tool.name}
+    </h3>
+    <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+      {tool.shortDesc}
+    </p>
+    {featured && (
+      <span className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] dark:text-blue-400">
+        <span>Open Tool</span>
+        <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+      </span>
+    )}
+  </div>
+);
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenPdfInEditor,
@@ -77,14 +160,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const showToolsGrid = !isNative || mobileTab === 'tools';
   const quickMobileTools = TOOLS.filter((t) =>
     [
-      'id-card-print',
-      'exam-resizer',
-      'clean-scan',
-      'pdf-to-excel',
       'compress-pdf',
       'scan-pdf',
       'edit-pdf',
       'merge-pdf',
+      'sign-pdf',
+      'protect-pdf',
     ].includes(t.id)
   );
   const favoriteTools = favoriteIds.map((id) => getToolById(id)).filter(Boolean);
@@ -106,7 +187,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
       {/* Hero Section */}
       {showHero && (
-      <section className="relative overflow-hidden bg-white pb-14 pt-10 transition-colors dark:bg-[#0F172A]">
+      <section className="relative overflow-hidden bg-white pb-8 pt-10 transition-colors dark:bg-[#0F172A]">
         {/* Subtle Royal Blue radial accent */}
         <div
           aria-hidden="true"
@@ -209,9 +290,33 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
       )}
 
-      {/* Native Mobile Home: Pinned Favorites, Quick Actions & Recent Files */}
+      {/* Native Mobile Home: Highlighted Student & ID Tools, Pinned Favorites, Quick Actions & Recent Files */}
       {isNative && mobileTab === 'home' && (
         <>
+          <section className="mx-auto max-w-4xl px-4 pb-6">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="inline-flex items-center gap-1.5 font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                <Sparkles className="h-4 w-4 text-[#2563EB]" />
+                <span>Student &amp; ID Tools</span>
+              </h2>
+              <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#2563EB]">
+                100% Offline
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {STUDENT_ID_TOOLS.map((tool) => (
+                <ToolGridCard
+                  key={`native-featured-${tool.id}`}
+                  tool={tool}
+                  featured
+                  isFav={favoriteIds.includes(tool.id)}
+                  onSelect={onSelectTool}
+                  onToggleFavorite={handleToggleFavorite}
+                />
+              ))}
+            </div>
+          </section>
+
           {favoriteTools.length > 0 && (
             <section className="mx-auto max-w-4xl px-4 pb-6">
               <div className="mb-3 flex items-center justify-between">
@@ -320,8 +425,40 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {showToolsGrid && (
       <section
         id="all-tools"
-        className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8"
+        className="mx-auto max-w-7xl px-4 pb-10 pt-4 sm:px-6 lg:px-8"
       >
+        {/* Highlighted Student & ID Utility Cards Right Below Upload Box */}
+        {activeCategory === 'all' && !normalizedQuery && (
+          <div className="mb-10">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>STUDENT &amp; ID TOOLS</span>
+                </div>
+                <h2 className="font-display mt-2 text-2xl font-extrabold text-slate-900 dark:text-white">
+                  Popular ID Print, Exam Resizer, Scan Cleaner &amp; Excel Tools
+                </h2>
+              </div>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Preview free before download • 100% offline
+              </span>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {STUDENT_ID_TOOLS.map((tool) => (
+                <ToolGridCard
+                  key={`spotlight-${tool.id}`}
+                  tool={tool}
+                  featured
+                  isFav={favoriteIds.includes(tool.id)}
+                  onSelect={onSelectTool}
+                  onToggleFavorite={handleToggleFavorite}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* Filter & Search Bar (Search first on mobile Tools tab) */}
         <div className="mb-8 flex flex-col-reverse items-stretch justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900/60">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -392,62 +529,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                  {catTools.map((tool) => {
-                    const isFav = favoriteIds.includes(tool.id);
-                    return (
-                      <div
-                        key={tool.id}
-                        role="button"
-                        tabIndex={0}
-                        onClick={() => {
-                          hapticTap('light');
-                          onSelectTool(tool.id);
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            onSelectTool(tool.id);
-                          }
-                        }}
-                        className="group relative flex cursor-pointer flex-col items-start rounded-2xl border border-slate-200/90 bg-white p-5 text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-600/5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70"
-                      >
-                        <div className="absolute right-3.5 top-3.5 flex items-center gap-1.5">
-                          {tool.badge && (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:bg-blue-950 dark:text-blue-300">
-                              <Sparkles className="h-2.5 w-2.5" />
-                              {tool.badge}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            aria-label={isFav ? `Unpin ${tool.name}` : `Pin ${tool.name} to Home`}
-                            title={isFav ? 'Unpin from Home' : 'Pin to Home'}
-                            onClick={(e) => handleToggleFavorite(e, tool.id)}
-                            className={`rounded-lg p-1.5 transition-colors ${
-                              isFav
-                                ? 'bg-amber-50 text-amber-500 dark:bg-amber-950/50 dark:text-amber-400'
-                                : 'text-slate-300 hover:bg-slate-100 hover:text-amber-400 dark:text-slate-600 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            <Star className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`} />
-                          </button>
-                        </div>
-
-                        <div
-                          className={`mb-4 flex h-12 w-12 items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${tool.accentBg} ${tool.accentText}`}
-                        >
-                          <ToolIcon name={tool.iconName} className="h-6 w-6" />
-                        </div>
-
-                        <h3 className="font-display text-base font-bold text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400">
-                          {tool.name}
-                        </h3>
-                        <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                          {tool.shortDesc}
-                        </p>
-                      </div>
-                    );
-                  })}
+                  {catTools.map((tool) => (
+                    <ToolGridCard
+                      key={tool.id}
+                      tool={tool}
+                      isFav={favoriteIds.includes(tool.id)}
+                      onSelect={onSelectTool}
+                      onToggleFavorite={handleToggleFavorite}
+                    />
+                  ))}
                 </div>
               </div>
             );
