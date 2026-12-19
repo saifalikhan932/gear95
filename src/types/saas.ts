@@ -10,6 +10,9 @@ export interface SaasUserProfile {
   isBlocked: boolean;
   createdAt: number;
   lastLoginAt: number;
+  referredBy?: string | null;
+  referralCount?: number;
+  referralRewardsGranted?: number;
 }
 
 export interface PaymentRecord {

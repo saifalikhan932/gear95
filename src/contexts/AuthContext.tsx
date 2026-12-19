@@ -27,17 +27,26 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
   orderBy,
   query,
   setDoc,
   Timestamp,
   updateDoc,
+  where,
 } from 'firebase/firestore';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
 import { isNativeApp } from '../utils/nativeFile';
+import {
+  captureReferralFromUrl,
+  clearPendingReferralUid,
+  getPendingReferralUid,
+  REFERRAL_REWARD_DAYS,
+  REFERRAL_TARGET_COUNT,
+} from '../utils/referral';
 import type { PaymentRecord, SaasUserProfile } from '../types/saas';
 
 const NATIVE_AUTH_URL = 'https://gear95.vercel.app/?native_auth=1';
@@ -53,6 +62,7 @@ const DEMO_USERS_KEY = 'gear95-demo-users-v1';
 const DEMO_PAYMENTS_KEY = 'gear95-demo-payments-v1';
 
 const ONE_YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+const ONE_MONTH_MS = REFERRAL_REWARD_DAYS * 24 * 60 * 60 * 1000;
 
 function isDeviceOnline(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine;
@@ -312,6 +322,9 @@ interface AuthContextValue {
   setUpgradeAfterAuth: (open: boolean) => void;
   showUpgradeModal: boolean;
   setShowUpgradeModal: (open: boolean) => void;
+  showReferralModal: boolean;
+  setShowReferralModal: (open: boolean) => void;
+  syncReferralProgress: () => Promise<{ referralCount: number; rewardGranted: boolean }>;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   signUpWithEmail: (email: string, password: string, displayName: string) => Promise<void>;
@@ -348,6 +361,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [upgradeAfterAuth, setUpgradeAfterAuth] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
+  const [showReferralModal, setShowReferralModal] = useState(false);
 
   const writingSessionRef = useRef(false);
   const pendingAuthActionRef = useRef<Promise<void> | null>(null);
@@ -364,6 +378,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   useEffect(() => {
+    captureReferralFromUrl();
     try {
       localStorage.removeItem(LEGACY_GUEST_TRIALS_KEY);
     } catch {
@@ -436,6 +451,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const resolvedPhotoURL = fbUser.photoURL || null;
 
         if (!snap.exists()) {
+          const pendingReferrer = getPendingReferralUid();
+          const validReferrer =
+            pendingReferrer && pendingReferrer !== fbUser.uid ? pendingReferrer : null;
           const fresh: SaasUserProfile = {
             uid: fbUser.uid,
             email: fbUser.email || '',
@@ -452,8 +470,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             isBlocked: false,
             createdAt: now,
             lastLoginAt: now,
+            referredBy: validReferrer,
+            referralCount: 0,
+            referralRewardsGranted: 0,
           };
           await setDoc(ref, fresh, { merge: true });
+          if (validReferrer) {
+            clearPendingReferralUid();
+            await setDoc(
+              doc(db, 'referrals', fbUser.uid),
+              {
+                referrerUid: validReferrer,
+                referredUid: fbUser.uid,
+                referredEmail: fbUser.email || '',
+                createdAt: now,
+              },
+              { merge: true }
+            ).catch(() => undefined);
+          }
           return fresh;
         } else {
           const existing = snap.data();
@@ -496,6 +530,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             isBlocked: Boolean(existing.isBlocked),
             createdAt: toMillis(existing.createdAt) || now,
             lastLoginAt: now,
+            referredBy: (existing.referredBy as string) || null,
+            referralCount: Number(existing.referralCount || 0),
+            referralRewardsGranted: Number(existing.referralRewardsGranted || 0),
           };
         }
       } finally {
@@ -772,6 +809,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             isBlocked: Boolean(data.isBlocked),
             createdAt: toMillis(data.createdAt) || Date.now(),
             lastLoginAt: toMillis(data.lastLoginAt) || Date.now(),
+            referredBy: (data.referredBy as string) || null,
+            referralCount: Number(data.referralCount || 0),
+            referralRewardsGranted: Number(data.referralRewardsGranted || 0),
           };
 
           if (parsed.isBlocked) {
@@ -838,8 +878,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     let target = users.find((u) => u.email.toLowerCase() === cleanEmail);
     const now = Date.now();
     if (!target) {
+      const pendingReferrer = getPendingReferralUid();
+      const validReferrer = pendingReferrer || null;
+      const newUid = `${uidPrefix}-${now}-${Math.random().toString(36).slice(2, 6)}`;
       target = {
-        uid: `${uidPrefix}-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        uid: newUid,
         email: cleanEmail,
         displayName: displayName.trim() || cleanEmail.split('@')[0],
         photoURL: null,
@@ -850,8 +893,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isBlocked: false,
         createdAt: now,
         lastLoginAt: now,
+        referredBy: validReferrer && validReferrer !== newUid ? validReferrer : null,
+        referralCount: 0,
+        referralRewardsGranted: 0,
       };
-      writeDemoUsers([target, ...users]);
+      if (target.referredBy) {
+        clearPendingReferralUid();
+      }
+      const nextUsers = [target, ...users].map((u) => {
+        if (target?.referredBy && u.uid === target.referredBy) {
+          const nextCount = (u.referralCount || 0) + 1;
+          const prevGranted = u.referralRewardsGranted || 0;
+          const earnedCycles = Math.floor(nextCount / REFERRAL_TARGET_COUNT);
+          const extraMonths = Math.max(0, earnedCycles - prevGranted);
+          const baseExp = Math.max(now, u.subscriptionExpiry || 0);
+          return {
+            ...u,
+            referralCount: nextCount,
+            referralRewardsGranted: earnedCycles,
+            subscriptionExpiry: extraMonths > 0 ? baseExp + extraMonths * ONE_MONTH_MS : u.subscriptionExpiry,
+          };
+        }
+        return u;
+      });
+      writeDemoUsers(nextUsers);
     } else {
       if (target.isBlocked) {
         throw new Error('This account has been blocked by an administrator.');
@@ -1377,6 +1442,101 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setShowUpgradeModal(false);
   };
 
+  const syncReferralProgress = useCallback(async (): Promise<{
+    referralCount: number;
+    rewardGranted: boolean;
+  }> => {
+    if (!user) return { referralCount: 0, rewardGranted: false };
+
+    if (!isFirebaseConfigured || !db) {
+      const users = readDemoUsers();
+      const totalRefs = users.filter((u) => u.referredBy === user.uid).length;
+      const prevGranted = user.referralRewardsGranted || 0;
+      const earnedCycles = Math.floor(totalRefs / REFERRAL_TARGET_COUNT);
+      const extraCycles = Math.max(0, earnedCycles - prevGranted);
+      const now = Date.now();
+      const baseExpiry = Math.max(now, user.subscriptionExpiry || 0);
+      const nextExpiry =
+        extraCycles > 0 ? baseExpiry + extraCycles * ONE_MONTH_MS : user.subscriptionExpiry;
+
+      const updated: SaasUserProfile = {
+        ...user,
+        referralCount: totalRefs,
+        referralRewardsGranted: Math.max(prevGranted, earnedCycles),
+        subscriptionExpiry: nextExpiry,
+      };
+      setUser(updated);
+      writeDemoUsers(users.map((u) => (u.uid === user.uid ? updated : u)));
+      return { referralCount: totalRefs, rewardGranted: extraCycles > 0 };
+    }
+
+    if (!isDeviceOnline()) {
+      return { referralCount: user.referralCount || 0, rewardGranted: false };
+    }
+
+    try {
+      const referredIds = new Set<string>();
+      const [refSnap, usersRefSnap] = await Promise.all([
+        getDocs(query(collection(db, 'referrals'), where('referrerUid', '==', user.uid))).catch(
+          () => null
+        ),
+        getDocs(query(collection(db, 'users'), where('referredBy', '==', user.uid))).catch(
+          () => null
+        ),
+      ]);
+
+      refSnap?.docs.forEach((d) => {
+        if (d.id && d.id !== user.uid) referredIds.add(d.id);
+      });
+      usersRefSnap?.docs.forEach((d) => {
+        if (d.id && d.id !== user.uid) referredIds.add(d.id);
+      });
+
+      const validCount = Math.max(user.referralCount || 0, referredIds.size);
+      const prevGranted = user.referralRewardsGranted || 0;
+      const earnedCycles = Math.floor(validCount / REFERRAL_TARGET_COUNT);
+      const extraCycles = Math.max(0, earnedCycles - prevGranted);
+      const now = Date.now();
+      const baseExpiry = Math.max(now, user.subscriptionExpiry || 0);
+      const nextExpiry =
+        extraCycles > 0 ? baseExpiry + extraCycles * ONE_MONTH_MS : user.subscriptionExpiry;
+
+      const needsUpdate =
+        validCount !== (user.referralCount || 0) ||
+        earnedCycles > prevGranted ||
+        extraCycles > 0;
+
+      if (needsUpdate) {
+        await updateDoc(doc(db, 'users', user.uid), {
+          referralCount: validCount,
+          referralRewardsGranted: Math.max(prevGranted, earnedCycles),
+          ...(extraCycles > 0 ? { subscriptionExpiry: nextExpiry } : {}),
+        });
+
+        const updated: SaasUserProfile = {
+          ...user,
+          referralCount: validCount,
+          referralRewardsGranted: Math.max(prevGranted, earnedCycles),
+          subscriptionExpiry: nextExpiry,
+        };
+        setUser(updated);
+        if (emailVerified) {
+          writeCachedAuth(updated, true);
+        }
+      }
+
+      return { referralCount: validCount, rewardGranted: extraCycles > 0 };
+    } catch {
+      return { referralCount: user.referralCount || 0, rewardGranted: false };
+    }
+  }, [user, emailVerified]);
+
+  // Automatically check referral reward completion whenever an online verified user signs in
+  useEffect(() => {
+    if (!user || !emailVerified || !isOnline) return;
+    void syncReferralProgress();
+  }, [user?.uid, emailVerified, isOnline]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const subscribeAdminData = useCallback(
     (
       onUsers: (users: SaasUserProfile[]) => void,
@@ -1411,6 +1571,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             isBlocked: Boolean(data.isBlocked),
             createdAt: toMillis(data.createdAt) || Date.now(),
             lastLoginAt: toMillis(data.lastLoginAt) || Date.now(),
+            referredBy: (data.referredBy as string) || null,
+            referralCount: Number(data.referralCount || 0),
+            referralRewardsGranted: Number(data.referralRewardsGranted || 0),
           };
         });
         onUsers(list);
@@ -1492,6 +1655,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUpgradeAfterAuth,
         showUpgradeModal,
         setShowUpgradeModal,
+        showReferralModal,
+        setShowReferralModal,
+        syncReferralProgress,
         signInWithGoogle,
         signInWithEmail,
         signUpWithEmail,

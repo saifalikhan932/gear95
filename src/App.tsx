@@ -12,6 +12,22 @@ import { DocumentScannerView } from './components/DocumentScannerView';
 import { OcrToolView } from './components/OcrToolView';
 import { IdCardPrintToolView } from './components/IdCardPrintToolView';
 import { ExamResizerToolView } from './components/ExamResizerToolView';
+import { ExamDopPhotoView } from './components/tools/ExamDopPhotoView';
+import { PassportPhotoSheetView } from './components/tools/PassportPhotoSheetView';
+import { QuestionPaperCertView } from './components/tools/QuestionPaperCertView';
+import { BookletIndexView } from './components/tools/BookletIndexView';
+import { ShopInvoiceBillView } from './components/tools/ShopInvoiceBillView';
+import { VisitingCardQrPosterView } from './components/tools/VisitingCardQrPosterView';
+import { GovCardA4SaverView } from './components/tools/GovCardA4SaverView';
+import { EmiByajSalaryView } from './components/tools/EmiByajSalaryView';
+import { FeeReceiptStudentIdView } from './components/tools/FeeReceiptStudentIdView';
+import { BatchWatermarkStampView } from './components/tools/BatchWatermarkStampView';
+import { ResumeBiodataView } from './components/tools/ResumeBiodataView';
+import { LetterApplicationView } from './components/tools/LetterApplicationView';
+import { HraRentReceiptView } from './components/tools/HraRentReceiptView';
+import { VehicleSaleAgreementView } from './components/tools/VehicleSaleAgreementView';
+import { DocumentRestorerView } from './components/tools/DocumentRestorerView';
+import { ReferralModal } from './components/ReferralModal';
 import { DownloadAppsModal } from './components/DownloadAppsModal';
 import { NativeSaveModal } from './components/NativeSaveModal';
 import { SaveAsModal } from './components/SaveAsModal';
@@ -59,8 +75,7 @@ type AppRoute =
   | { view: 'home' }
   | { view: 'scanner' }
   | { view: 'ocr' }
-  | { view: 'id-card' }
-  | { view: 'exam-resizer' }
+  | { view: 'custom-tool'; toolId: ToolId }
   | { view: 'tool'; toolId: ToolId }
   | {
       view: 'editor-picker';
@@ -76,6 +91,27 @@ type AppRoute =
       initialMode: EditorToolMode;
     };
 
+const CUSTOM_TOOL_IDS = new Set<ToolId>([
+  'id-card-print',
+  'exam-resizer',
+  'exam-dop-photo',
+  'passport-photo-sheet',
+  'question-paper-cert',
+  'handwriting-to-text',
+  'booklet-index-maker',
+  'shop-invoice-bill',
+  'visiting-card-qr',
+  'gov-card-a4-print',
+  'emi-byaj-salary',
+  'fee-receipt-student-id',
+  'batch-watermark-stamp',
+  'resume-biodata-maker',
+  'letter-application-maker',
+  'hra-rent-receipt',
+  'vehicle-sale-agreement',
+  'document-restorer',
+]);
+
 export function App() {
   const isNative = isNativeApp();
   const {
@@ -87,6 +123,8 @@ export function App() {
     clearSessionKickedReason,
     showUpgradeModal,
     setShowUpgradeModal,
+    showReferralModal,
+    setShowReferralModal,
     requireAuthForAction,
   } = useAuth();
 
@@ -313,14 +351,9 @@ export function App() {
       setRoute({ view: 'ocr' });
       return;
     }
-    if (toolId === 'id-card-print') {
+    if (CUSTOM_TOOL_IDS.has(toolId)) {
       lastEditorReturnTabRef.current = mobileTab;
-      setRoute({ view: 'id-card' });
-      return;
-    }
-    if (toolId === 'exam-resizer') {
-      lastEditorReturnTabRef.current = mobileTab;
-      setRoute({ view: 'exam-resizer' });
+      setRoute({ view: 'custom-tool', toolId });
       return;
     }
     const tool = getToolById(toolId);
@@ -355,6 +388,10 @@ export function App() {
   };
 
   const handleGoBack = useCallback(() => {
+    if (showReferralModal) {
+      setShowReferralModal(false);
+      return true;
+    }
     if (showAdminPin) {
       setShowAdminPin(false);
       return true;
@@ -395,8 +432,7 @@ export function App() {
     if (
       route.view === 'scanner' ||
       route.view === 'ocr' ||
-      route.view === 'id-card' ||
-      route.view === 'exam-resizer'
+      route.view === 'custom-tool'
     ) {
       setRoute({ view: 'home' });
       if (isNative) {
@@ -422,6 +458,8 @@ export function App() {
     }
     return false;
   }, [
+    showReferralModal,
+    setShowReferralModal,
     showAdminPin,
     showAdminDashboard,
     showOnboarding,
@@ -592,35 +630,64 @@ export function App() {
               />
             )}
 
-            {route.view === 'id-card' && (
-              <IdCardPrintToolView
-                onBack={() => {
-                  setRoute({ view: 'home' });
-                  if (isNative) {
-                    setMobileTab(
-                      lastEditorReturnTabRef.current === 'editor'
-                        ? 'home'
-                        : lastEditorReturnTabRef.current
-                    );
-                  }
-                }}
-              />
-            )}
-
-            {route.view === 'exam-resizer' && (
-              <ExamResizerToolView
-                onBack={() => {
-                  setRoute({ view: 'home' });
-                  if (isNative) {
-                    setMobileTab(
-                      lastEditorReturnTabRef.current === 'editor'
-                        ? 'home'
-                        : lastEditorReturnTabRef.current
-                    );
-                  }
-                }}
-              />
-            )}
+            {route.view === 'custom-tool' && (() => {
+              const handleCustomBack = () => {
+                setRoute({ view: 'home' });
+                if (isNative) {
+                  setMobileTab(
+                    lastEditorReturnTabRef.current === 'editor'
+                      ? 'home'
+                      : lastEditorReturnTabRef.current
+                  );
+                }
+              };
+              switch (route.toolId) {
+                case 'id-card-print':
+                  return <IdCardPrintToolView onBack={handleCustomBack} />;
+                case 'exam-resizer':
+                  return <ExamResizerToolView onBack={handleCustomBack} />;
+                case 'exam-dop-photo':
+                  return <ExamDopPhotoView onBack={handleCustomBack} />;
+                case 'passport-photo-sheet':
+                  return <PassportPhotoSheetView onBack={handleCustomBack} />;
+                case 'question-paper-cert':
+                  return <QuestionPaperCertView onBack={handleCustomBack} />;
+                case 'handwriting-to-text':
+                  return (
+                    <OcrToolView
+                      handwritingMode
+                      onBack={handleCustomBack}
+                      onOpenInEditor={openBytesInEditor}
+                    />
+                  );
+                case 'booklet-index-maker':
+                  return <BookletIndexView onBack={handleCustomBack} />;
+                case 'shop-invoice-bill':
+                  return <ShopInvoiceBillView onBack={handleCustomBack} />;
+                case 'visiting-card-qr':
+                  return <VisitingCardQrPosterView onBack={handleCustomBack} />;
+                case 'gov-card-a4-print':
+                  return <GovCardA4SaverView onBack={handleCustomBack} />;
+                case 'emi-byaj-salary':
+                  return <EmiByajSalaryView onBack={handleCustomBack} />;
+                case 'fee-receipt-student-id':
+                  return <FeeReceiptStudentIdView onBack={handleCustomBack} />;
+                case 'batch-watermark-stamp':
+                  return <BatchWatermarkStampView onBack={handleCustomBack} />;
+                case 'resume-biodata-maker':
+                  return <ResumeBiodataView onBack={handleCustomBack} />;
+                case 'letter-application-maker':
+                  return <LetterApplicationView onBack={handleCustomBack} />;
+                case 'hra-rent-receipt':
+                  return <HraRentReceiptView onBack={handleCustomBack} />;
+                case 'vehicle-sale-agreement':
+                  return <VehicleSaleAgreementView onBack={handleCustomBack} />;
+                case 'document-restorer':
+                  return <DocumentRestorerView onBack={handleCustomBack} />;
+                default:
+                  return null;
+              }
+            })()}
 
             {route.view === 'tool' && (
               <ToolWorkspace
@@ -761,10 +828,9 @@ export function App() {
             <MobileBottomNav
               activeTab={
                 route.view === 'tool' ||
-              route.view === 'scanner' ||
-              route.view === 'ocr' ||
-              route.view === 'id-card' ||
-              route.view === 'exam-resizer'
+                route.view === 'scanner' ||
+                route.view === 'ocr' ||
+                route.view === 'custom-tool'
                   ? 'tools'
                   : mobileTab
               }
@@ -827,6 +893,8 @@ export function App() {
       )}
 
       {showUpgradeModal && <UpgradeProModal onClose={() => setShowUpgradeModal(false)} />}
+
+      {showReferralModal && <ReferralModal onClose={() => setShowReferralModal(false)} />}
 
       {sessionKickedReason && (
         <SessionKickedModal

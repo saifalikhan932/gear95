@@ -13,8 +13,10 @@ import {
   TabletSmartphone,
   Clock,
   Star,
+  Gift,
+  Share2,
 } from 'lucide-react';
-import { STUDENT_ID_TOOLS, TOOL_CATEGORIES, TOOLS, getToolById } from '../data/tools';
+import { FEATURED_UTILITY_IDS, TOOL_CATEGORIES, TOOLS, getToolById } from '../data/tools';
 import type { ToolCategory, ToolDefinition, ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { AdSlot } from './AdSlot';
@@ -129,7 +131,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   mobileTab = 'home',
   onGoToToolsTab,
 }) => {
-  const { requireAuthForAction } = useAuth();
+  const { user, requireAuthForAction, setShowReferralModal, openAuthModal } = useAuth();
   const [dragging, setDragging] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'all' | ToolCategory>('all');
@@ -158,14 +160,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   const showHero = !isNative || mobileTab === 'home';
   const showToolsGrid = !isNative || mobileTab === 'tools';
+  const featuredTools = FEATURED_UTILITY_IDS.map((id) => getToolById(id));
   const quickMobileTools = TOOLS.filter((t) =>
     [
       'compress-pdf',
       'scan-pdf',
       'edit-pdf',
       'merge-pdf',
-      'sign-pdf',
-      'protect-pdf',
+      'clean-scan',
+      'pdf-to-excel',
     ].includes(t.id)
   );
   const favoriteTools = favoriteIds.map((id) => getToolById(id)).filter(Boolean);
@@ -290,21 +293,66 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
       )}
 
-      {/* Native Mobile Home: Highlighted Student & ID Tools, Pinned Favorites, Quick Actions & Recent Files */}
+      {/* Viral Referral Banner Card + Native Mobile Home */}
       {isNative && mobileTab === 'home' && (
         <>
+          <section className="mx-auto max-w-4xl px-4 pb-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-blue-50 p-4 shadow-xs">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm">
+                  <Gift className="h-5 w-5" />
+                </span>
+                <div>
+                  <div className="text-sm font-extrabold text-slate-900">
+                    Refer 3 Friends &amp; Get 1 Month Pro Free
+                  </div>
+                  <div className="text-xs font-semibold text-emerald-700">
+                    {user
+                      ? `${user.referralCount || 0}/3 friends joined • Share your invite link`
+                      : 'Invite 3 friends on WhatsApp to unlock 30 days of Gear95 Pro'}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('medium');
+                  if (!user) {
+                    openAuthModal(false);
+                    return;
+                  }
+                  setShowReferralModal(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>Share on WhatsApp</span>
+              </button>
+            </div>
+          </section>
+
           <section className="mx-auto max-w-4xl px-4 pb-6">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="inline-flex items-center gap-1.5 font-display text-lg font-extrabold text-slate-900 dark:text-white">
                 <Sparkles className="h-4 w-4 text-[#2563EB]" />
-                <span>Student &amp; ID Tools</span>
+                <span>Popular Indian Utility Tools</span>
               </h2>
-              <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#2563EB]">
-                100% Offline
-              </span>
+              {onGoToToolsTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    onGoToToolsTab();
+                  }}
+                  className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] dark:text-blue-400"
+                >
+                  <span>All {TOOLS.length} Tools</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
-              {STUDENT_ID_TOOLS.map((tool) => (
+              {featuredTools.map((tool) => (
                 <ToolGridCard
                   key={`native-featured-${tool.id}`}
                   tool={tool}
@@ -425,41 +473,46 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       {showToolsGrid && (
       <section
         id="all-tools"
-        className="mx-auto max-w-7xl px-4 pb-10 pt-4 sm:px-6 lg:px-8"
+        className="mx-auto max-w-7xl px-4 pb-10 pt-2 sm:px-6 lg:px-8"
       >
-        {/* Highlighted Student & ID Utility Cards Right Below Upload Box */}
-        {activeCategory === 'all' && !normalizedQuery && (
-          <div className="mb-10">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-300">
-                  <Sparkles className="h-3.5 w-3.5" />
-                  <span>STUDENT &amp; ID TOOLS</span>
-                </div>
-                <h2 className="font-display mt-2 text-2xl font-extrabold text-slate-900 dark:text-white">
-                  Popular ID Print, Exam Resizer, Scan Cleaner &amp; Excel Tools
+        {/* Refer 3 Friends & Get 1 Month Pro Free Card (Desktop & Mobile) */}
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50/90 via-white to-blue-50/70 p-4 shadow-xs sm:px-6">
+          <div className="flex items-center gap-3.5">
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm">
+              <Gift className="h-6 w-6" />
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-base font-extrabold text-slate-900 sm:text-lg">
+                  Refer 3 Friends &amp; Get 1 Month Pro Free
                 </h2>
+                <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-emerald-800">
+                  {user ? `${user.referralCount || 0}/3 Joined` : '+30 Days Free'}
+                </span>
               </div>
-              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                Preview free before download • 100% offline
-              </span>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {STUDENT_ID_TOOLS.map((tool) => (
-                <ToolGridCard
-                  key={`spotlight-${tool.id}`}
-                  tool={tool}
-                  featured
-                  isFav={favoriteIds.includes(tool.id)}
-                  onSelect={onSelectTool}
-                  onToggleFavorite={handleToggleFavorite}
-                />
-              ))}
+              <p className="text-xs font-medium text-slate-600">
+                Share your unique invite link on WhatsApp — unlocks +30 days of Gear95 Pro automatically when 3 friends join!
+              </p>
             </div>
           </div>
-        )}
+          <button
+            type="button"
+            onClick={() => {
+              hapticTap('medium');
+              if (!user) {
+                openAuthModal(false);
+                return;
+              }
+              setShowReferralModal(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm hover:bg-emerald-700"
+          >
+            <Share2 className="h-4 w-4" />
+            <span>{user ? 'Share on WhatsApp' : 'Get Invite Link'}</span>
+          </button>
+        </div>
 
-        {/* Filter & Search Bar (Search first on mobile Tools tab) */}
+        {/* Filter & Search Bar Right Above Tool Grid */}
         <div className="mb-8 flex flex-col-reverse items-stretch justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900/60">
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -489,17 +542,49 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             ))}
           </div>
 
-          <div className="relative min-w-[240px]">
+          <div className="relative min-w-[260px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Find a PDF tool (e.g. Merge, Word, Redact)..."
+              placeholder="Search tools (DOP, Invoice, Byaj, Biodata, Merge...)"
               className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 outline-none transition-colors focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
           </div>
         </div>
+
+        {/* Highlighted Featured Indian Utilities Strip Right at Top */}
+        {activeCategory === 'all' && !normalizedQuery && (
+          <div className="mb-10">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-extrabold uppercase tracking-wider text-[#2563EB] dark:bg-blue-950/70 dark:text-blue-300">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  <span>TOP INDIA STUDENT, SHOP &amp; LEGAL TOOLS</span>
+                </div>
+                <h2 className="font-display mt-2 text-2xl font-extrabold text-slate-900 dark:text-white">
+                  Instant Print, Billing, Gov Card &amp; Legal Generators
+                </h2>
+              </div>
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                Preview free before download • 100% offline
+              </span>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {featuredTools.map((tool) => (
+                <ToolGridCard
+                  key={`spotlight-${tool.id}`}
+                  tool={tool}
+                  featured
+                  isFav={favoriteIds.includes(tool.id)}
+                  onSelect={onSelectTool}
+                  onToggleFavorite={handleToggleFavorite}
+                />
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Categories */}
         <div className="space-y-12">

@@ -1,4 +1,10 @@
 export type ToolCategory =
+  | 'student-exam'
+  | 'shop-business'
+  | 'forms-legal'
+  | 'pdf-core';
+
+export type CoreToolSubGroup =
   | 'edit-sign'
   | 'convert-from'
   | 'convert-to'
@@ -35,7 +41,23 @@ export type ToolId =
   | 'ocr-pdf'
   | 'id-card-print'
   | 'exam-resizer'
-  | 'clean-scan';
+  | 'clean-scan'
+  | 'exam-dop-photo'
+  | 'passport-photo-sheet'
+  | 'question-paper-cert'
+  | 'handwriting-to-text'
+  | 'booklet-index-maker'
+  | 'shop-invoice-bill'
+  | 'visiting-card-qr'
+  | 'gov-card-a4-print'
+  | 'emi-byaj-salary'
+  | 'fee-receipt-student-id'
+  | 'batch-watermark-stamp'
+  | 'resume-biodata-maker'
+  | 'letter-application-maker'
+  | 'hra-rent-receipt'
+  | 'vehicle-sale-agreement'
+  | 'document-restorer';
 
 export interface ToolDefinition {
   id: ToolId;
@@ -43,6 +65,7 @@ export interface ToolDefinition {
   shortDesc: string;
   category: ToolCategory;
   categoryLabel: string;
+  coreGroup?: CoreToolSubGroup;
   accentBg: string;
   accentText: string;
   iconName: string;

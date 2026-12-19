@@ -31,6 +31,18 @@ import {
   UserCheck,
   Sparkles,
   BadgeCheck,
+  UserSquare2,
+  GraduationCap,
+  BookOpen,
+  ReceiptText,
+  QrCode,
+  BadgeIndianRupee,
+  IdCard,
+  Briefcase,
+  HeartHandshake,
+  Home,
+  CarFront,
+  History,
   File,
 } from 'lucide-react';
 
@@ -66,6 +78,18 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   UserCheck,
   Sparkles,
   BadgeCheck,
+  UserSquare2,
+  GraduationCap,
+  BookOpen,
+  ReceiptText,
+  QrCode,
+  BadgeIndianRupee,
+  IdCard,
+  Briefcase,
+  HeartHandshake,
+  Home,
+  CarFront,
+  History,
 };
 
 export const ToolIcon: React.FC<{ name: string; className?: string }> = ({

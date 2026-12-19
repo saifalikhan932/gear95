@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FileText,
   Fingerprint,
+  Gift,
   Lock,
   LogOut,
   Mail,
@@ -48,6 +49,7 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
     isProActive,
     openAuthModal,
     setShowUpgradeModal,
+    setShowReferralModal,
     signOutUser,
   } = useAuth();
   const [bioEnabled, setBioEnabled] = useState<boolean>(() => isBiometricLockEnabled());
@@ -236,6 +238,33 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
             </button>
           </div>
         )}
+
+        {/* Refer 3 Friends & Get 1 Month Pro Free */}
+        <button
+          type="button"
+          onClick={() => {
+            hapticTap('medium');
+            setShowReferralModal(true);
+          }}
+          className="mt-4 flex w-full items-center justify-between rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-left transition-colors hover:bg-emerald-100/70"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
+              <Gift className="h-5 w-5" />
+            </span>
+            <div>
+              <div className="text-xs font-extrabold text-emerald-950">
+                Refer 3 Friends &amp; Get 1 Month Pro Free
+              </div>
+              <div className="text-[11px] font-semibold text-emerald-700">
+                {user
+                  ? `${user.referralCount || 0} referred • Share on WhatsApp`
+                  : 'Get unique invite link & unlock Pro free'}
+              </div>
+            </div>
+          </div>
+          <ChevronRight className="h-4 w-4 text-emerald-700" />
+        </button>
 
         {/* Appearance Toggle */}
         <div className="mt-5 flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-slate-800 dark:bg-slate-800/50">

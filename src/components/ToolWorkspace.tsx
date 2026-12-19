@@ -313,7 +313,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     tool.id === 'rearrange-pages';
 
   const isPdfSingleInput =
-    tool.category === 'convert-from' ||
+    tool.coreGroup === 'convert-from' ||
     tool.id === 'split-pdf' ||
     tool.id === 'compress-pdf' ||
     tool.id === 'protect-pdf' ||

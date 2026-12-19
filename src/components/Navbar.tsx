@@ -3,11 +3,13 @@ import {
   ChevronDown,
   Crown,
   Download,
+  Gift,
   Laptop,
   LogOut,
   Menu,
   Monitor,
   Moon,
+  Search,
   Smartphone,
   Sun,
   TabletSmartphone,
@@ -16,8 +18,8 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 import { useAuth } from '../contexts/AuthContext';
-import { STUDENT_ID_TOOLS, TOOL_CATEGORIES, TOOLS } from '../data/tools';
-import type { ToolId } from '../types/pdf';
+import { TOOL_CATEGORIES, TOOLS } from '../data/tools';
+import type { ToolCategory, ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { APP_DOWNLOADS, getDownloadAnchorProps, type DownloadPlatformId } from '../config/downloads';
 
@@ -48,10 +50,13 @@ export const Navbar: React.FC<NavbarProps> = ({
     isProActive,
     openAuthModal,
     setShowUpgradeModal,
+    setShowReferralModal,
     signOutUser,
   } = useAuth();
   const [openMenu, setOpenMenu] = useState<MenuKey>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [allToolsQuery, setAllToolsQuery] = useState('');
+  const [allToolsCat, setAllToolsCat] = useState<'all' | ToolCategory>('all');
   const [logoTaps, setLogoTaps] = useState(0);
   const navRef = useRef<HTMLDivElement>(null);
 
@@ -89,12 +94,17 @@ export const Navbar: React.FC<NavbarProps> = ({
     };
   }, []);
 
-  const editTools = TOOLS.filter((t) => t.category === 'edit-sign' || t.id === 'redact-pdf');
+  const editTools = TOOLS.filter((t) => t.coreGroup === 'edit-sign' || t.id === 'redact-pdf');
   const convertTools = TOOLS.filter(
-    (t) => t.category === 'convert-from' || t.category === 'convert-to'
+    (t) => t.coreGroup === 'convert-from' || t.coreGroup === 'convert-to'
   );
   const organizeTools = TOOLS.filter(
-    (t) => t.category === 'organize' || t.id === 'protect-pdf' || t.id === 'unlock-pdf'
+    (t) => t.coreGroup === 'organize' || t.id === 'protect-pdf' || t.id === 'unlock-pdf'
+  );
+
+  const normalizedMenuQuery = allToolsQuery.trim().toLowerCase();
+  const visibleMenuCategories = TOOL_CATEGORIES.filter(
+    (c) => allToolsCat === 'all' || allToolsCat === c.id
   );
 
   const handlePick = (id: ToolId) => {
@@ -189,7 +199,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     Convert from PDF
                   </div>
                   {convertTools
-                    .filter((t) => t.category === 'convert-from')
+                    .filter((t) => t.coreGroup === 'convert-from')
                     .map((tool) => (
                       <button
                         key={tool.id}
@@ -213,7 +223,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     Convert to PDF
                   </div>
                   {convertTools
-                    .filter((t) => t.category === 'convert-to')
+                    .filter((t) => t.coreGroup === 'convert-to')
                     .map((tool) => (
                       <button
                         key={tool.id}
@@ -293,56 +303,116 @@ export const Navbar: React.FC<NavbarProps> = ({
             </button>
             {openMenu === 'all' && (
               <div className="fixed inset-x-4 top-[68px] mx-auto max-h-[82vh] max-w-7xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-6">
-                  <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 dark:border-blue-900/60 dark:bg-blue-950/30">
-                    <h4 className="mb-2.5 border-b border-blue-200/80 pb-1.5 text-xs font-extrabold uppercase tracking-wider text-[#2563EB] dark:border-blue-800 dark:text-blue-400">
-                      STUDENT &amp; ID TOOLS
-                    </h4>
-                    <div className="space-y-1.5">
-                      {STUDENT_ID_TOOLS.map((tool) => (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setAllToolsCat('all')}
+                      className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+                        allToolsCat === 'all'
+                          ? 'bg-[#2563EB] text-white'
+                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      All Tools ({TOOLS.length})
+                    </button>
+                    {TOOL_CATEGORIES.map((cat) => (
+                      <button
+                        key={`nav-tab-${cat.id}`}
+                        type="button"
+                        onClick={() => setAllToolsCat(cat.id)}
+                        className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-colors ${
+                          allToolsCat === cat.id
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {cat.title}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative min-w-[240px]">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={allToolsQuery}
+                      onChange={(e) => setAllToolsQuery(e.target.value)}
+                      placeholder="Search invoice, DOP, byaj, resume..."
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs font-medium text-slate-900 outline-none focus:border-[#2563EB] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div
+                  className={`grid grid-cols-1 gap-4 ${
+                    visibleMenuCategories.length === 1
+                      ? 'md:grid-cols-3 lg:grid-cols-4'
+                      : 'sm:grid-cols-2 lg:grid-cols-4'
+                  }`}
+                >
+                  {visibleMenuCategories.map((cat) => {
+                    const filtered = TOOLS.filter(
+                      (t) =>
+                        t.category === cat.id &&
+                        (!normalizedMenuQuery ||
+                          t.name.toLowerCase().includes(normalizedMenuQuery) ||
+                          t.shortDesc.toLowerCase().includes(normalizedMenuQuery))
+                    );
+                    if (filtered.length === 0) return null;
+                    if (visibleMenuCategories.length === 1) {
+                      return filtered.map((tool) => (
                         <button
-                          key={`student-${tool.id}`}
+                          key={tool.id}
                           type="button"
                           onClick={() => handlePick(tool.id)}
-                          className="flex w-full items-start gap-2.5 rounded-lg bg-white/80 px-2.5 py-2 text-left text-sm font-semibold text-slate-800 shadow-2xs transition-colors hover:bg-blue-100/70 hover:text-[#2563EB] dark:bg-slate-900/70 dark:text-slate-100 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+                          className="flex items-start gap-2.5 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-left transition-colors hover:border-blue-200 hover:bg-blue-50/60 dark:border-slate-800 dark:bg-slate-800/60"
                         >
                           <span className={`mt-0.5 shrink-0 ${tool.accentText}`}>
                             <ToolIcon name={tool.iconName} className="h-4 w-4" />
                           </span>
                           <span className="min-w-0 flex-1">
-                            <span className="block text-xs font-bold leading-snug">{tool.name}</span>
-                            {tool.badge && (
-                              <span className="mt-0.5 inline-block rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-[#2563EB] dark:bg-blue-950 dark:text-blue-300">
-                                {tool.badge}
-                              </span>
-                            )}
+                            <span className="block text-xs font-bold text-slate-900 dark:text-white">
+                              {tool.name}
+                            </span>
+                            <span className="mt-0.5 line-clamp-1 block text-[11px] text-slate-500">
+                              {tool.shortDesc}
+                            </span>
                           </span>
                         </button>
-                      ))}
-                    </div>
-                  </div>
-                  {TOOL_CATEGORIES.map((cat) => (
-                    <div key={cat.id}>
-                      <h4 className="mb-2.5 border-b border-slate-100 pb-1.5 text-xs font-bold uppercase tracking-wider text-blue-600 dark:border-slate-800 dark:text-blue-400">
-                        {cat.title}
-                      </h4>
-                      <div className="space-y-1">
-                        {TOOLS.filter((t) => t.category === cat.id).map((tool) => (
-                          <button
-                            key={tool.id}
-                            type="button"
-                            onClick={() => handlePick(tool.id)}
-                            className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm font-medium text-slate-700 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400"
-                          >
-                            <span className={`${tool.accentText}`}>
-                              <ToolIcon name={tool.iconName} className="h-4 w-4" />
-                            </span>
-                            <span className="truncate">{tool.name}</span>
-                          </button>
-                        ))}
+                      ));
+                    }
+                    return (
+                      <div
+                        key={cat.id}
+                        className="rounded-xl border border-slate-100 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/30"
+                      >
+                        <h4 className="mb-2.5 border-b border-slate-200/80 pb-1.5 text-xs font-extrabold uppercase tracking-wider text-[#2563EB] dark:border-slate-700 dark:text-blue-400">
+                          {cat.title}
+                        </h4>
+                        <div className="space-y-1">
+                          {filtered.map((tool) => (
+                            <button
+                              key={tool.id}
+                              type="button"
+                              onClick={() => handlePick(tool.id)}
+                              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-white hover:text-[#2563EB] dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+                            >
+                              <span className={`shrink-0 ${tool.accentText}`}>
+                                <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                              </span>
+                              <span className="min-w-0 flex-1 truncate">{tool.name}</span>
+                              {tool.badge && (
+                                <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-[#2563EB] dark:bg-blue-950 dark:text-blue-300">
+                                  {tool.badge}
+                                </span>
+                              )}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -489,8 +559,18 @@ export const Navbar: React.FC<NavbarProps> = ({
         </nav>
         )}
 
-        {/* Right: Plan Status + Quick Launch + Light/Dark Toggle */}
+        {/* Right: Refer Free Pro + Plan Status + Quick Launch + Light/Dark Toggle */}
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowReferralModal(true)}
+            title="Refer 3 Friends & Get 1 Month Pro Free"
+            className="hidden items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700 transition-colors hover:bg-emerald-100 lg:inline-flex"
+          >
+            <Gift className="h-3.5 w-3.5" />
+            <span>Free Pro</span>
+          </button>
+
           {user ? (
             <button
               type="button"
@@ -592,50 +672,92 @@ export const Navbar: React.FC<NavbarProps> = ({
 
       {/* Mobile Drawer (Web only) */}
       {!isNative && mobileOpen && (
-        <div className="max-h-[75vh] overflow-y-auto border-t border-slate-200 bg-white px-4 py-4 md:hidden dark:border-slate-800 dark:bg-slate-900">
+        <div className="max-h-[78vh] overflow-y-auto border-t border-slate-200 bg-white px-4 py-4 md:hidden dark:border-slate-800 dark:bg-slate-900">
           <div className="space-y-4">
-            <div className="rounded-xl border border-blue-200/80 bg-blue-50/50 p-3 dark:border-blue-900/60 dark:bg-blue-950/30">
-              <div className="mb-2 text-xs font-extrabold uppercase tracking-wider text-[#2563EB] dark:text-blue-400">
-                STUDENT &amp; ID TOOLS
-              </div>
-              <div className="grid grid-cols-1 gap-1.5 min-[400px]:grid-cols-2">
-                {STUDENT_ID_TOOLS.map((tool) => (
-                  <button
-                    key={`mobile-student-${tool.id}`}
-                    type="button"
-                    onClick={() => handlePick(tool.id)}
-                    className="flex items-center gap-2 rounded-lg border border-blue-100 bg-white px-2.5 py-2 text-left text-xs font-bold text-slate-800 shadow-2xs hover:bg-blue-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800"
-                  >
-                    <span className={`shrink-0 ${tool.accentText}`}>
-                      <ToolIcon name={tool.iconName} className="h-4 w-4" />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">{tool.name}</span>
-                  </button>
-                ))}
-              </div>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileOpen(false);
+                setShowReferralModal(true);
+              }}
+              className="flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-left text-xs font-extrabold text-emerald-800"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Gift className="h-4 w-4 text-emerald-600" />
+                <span>Refer 3 Friends → 1 Month Pro Free</span>
+              </span>
+              <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                Invite
+              </span>
+            </button>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={allToolsQuery}
+                onChange={(e) => setAllToolsQuery(e.target.value)}
+                placeholder="Search any tool (DOP, GST Bill, Byaj, Biodata...)"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2 pl-8 pr-3 text-xs font-medium text-slate-900 outline-none focus:border-[#2563EB] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              />
             </div>
-            {TOOL_CATEGORIES.map((cat) => (
-              <div key={cat.id}>
-                <div className="mb-1.5 text-xs font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
-                  {cat.title}
+
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAllToolsCat('all')}
+                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                  allToolsCat === 'all' ? 'bg-[#2563EB] text-white' : 'bg-slate-100 text-slate-700'
+                }`}
+              >
+                All Tools
+              </button>
+              {TOOL_CATEGORIES.map((c) => (
+                <button
+                  key={`mob-cat-${c.id}`}
+                  type="button"
+                  onClick={() => setAllToolsCat(c.id)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                    allToolsCat === c.id ? 'bg-[#2563EB] text-white' : 'bg-slate-100 text-slate-700'
+                  }`}
+                >
+                  {c.title}
+                </button>
+              ))}
+            </div>
+
+            {visibleMenuCategories.map((cat) => {
+              const filtered = TOOLS.filter(
+                (t) =>
+                  t.category === cat.id &&
+                  (!normalizedMenuQuery ||
+                    t.name.toLowerCase().includes(normalizedMenuQuery) ||
+                    t.shortDesc.toLowerCase().includes(normalizedMenuQuery))
+              );
+              if (filtered.length === 0) return null;
+              return (
+                <div key={cat.id}>
+                  <div className="mb-1.5 text-xs font-extrabold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                    {cat.title}
+                  </div>
+                  <div className="grid grid-cols-1 gap-1.5 min-[380px]:grid-cols-2">
+                    {filtered.map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => handlePick(tool.id)}
+                        className="flex items-center gap-2 rounded-lg border border-slate-100 px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <span className={`shrink-0 ${tool.accentText}`}>
+                          <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                        </span>
+                        <span className="truncate">{tool.name}</span>
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {TOOLS.filter((t) => t.category === cat.id).map((tool) => (
-                    <button
-                      key={tool.id}
-                      type="button"
-                      onClick={() => handlePick(tool.id)}
-                      className="flex items-center gap-2 rounded-lg border border-slate-100 px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-blue-50 dark:border-slate-800 dark:text-slate-200 dark:hover:bg-slate-800"
-                    >
-                      <span className={tool.accentText}>
-                        <ToolIcon name={tool.iconName} className="h-4 w-4" />
-                      </span>
-                      <span className="truncate">{tool.name}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
+              );
+            })}
             <div className="space-y-2 border-t border-slate-100 pt-3 dark:border-slate-800">
               {user ? (
                 <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-800/60">

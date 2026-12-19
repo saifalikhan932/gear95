@@ -16,20 +16,35 @@ import {
 import { isNativeApp } from '../utils/nativeFile';
 import { downloadBytes, loadPdfJsDocument, renderPdfPageToCanvas } from '../utils/pdfWorker';
 import { htmlOrTextToPdf } from '../utils/pdfTools';
+import { cleanImageDataUrl } from '../utils/indianPdfTools';
+import {
+  A4_CANVAS_PORTRAIT,
+  canvasesToPdfOutput,
+  createCanvas,
+  drawWrappedText,
+  UI_FONT_STACK,
+} from '../utils/pdfCanvasCore';
 import { hapticNotify, hapticTap } from '../utils/haptics';
 import { useAuth } from '../contexts/AuthContext';
 
 interface OcrToolViewProps {
   onBack: () => void;
   onOpenInEditor: (bytes: Uint8Array, fileName: string) => void;
+  handwritingMode?: boolean;
 }
 
 type OcrLang = 'eng' | 'hin' | 'eng+hin';
 
-export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor }) => {
+export const OcrToolView: React.FC<OcrToolViewProps> = ({
+  onBack,
+  onOpenInEditor,
+  handwritingMode = false,
+}) => {
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
   const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [language, setLanguage] = useState<OcrLang>('eng');
+  const [enhanceHandwriting, setEnhanceHandwriting] = useState<boolean>(handwritingMode);
+  const [noteTitle, setNoteTitle] = useState('CLEAN DIGITAL NOTES');
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState(0);
   const [statusLabel, setStatusLabel] = useState('');
@@ -100,6 +115,9 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
     setErrorMsg(null);
 
     try {
+      const recognitionInput = enhanceHandwriting
+        ? (await cleanImageDataUrl(imageUrl, 'strong-whiten')).cleanedDataUrl
+        : imageUrl;
       const worker = await createWorker(language, 1, {
         logger: (m) => {
           if (m.status) setStatusLabel(m.status);
@@ -110,7 +128,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
       });
       const {
         data: { text },
-      } = await worker.recognize(imageUrl);
+      } = await worker.recognize(recognitionInput);
       await worker.terminate();
 
       setExtractedText(text.trim());
@@ -145,6 +163,44 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
     onOpenInEditor(bytes, `Gear95-OCR-${Date.now()}.pdf`);
   };
 
+  const handleDownloadFormattedPdf = async () => {
+    if (!extractedText) return;
+    hapticTap('medium');
+    if (!(await consumeTrialOrRequirePro())) return;
+
+    const { width, height } = A4_CANVAS_PORTRAIT;
+    const margin = 100;
+    const cw = width - margin * 2;
+    const { canvas, ctx } = createCanvas(width, height, '#FFFFFF');
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(48, 48, width - 96, height - 96);
+
+    ctx.fillStyle = '#0F172A';
+    ctx.textAlign = 'left';
+    ctx.font = `900 38px ${UI_FONT_STACK}`;
+    ctx.fillText((noteTitle || 'CLEAN DIGITAL NOTES').toUpperCase(), margin, 128, cw);
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = `600 21px ${UI_FONT_STACK}`;
+    ctx.fillText(`Digitized Offline by Gear95 • ${new Date().toLocaleDateString('en-IN')}`, margin, 168);
+
+    ctx.strokeStyle = '#2563EB';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(margin, 192);
+    ctx.lineTo(width - margin, 192);
+    ctx.stroke();
+
+    ctx.fillStyle = '#1E293B';
+    ctx.font = `500 25px ${UI_FONT_STACK}`;
+    drawWrappedText(ctx, extractedText, margin, 250, cw, 40);
+
+    const out = await canvasesToPdfOutput([canvas], 'portrait');
+    await downloadBytes(out.pdfBytes, `Clean-Digital-Notes-${Date.now()}.pdf`, 'application/pdf', 'converted');
+    hapticNotify('success');
+  };
+
   return (
     <main className={`mx-auto max-w-4xl px-4 py-6 sm:px-6 ${isNativeApp() ? 'pb-28' : 'pb-12'}`}>
       <input
@@ -177,10 +233,12 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
           <ScanText className="h-7 w-7" />
         </div>
         <h1 className="font-display text-2xl font-extrabold text-slate-900 sm:text-3xl dark:text-white">
-          OCR Image to Text
+          {handwritingMode ? 'Handwriting to Clean Digital Text' : 'OCR Image to Text'}
         </h1>
         <p className="mt-1 text-xs text-slate-500 sm:text-sm dark:text-slate-400">
-          Extract copyable English &amp; Hindi text from photos, scans, or PDFs directly on-device.
+          {handwritingMode
+            ? 'Convert handwritten notebook pages into editable English & Hindi digital text and printable A4 PDF offline.'
+            : 'Extract copyable English & Hindi text from photos, scans, or PDFs directly on-device.'}
         </p>
       </div>
 
@@ -238,6 +296,16 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
             ))}
           </div>
         </div>
+
+        <label className="mt-3 flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-300">
+          <input
+            type="checkbox"
+            checked={enhanceHandwriting}
+            onChange={(e) => setEnhanceHandwriting(e.target.checked)}
+            className="rounded accent-[#2563EB]"
+          />
+          <span>Pre-whiten lined paper &amp; boost pen ink contrast before OCR</span>
+        </label>
 
         {/* Image Preview + Run Button */}
         {imageUrl && (
@@ -314,14 +382,32 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({ onBack, onOpenInEditor
                 </button>
                 <button
                   type="button"
+                  onClick={handleDownloadFormattedPdf}
+                  className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download Clean PDF</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleCreatePdf}
                   className="inline-flex items-center gap-1 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white"
                 >
                   <FileEdit className="h-3.5 w-3.5" />
-                  <span>Make PDF</span>
+                  <span>Open in Editor</span>
                 </button>
               </div>
             </div>
+
+            {handwritingMode && (
+              <input
+                type="text"
+                value={noteTitle}
+                onChange={(e) => setNoteTitle(e.target.value)}
+                placeholder="Clean PDF Document Title"
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-900 outline-none focus:border-[#2563EB]"
+              />
+            )}
 
             <textarea
               rows={9}

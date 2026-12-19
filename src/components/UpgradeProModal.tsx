@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Crown, Loader2, ShieldCheck, Sparkles, WifiOff, X } from 'lucide-react';
+import { CheckCircle2, Crown, Gift, Loader2, ShieldCheck, Sparkles, WifiOff, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   createRazorpayOrder,
@@ -16,7 +16,7 @@ interface UpgradeProModalProps {
 }
 
 export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => {
-  const { user, isOnline, activateProSubscription } = useAuth();
+  const { user, isOnline, activateProSubscription, setShowReferralModal } = useAuth();
   const [busy, setBusy] = useState(false);
   const [statusLabel, setStatusLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -250,6 +250,18 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
                 <span>Test / Demo Unlock (1 Year Pro)</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                setShowReferralModal(true);
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 py-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+            >
+              <Gift className="h-4 w-4" />
+              <span>Or Refer 3 Friends on WhatsApp → 1 Month Pro Free</span>
+            </button>
           </div>
 
           <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-400">

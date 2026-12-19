@@ -1,0 +1,240 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { ImagePlus, Images } from 'lucide-react';
+import { useAuth } from '../../contexts/AuthContext';
+import { downloadBytes } from '../../utils/pdfWorker';
+import { hapticNotify, hapticTap } from '../../utils/haptics';
+import {
+  generatePassportPhotoSheet,
+  type PassportBgMode,
+  type PassportPaperSize,
+} from '../../utils/studentToolsPdf';
+import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
+
+interface PassportPhotoSheetViewProps {
+  onBack: () => void;
+}
+
+export const PassportPhotoSheetView: React.FC<PassportPhotoSheetViewProps> = ({ onBack }) => {
+  const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
+  const [sourceUrl, setSourceUrl] = useState<string | null>(null);
+  const [count, setCount] = useState<8 | 12 | 24>(12);
+  const [paper, setPaper] = useState<PassportPaperSize>('a4');
+  const [bgMode, setBgMode] = useState<PassportBgMode>('white');
+  const [showCutBorders, setShowCutBorders] = useState(true);
+  const [captionText, setCaptionText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [output, setOutput] = useState<Awaited<ReturnType<typeof generatePassportPhotoSheet>> | null>(
+    null
+  );
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const handleFile = (file?: File) => {
+    if (!file) return;
+    if (!requireAuthForAction()) return;
+    setErrorMsg(null);
+    const fr = new FileReader();
+    fr.onload = () => setSourceUrl(String(fr.result || ''));
+    fr.readAsDataURL(file);
+  };
+
+  useEffect(() => {
+    if (!sourceUrl) {
+      setOutput(null);
+      return;
+    }
+    let cancelled = false;
+    setBusy(true);
+    setErrorMsg(null);
+    generatePassportPhotoSheet({
+      imageDataUrl: sourceUrl,
+      count,
+      paper,
+      bgMode,
+      showCutBorders,
+      captionText,
+    })
+      .then((res) => {
+        if (!cancelled) {
+          setOutput(res);
+          setBusy(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setErrorMsg(err instanceof Error ? err.message : 'Failed to build passport sheet.');
+          setBusy(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [sourceUrl, count, paper, bgMode, showCutBorders, captionText]);
+
+  const handleDownloadPdf = async () => {
+    if (!output) return;
+    hapticTap('medium');
+    if (!(await consumeTrialOrRequirePro())) return;
+    await downloadBytes(output.pdfBytes, `Passport-Sheet-${count}-${paper}.pdf`, 'application/pdf');
+    hapticNotify('success');
+  };
+
+  const handleDownloadJpg = async () => {
+    if (!output) return;
+    hapticTap('medium');
+    if (!(await consumeTrialOrRequirePro())) return;
+    await downloadBytes(output.jpgBlob, `Passport-Sheet-${count}-${paper}.jpg`, 'image/jpeg');
+    hapticNotify('success');
+  };
+
+  return (
+    <ToolPageShell
+      title="Photo to Passport Size Sheet"
+      subtitle="Whiten or set Passport Blue background and tile 8, 12, or 24 studio 35×45mm photos with cut borders on A4 or 4×6 print paper."
+      icon={Images}
+      accentClass="bg-indigo-50 text-indigo-600"
+      onBack={onBack}
+    >
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/*"
+        className="hidden"
+        onChange={(e) => {
+          handleFile(e.target.files?.[0]);
+          e.target.value = '';
+        }}
+      />
+
+      <div className="grid gap-6 lg:grid-cols-12">
+        <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-5">
+          <button
+            type="button"
+            onClick={() => {
+              if (!requireAuthForAction()) return;
+              fileRef.current?.click();
+            }}
+            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-3.5 text-sm font-bold text-white shadow-sm hover:bg-[#1D4ED8]"
+          >
+            <ImagePlus className="h-4 w-4" />
+            <span>{sourceUrl ? 'Change Portrait Photo' : 'Upload Portrait Photo'}</span>
+          </button>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-slate-700">
+              Photos Per Sheet
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {([8, 12, 24] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  onClick={() => setCount(n)}
+                  className={`rounded-xl border py-2.5 text-xs font-extrabold ${
+                    count === n
+                      ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
+                >
+                  {n} Photos
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-slate-700">
+              Print Paper Format
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: 'a4' as const, label: 'A4 Sheet (210×297mm)' },
+                { id: '4x6' as const, label: '4×6 Photo Paper' },
+              ].map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setPaper(p.id)}
+                  className={`rounded-xl border py-2.5 text-xs font-bold ${
+                    paper === p.id
+                      ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-bold text-slate-700">
+              Background Replacement
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                { id: 'white' as const, label: 'Studio White' },
+                { id: 'blue' as const, label: 'Passport Royal Blue' },
+                { id: 'sky-blue' as const, label: 'Soft Sky Blue' },
+                { id: 'original' as const, label: 'Keep Original' },
+              ].map((b) => (
+                <button
+                  key={b.id}
+                  type="button"
+                  onClick={() => setBgMode(b.id)}
+                  className={`rounded-xl border px-3 py-2 text-xs font-bold ${
+                    bgMode === b.id
+                      ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
+                >
+                  {b.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-bold text-slate-700">
+              Optional Sheet Header Label
+            </label>
+            <input
+              type="text"
+              value={captionText}
+              onChange={(e) => setCaptionText(e.target.value)}
+              placeholder="e.g. Rahul Sharma - Passport Prints"
+              className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-900 outline-none focus:border-[#2563EB]"
+            />
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+            <input
+              type="checkbox"
+              checked={showCutBorders}
+              onChange={(e) => setShowCutBorders(e.target.checked)}
+              className="rounded accent-[#2563EB]"
+            />
+            <span>Draw dashed scissor cut borders around every photo</span>
+          </label>
+
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-7">
+          <DocPreviewCard
+            title={`300-DPI Print Sheet Preview (${count} Photos • ${paper.toUpperCase()})`}
+            previewUrls={output?.previewDataUrls || []}
+            busy={busy}
+            emptyText="Upload any portrait photo to arrange 8, 12, or 24 studio passport copies on one sheet."
+            onDownloadPdf={handleDownloadPdf}
+            onDownloadJpg={handleDownloadJpg}
+          />
+        </div>
+      </div>
+    </ToolPageShell>
+  );
+};
