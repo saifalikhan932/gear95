@@ -38,7 +38,7 @@ function buildCallbackUrl(params: {
   return query ? `${CALLBACK_SCHEME}?${query}` : CALLBACK_SCHEME;
 }
 
-function shouldFallbackToRedirect(err: unknown): boolean {
+function isPopupBlockedOrUnsupported(err: unknown): boolean {
   const code =
     err && typeof err === 'object' && 'code' in err
       ? String((err as { code?: unknown }).code || '')
@@ -53,7 +53,7 @@ function shouldFallbackToRedirect(err: unknown): boolean {
 
 export const NativeAuthBridgeView: React.FC = () => {
   const [status, setStatus] = useState<'starting' | 'ready' | 'returning' | 'error'>('starting');
-  const [message, setMessage] = useState('Connecting securely with Google...');
+  const [message, setMessage] = useState('Opening Google Sign-In...');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deepLinkUrl, setDeepLinkUrl] = useState<string | null>(null);
   const startedRef = useRef(false);
@@ -92,7 +92,7 @@ export const NativeAuthBridgeView: React.FC = () => {
   }, []);
 
   const triggerGoogleAuth = useCallback(
-    async (allowRedirectFallback: boolean) => {
+    async (mode: 'auto' | 'manual') => {
       if (!isFirebaseConfigured || !auth || !googleProvider) {
         setStatus('error');
         setErrorMsg('Firebase Authentication is not configured.');
@@ -105,10 +105,19 @@ export const NativeAuthBridgeView: React.FC = () => {
       googleProvider.setCustomParameters({ prompt: 'select_account' });
 
       try {
+        // Trigger popup immediately before any await to preserve activation where permitted
         const result = await signInWithPopup(auth, googleProvider);
         await forwardTokensToApp(result);
       } catch (err) {
-        if (allowRedirectFallback && shouldFallbackToRedirect(err)) {
+        if (isPopupBlockedOrUnsupported(err)) {
+          if (mode === 'auto') {
+            // Do not route through a cross-site redirect that may be blocked by Chrome storage partitioning;
+            // show the clean one-tap fallback button so the click opens the popup directly.
+            setStatus('ready');
+            setMessage('Tap Continue with Google below to open Google Sign-In.');
+            return;
+          }
+
           try {
             sessionStorage.setItem(BRIDGE_REDIRECT_KEY, '1');
           } catch {
@@ -133,57 +142,42 @@ export const NativeAuthBridgeView: React.FC = () => {
 
     let active = true;
 
-    const init = async () => {
-      if (!isFirebaseConfigured || !auth || !googleProvider) {
-        if (active) {
-          setStatus('error');
-          setErrorMsg('Firebase Authentication is not configured.');
-        }
-        return;
+    let hadPendingManualRedirect = false;
+    try {
+      hadPendingManualRedirect = sessionStorage.getItem(BRIDGE_REDIRECT_KEY) === '1';
+      if (hadPendingManualRedirect) {
+        sessionStorage.removeItem(BRIDGE_REDIRECT_KEY);
       }
+    } catch {
+      hadPendingManualRedirect = false;
+    }
 
-      try {
-        const redirectResult = await getRedirectResult(auth);
-        if (!active) return;
-
-        if (redirectResult) {
-          await forwardTokensToApp(redirectResult);
-          return;
-        }
-      } catch (err) {
-        if (!active) return;
-        try {
-          sessionStorage.removeItem(BRIDGE_REDIRECT_KEY);
-        } catch {
-          // ignore
-        }
-        setStatus('error');
-        setErrorMsg(err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.');
-        return;
-      }
-
-      let alreadyStartedRedirect = false;
-      try {
-        alreadyStartedRedirect = sessionStorage.getItem(BRIDGE_REDIRECT_KEY) === '1';
-        if (alreadyStartedRedirect) {
-          sessionStorage.removeItem(BRIDGE_REDIRECT_KEY);
-        }
-      } catch {
-        alreadyStartedRedirect = false;
-      }
-
-      if (alreadyStartedRedirect) {
-        if (active) {
+    if (hadPendingManualRedirect && isFirebaseConfigured && auth && googleProvider) {
+      getRedirectResult(auth)
+        .then(async (redirectResult) => {
+          if (!active) return;
+          if (redirectResult) {
+            await forwardTokensToApp(redirectResult);
+            return;
+          }
           setStatus('ready');
           setMessage('Tap Continue with Google below to sign in to Gear95.');
-        }
-        return;
-      }
+        })
+        .catch((err) => {
+          if (!active) return;
+          setStatus('error');
+          setErrorMsg(
+            err instanceof Error ? err.message : 'Google Sign-In failed. Please try again.'
+          );
+        });
+      return () => {
+        active = false;
+      };
+    }
 
-      await triggerGoogleAuth(true);
-    };
+    // Automatically trigger Firebase Google Sign-In immediately on page load
+    void triggerGoogleAuth('auto');
 
-    void init();
     return () => {
       active = false;
     };
@@ -192,7 +186,7 @@ export const NativeAuthBridgeView: React.FC = () => {
   const cancelUrl = buildCallbackUrl({ error: 'USER_CANCELLED' });
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-5 text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-white p-5 text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
       <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 text-center shadow-xl dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#EFF6FF] dark:bg-blue-950/60">
           <Gear95Mark className="h-9 w-9" />
@@ -209,7 +203,7 @@ export const NativeAuthBridgeView: React.FC = () => {
           <div className="mt-6 flex flex-col items-center gap-3">
             <Loader2 className="h-8 w-8 animate-spin text-[#2563EB]" />
             <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-              Verified browser Google Sign-In
+              Connecting with Google...
             </span>
           </div>
         )}
@@ -240,7 +234,7 @@ export const NativeAuthBridgeView: React.FC = () => {
 
             <button
               type="button"
-              onClick={() => void triggerGoogleAuth(true)}
+              onClick={() => void triggerGoogleAuth('manual')}
               className="flex w-full items-center justify-center gap-2.5 rounded-xl bg-[#2563EB] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
             >
               <LogIn className="h-4 w-4" />

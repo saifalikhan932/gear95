@@ -14,7 +14,7 @@ function createMainWindow() {
     title: 'Gear95 - PDF Editor',
     icon: path.join(__dirname, 'icon.png'),
     autoHideMenuBar: true,
-    backgroundColor: '#0F172A',
+    backgroundColor: '#FFFFFF',
     show: false,
     webPreferences: {
       contextIsolation: true,
