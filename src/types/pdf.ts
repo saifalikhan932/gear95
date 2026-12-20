@@ -1,8 +1,9 @@
 export type ToolCategory =
   | 'student-exam'
+  | 'mp-online-csc'
   | 'shop-business'
   | 'forms-legal'
-  | 'pdf-core';
+  | 'office-pdf-core';
 
 export type CoreToolSubGroup =
   | 'edit-sign'
@@ -57,7 +58,24 @@ export type ToolId =
   | 'letter-application-maker'
   | 'hra-rent-receipt'
   | 'vehicle-sale-agreement'
-  | 'document-restorer';
+  | 'document-restorer'
+  | 'mpesb-vyapam-template'
+  | 'edistrict-bundle-formatter'
+  | 'samagra-ration-card'
+  | 'thermal-duplex-helper'
+  | 'ecommerce-label-cropper'
+  | 'masked-aadhaar-pan'
+  | 'cheque-dd-aligner'
+  | 'pocket-cheat-practical'
+  | 'name-mismatch-affidavit'
+  | 'bulk-photo-grid-a4'
+  | 'landlord-noc-pack'
+  | 'municipal-vital-pack'
+  | 'bank-kyc-dbt-form'
+  | 'family-doc-card'
+  | 'word-docx-editor'
+  | 'excel-xlsx-editor'
+  | 'pptx-slide-editor';
 
 export interface ToolDefinition {
   id: ToolId;

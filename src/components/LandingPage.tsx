@@ -72,38 +72,40 @@ const ToolGridCard: React.FC<ToolGridCardProps> = ({
         : 'border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70'
     }`}
   >
-    <div className="absolute right-3.5 top-3.5 flex items-center gap-1.5">
-      {tool.badge && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:bg-blue-950 dark:text-blue-300">
-          <Sparkles className="h-2.5 w-2.5" />
-          {tool.badge}
-        </span>
-      )}
-      <button
-        type="button"
-        aria-label={isFav ? `Unpin ${tool.name}` : `Pin ${tool.name} to Home`}
-        title={isFav ? 'Unpin from Home' : 'Pin to Home'}
-        onClick={(e) => onToggleFavorite(e, tool.id)}
-        className={`rounded-lg p-1.5 transition-colors ${
-          isFav
-            ? 'bg-amber-50 text-amber-500 dark:bg-amber-950/50 dark:text-amber-400'
-            : 'text-slate-300 hover:bg-slate-100 hover:text-amber-400 dark:text-slate-600 dark:hover:bg-slate-800'
-        }`}
+    <div className="mb-3.5 flex w-full items-start justify-between gap-2">
+      <div
+        className={`flex shrink-0 items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${
+          featured ? 'h-14 w-14 shadow-xs' : 'h-12 w-12'
+        } ${tool.accentBg} ${tool.accentText}`}
       >
-        <Star className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`} />
-      </button>
-    </div>
+        <ToolIcon name={tool.iconName} className={featured ? 'h-7 w-7' : 'h-6 w-6'} />
+      </div>
 
-    <div
-      className={`mb-4 flex items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${
-        featured ? 'h-14 w-14 shadow-xs' : 'h-12 w-12'
-      } ${tool.accentBg} ${tool.accentText}`}
-    >
-      <ToolIcon name={tool.iconName} className={featured ? 'h-7 w-7' : 'h-6 w-6'} />
+      <div className="flex shrink-0 items-center gap-1">
+        {tool.badge && (
+          <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:bg-blue-950 dark:text-blue-300">
+            <Sparkles className="h-2.5 w-2.5" />
+            {tool.badge}
+          </span>
+        )}
+        <button
+          type="button"
+          aria-label={isFav ? `Unpin ${tool.name}` : `Pin ${tool.name} to Home`}
+          title={isFav ? 'Unpin from Home' : 'Pin to Home'}
+          onClick={(e) => onToggleFavorite(e, tool.id)}
+          className={`rounded-lg p-1.5 transition-colors ${
+            isFav
+              ? 'bg-amber-50 text-amber-500 dark:bg-amber-950/50 dark:text-amber-400'
+              : 'text-slate-300 hover:bg-slate-100 hover:text-amber-400 dark:text-slate-600 dark:hover:bg-slate-800'
+          }`}
+        >
+          <Star className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`} />
+        </button>
+      </div>
     </div>
 
     <h3
-      className={`font-display font-bold text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400 ${
+      className={`w-full font-display font-bold leading-snug text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400 ${
         featured ? 'text-lg font-extrabold' : 'text-base'
       }`}
     >
@@ -394,18 +396,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       hapticTap('light');
                       onSelectTool(tool.id);
                     }}
-                    className="flex items-center gap-3 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-blue-900/60 dark:bg-blue-950/30"
+                    className="flex items-start gap-3 rounded-2xl border border-blue-200/80 bg-blue-50/40 p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-blue-900/60 dark:bg-blue-950/30"
                   >
                     <span
-                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+                      className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
                     >
                       <ToolIcon name={tool.iconName} className="h-5 w-5" />
                     </span>
-                    <div className="min-w-0">
-                      <div className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
+                    <div className="min-w-0 flex-1">
+                      <div className="line-clamp-2 font-display text-sm font-bold leading-snug text-slate-900 dark:text-white">
                         {tool.name}
                       </div>
-                      <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                      <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
                         {tool.categoryLabel}
                       </div>
                     </div>
@@ -443,18 +445,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                     hapticTap('light');
                     onSelectTool(tool.id);
                   }}
-                  className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900"
+                  className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900"
                 >
                   <span
-                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+                    className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
                   >
                     <ToolIcon name={tool.iconName} className="h-5 w-5" />
                   </span>
-                  <div className="min-w-0">
-                    <div className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
+                  <div className="min-w-0 flex-1">
+                    <div className="line-clamp-2 font-display text-sm font-bold leading-snug text-slate-900 dark:text-white">
                       {tool.name}
                     </div>
-                    <div className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
                       {tool.categoryLabel}
                     </div>
                   </div>

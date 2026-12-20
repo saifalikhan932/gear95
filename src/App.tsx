@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Camera, FileUp, Loader2, ShieldCheck, Wand2 } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
@@ -6,27 +6,141 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { Footer } from './components/SeoSections';
-import { PdfEditorWorkspace } from './components/PdfEditorWorkspace';
-import { ToolWorkspace } from './components/ToolWorkspace';
-import { DocumentScannerView } from './components/DocumentScannerView';
-import { OcrToolView } from './components/OcrToolView';
-import { IdCardPrintToolView } from './components/IdCardPrintToolView';
-import { ExamResizerToolView } from './components/ExamResizerToolView';
-import { ExamDopPhotoView } from './components/tools/ExamDopPhotoView';
-import { PassportPhotoSheetView } from './components/tools/PassportPhotoSheetView';
-import { QuestionPaperCertView } from './components/tools/QuestionPaperCertView';
-import { BookletIndexView } from './components/tools/BookletIndexView';
-import { ShopInvoiceBillView } from './components/tools/ShopInvoiceBillView';
-import { VisitingCardQrPosterView } from './components/tools/VisitingCardQrPosterView';
-import { GovCardA4SaverView } from './components/tools/GovCardA4SaverView';
-import { EmiByajSalaryView } from './components/tools/EmiByajSalaryView';
-import { FeeReceiptStudentIdView } from './components/tools/FeeReceiptStudentIdView';
-import { BatchWatermarkStampView } from './components/tools/BatchWatermarkStampView';
-import { ResumeBiodataView } from './components/tools/ResumeBiodataView';
-import { LetterApplicationView } from './components/tools/LetterApplicationView';
-import { HraRentReceiptView } from './components/tools/HraRentReceiptView';
-import { VehicleSaleAgreementView } from './components/tools/VehicleSaleAgreementView';
-import { DocumentRestorerView } from './components/tools/DocumentRestorerView';
+
+const PdfEditorWorkspace = lazy(() =>
+  import('./components/PdfEditorWorkspace').then((m) => ({ default: m.PdfEditorWorkspace }))
+);
+const ToolWorkspace = lazy(() =>
+  import('./components/ToolWorkspace').then((m) => ({ default: m.ToolWorkspace }))
+);
+const DocumentScannerView = lazy(() =>
+  import('./components/DocumentScannerView').then((m) => ({ default: m.DocumentScannerView }))
+);
+const OcrToolView = lazy(() =>
+  import('./components/OcrToolView').then((m) => ({ default: m.OcrToolView }))
+);
+const ExamResizerToolView = lazy(() =>
+  import('./components/ExamResizerToolView').then((m) => ({ default: m.ExamResizerToolView }))
+);
+const ExamDopPhotoView = lazy(() =>
+  import('./components/tools/ExamDopPhotoView').then((m) => ({ default: m.ExamDopPhotoView }))
+);
+const PassportPhotoSheetView = lazy(() =>
+  import('./components/tools/PassportPhotoSheetView').then((m) => ({
+    default: m.PassportPhotoSheetView,
+  }))
+);
+const QuestionPaperCertView = lazy(() =>
+  import('./components/tools/QuestionPaperCertView').then((m) => ({
+    default: m.QuestionPaperCertView,
+  }))
+);
+const PocketCheatPracticalView = lazy(() =>
+  import('./components/tools/PocketCheatPracticalView').then((m) => ({
+    default: m.PocketCheatPracticalView,
+  }))
+);
+const BookletIndexView = lazy(() =>
+  import('./components/tools/BookletIndexView').then((m) => ({ default: m.BookletIndexView }))
+);
+const MpesbVyapamView = lazy(() =>
+  import('./components/tools/MpesbVyapamView').then((m) => ({ default: m.MpesbVyapamView }))
+);
+const EdistrictBundleView = lazy(() =>
+  import('./components/tools/EdistrictBundleView').then((m) => ({ default: m.EdistrictBundleView }))
+);
+const SamagraRationView = lazy(() =>
+  import('./components/tools/SamagraRationView').then((m) => ({ default: m.SamagraRationView }))
+);
+const MaskedAadhaarView = lazy(() =>
+  import('./components/tools/MaskedAadhaarView').then((m) => ({ default: m.MaskedAadhaarView }))
+);
+const BankDbtKycView = lazy(() =>
+  import('./components/tools/BankDbtKycView').then((m) => ({ default: m.BankDbtKycView }))
+);
+const ShopInvoiceBillView = lazy(() =>
+  import('./components/tools/ShopInvoiceBillView').then((m) => ({ default: m.ShopInvoiceBillView }))
+);
+const VisitingCardQrPosterView = lazy(() =>
+  import('./components/tools/VisitingCardQrPosterView').then((m) => ({
+    default: m.VisitingCardQrPosterView,
+  }))
+);
+const GovCardA4SaverView = lazy(() =>
+  import('./components/tools/GovCardA4SaverView').then((m) => ({ default: m.GovCardA4SaverView }))
+);
+const EmiByajSalaryView = lazy(() =>
+  import('./components/tools/EmiByajSalaryView').then((m) => ({ default: m.EmiByajSalaryView }))
+);
+const FeeReceiptStudentIdView = lazy(() =>
+  import('./components/tools/FeeReceiptStudentIdView').then((m) => ({
+    default: m.FeeReceiptStudentIdView,
+  }))
+);
+const ThermalDuplexView = lazy(() =>
+  import('./components/tools/ThermalDuplexView').then((m) => ({ default: m.ThermalDuplexView }))
+);
+const EcommerceLabelView = lazy(() =>
+  import('./components/tools/EcommerceLabelView').then((m) => ({ default: m.EcommerceLabelView }))
+);
+const ChequeDdAlignerView = lazy(() =>
+  import('./components/tools/ChequeDdAlignerView').then((m) => ({ default: m.ChequeDdAlignerView }))
+);
+const BulkPhotoGridView = lazy(() =>
+  import('./components/tools/BulkPhotoGridView').then((m) => ({ default: m.BulkPhotoGridView }))
+);
+const BatchWatermarkStampView = lazy(() =>
+  import('./components/tools/BatchWatermarkStampView').then((m) => ({
+    default: m.BatchWatermarkStampView,
+  }))
+);
+const ResumeBiodataView = lazy(() =>
+  import('./components/tools/ResumeBiodataView').then((m) => ({ default: m.ResumeBiodataView }))
+);
+const LetterApplicationView = lazy(() =>
+  import('./components/tools/LetterApplicationView').then((m) => ({
+    default: m.LetterApplicationView,
+  }))
+);
+const HraRentReceiptView = lazy(() =>
+  import('./components/tools/HraRentReceiptView').then((m) => ({ default: m.HraRentReceiptView }))
+);
+const VehicleSaleAgreementView = lazy(() =>
+  import('./components/tools/VehicleSaleAgreementView').then((m) => ({
+    default: m.VehicleSaleAgreementView,
+  }))
+);
+const DocumentRestorerView = lazy(() =>
+  import('./components/tools/DocumentRestorerView').then((m) => ({
+    default: m.DocumentRestorerView,
+  }))
+);
+const NameMismatchAffidavitView = lazy(() =>
+  import('./components/tools/NameMismatchAffidavitView').then((m) => ({
+    default: m.NameMismatchAffidavitView,
+  }))
+);
+const LandlordNocView = lazy(() =>
+  import('./components/tools/LandlordNocView').then((m) => ({ default: m.LandlordNocView }))
+);
+const MunicipalVitalView = lazy(() =>
+  import('./components/tools/MunicipalVitalView').then((m) => ({ default: m.MunicipalVitalView }))
+);
+const FamilyDocCardView = lazy(() =>
+  import('./components/tools/FamilyDocCardView').then((m) => ({ default: m.FamilyDocCardView }))
+);
+const WordDocxEditorView = lazy(() =>
+  import('./components/tools/WordDocxEditorView').then((m) => ({ default: m.WordDocxEditorView }))
+);
+const ExcelSheetEditorView = lazy(() =>
+  import('./components/tools/ExcelSheetEditorView').then((m) => ({ default: m.ExcelSheetEditorView }))
+);
+const PptxSlideEditorView = lazy(() =>
+  import('./components/tools/PptxSlideEditorView').then((m) => ({ default: m.PptxSlideEditorView }))
+);
+const AdminDashboardView = lazy(() =>
+  import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
+);
 import { ReferralModal } from './components/ReferralModal';
 import { DownloadAppsModal } from './components/DownloadAppsModal';
 import { NativeSaveModal } from './components/NativeSaveModal';
@@ -39,7 +153,13 @@ import { AuthModal } from './components/AuthModal';
 import { SessionKickedModal } from './components/SessionKickedModal';
 import { UpgradeProModal } from './components/UpgradeProModal';
 import { AdminPinModal, AdminRouteGate } from './components/AdminPinModal';
-import { AdminDashboardView } from './components/AdminDashboardView';
+
+const LazyFallback = () => (
+  <div className="flex min-h-[45vh] flex-col items-center justify-center gap-2 text-slate-600">
+    <Loader2 className="h-7 w-7 animate-spin text-[#2563EB]" />
+    <span className="text-xs font-bold">Loading tool cleanly...</span>
+  </div>
+);
 import {
   LEGAL_POLICY_LINKS,
   LegalPoliciesModal,
@@ -97,19 +217,36 @@ const CUSTOM_TOOL_IDS = new Set<ToolId>([
   'exam-dop-photo',
   'passport-photo-sheet',
   'question-paper-cert',
+  'pocket-cheat-practical',
   'handwriting-to-text',
   'booklet-index-maker',
+  'mpesb-vyapam-template',
+  'edistrict-bundle-formatter',
+  'samagra-ration-card',
+  'masked-aadhaar-pan',
+  'bank-kyc-dbt-form',
   'shop-invoice-bill',
   'visiting-card-qr',
   'gov-card-a4-print',
   'emi-byaj-salary',
   'fee-receipt-student-id',
+  'thermal-duplex-helper',
+  'ecommerce-label-cropper',
+  'cheque-dd-aligner',
+  'bulk-photo-grid-a4',
   'batch-watermark-stamp',
   'resume-biodata-maker',
   'letter-application-maker',
   'hra-rent-receipt',
   'vehicle-sale-agreement',
   'document-restorer',
+  'name-mismatch-affidavit',
+  'landlord-noc-pack',
+  'municipal-vital-pack',
+  'family-doc-card',
+  'word-docx-editor',
+  'excel-xlsx-editor',
+  'pptx-slide-editor',
 ]);
 
 export function App() {
@@ -125,6 +262,7 @@ export function App() {
     setShowUpgradeModal,
     showReferralModal,
     setShowReferralModal,
+    siteAnnouncement,
     requireAuthForAction,
   } = useAuth();
 
@@ -526,7 +664,9 @@ export function App() {
         </div>
       ) : isAdminRoute || showAdminDashboard ? (
         isAdminOwner && (adminVerified || showAdminDashboard) ? (
-          <AdminDashboardView verified={adminVerified} onBack={exitAdmin} />
+          <Suspense fallback={<LazyFallback />}>
+            <AdminDashboardView verified={adminVerified} onBack={exitAdmin} />
+          </Suspense>
         ) : (
           <AdminRouteGate
             isAdminOwner={isAdminOwner}
@@ -538,23 +678,46 @@ export function App() {
           />
         )
       ) : route.view === 'editor' ? (
-        <PdfEditorWorkspace
-          pdfBytes={route.pdfBytes}
-          fileName={route.fileName}
-          initialTab={route.initialTab}
-          initialMode={route.initialMode}
-          darkMode={darkMode}
-          onToggleDarkMode={() => setDarkMode((d) => !d)}
-          onExit={() => {
-            setRoute({ view: 'home' });
-            if (isNative && mobileTab === 'editor') setMobileTab('home');
-          }}
-          registerBackHandler={(fn) => {
-            editorBackHandlerRef.current = fn;
-          }}
-        />
+        <Suspense fallback={<LazyFallback />}>
+          <PdfEditorWorkspace
+            pdfBytes={route.pdfBytes}
+            fileName={route.fileName}
+            initialTab={route.initialTab}
+            initialMode={route.initialMode}
+            darkMode={darkMode}
+            onToggleDarkMode={() => setDarkMode((d) => !d)}
+            onExit={() => {
+              setRoute({ view: 'home' });
+              if (isNative && mobileTab === 'editor') setMobileTab('home');
+            }}
+            registerBackHandler={(fn) => {
+              editorBackHandlerRef.current = fn;
+            }}
+          />
+        </Suspense>
       ) : (
         <div className="flex min-h-screen flex-col bg-white text-slate-900 transition-colors dark:bg-[#0F172A] dark:text-slate-100">
+          {siteAnnouncement.enabled && siteAnnouncement.text.trim() && (
+            <div
+              className={`px-4 py-2 text-center text-xs font-semibold text-white ${
+                siteAnnouncement.color === 'emerald'
+                  ? 'bg-emerald-600'
+                  : siteAnnouncement.color === 'amber'
+                    ? 'bg-amber-600'
+                    : siteAnnouncement.color === 'rose'
+                      ? 'bg-rose-600'
+                      : 'bg-[#2563EB]'
+              }`}
+            >
+              {siteAnnouncement.badge && (
+                <span className="mr-2 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+                  {siteAnnouncement.badge}
+                </span>
+              )}
+              <span>{siteAnnouncement.text}</span>
+            </div>
+          )}
+
           <Navbar
             darkMode={darkMode}
             onToggleDarkMode={() => {
@@ -599,35 +762,39 @@ export function App() {
             )}
 
             {route.view === 'scanner' && (
-              <DocumentScannerView
-                onBack={() => {
-                  setRoute({ view: 'home' });
-                  if (isNative) {
-                    setMobileTab(
-                      lastEditorReturnTabRef.current === 'editor'
-                        ? 'home'
-                        : lastEditorReturnTabRef.current
-                    );
-                  }
-                }}
-                onOpenInEditor={openBytesInEditor}
-              />
+              <Suspense fallback={<LazyFallback />}>
+                <DocumentScannerView
+                  onBack={() => {
+                    setRoute({ view: 'home' });
+                    if (isNative) {
+                      setMobileTab(
+                        lastEditorReturnTabRef.current === 'editor'
+                          ? 'home'
+                          : lastEditorReturnTabRef.current
+                      );
+                    }
+                  }}
+                  onOpenInEditor={openBytesInEditor}
+                />
+              </Suspense>
             )}
 
             {route.view === 'ocr' && (
-              <OcrToolView
-                onBack={() => {
-                  setRoute({ view: 'home' });
-                  if (isNative) {
-                    setMobileTab(
-                      lastEditorReturnTabRef.current === 'editor'
-                        ? 'home'
-                        : lastEditorReturnTabRef.current
-                    );
-                  }
-                }}
-                onOpenInEditor={openBytesInEditor}
-              />
+              <Suspense fallback={<LazyFallback />}>
+                <OcrToolView
+                  onBack={() => {
+                    setRoute({ view: 'home' });
+                    if (isNative) {
+                      setMobileTab(
+                        lastEditorReturnTabRef.current === 'editor'
+                          ? 'home'
+                          : lastEditorReturnTabRef.current
+                      );
+                    }
+                  }}
+                  onOpenInEditor={openBytesInEditor}
+                />
+              </Suspense>
             )}
 
             {route.view === 'custom-tool' && (() => {
@@ -641,63 +808,101 @@ export function App() {
                   );
                 }
               };
-              switch (route.toolId) {
-                case 'id-card-print':
-                  return <IdCardPrintToolView onBack={handleCustomBack} />;
-                case 'exam-resizer':
-                  return <ExamResizerToolView onBack={handleCustomBack} />;
-                case 'exam-dop-photo':
-                  return <ExamDopPhotoView onBack={handleCustomBack} />;
-                case 'passport-photo-sheet':
-                  return <PassportPhotoSheetView onBack={handleCustomBack} />;
-                case 'question-paper-cert':
-                  return <QuestionPaperCertView onBack={handleCustomBack} />;
-                case 'handwriting-to-text':
-                  return (
-                    <OcrToolView
-                      handwritingMode
-                      onBack={handleCustomBack}
-                      onOpenInEditor={openBytesInEditor}
-                    />
-                  );
-                case 'booklet-index-maker':
-                  return <BookletIndexView onBack={handleCustomBack} />;
-                case 'shop-invoice-bill':
-                  return <ShopInvoiceBillView onBack={handleCustomBack} />;
-                case 'visiting-card-qr':
-                  return <VisitingCardQrPosterView onBack={handleCustomBack} />;
-                case 'gov-card-a4-print':
-                  return <GovCardA4SaverView onBack={handleCustomBack} />;
-                case 'emi-byaj-salary':
-                  return <EmiByajSalaryView onBack={handleCustomBack} />;
-                case 'fee-receipt-student-id':
-                  return <FeeReceiptStudentIdView onBack={handleCustomBack} />;
-                case 'batch-watermark-stamp':
-                  return <BatchWatermarkStampView onBack={handleCustomBack} />;
-                case 'resume-biodata-maker':
-                  return <ResumeBiodataView onBack={handleCustomBack} />;
-                case 'letter-application-maker':
-                  return <LetterApplicationView onBack={handleCustomBack} />;
-                case 'hra-rent-receipt':
-                  return <HraRentReceiptView onBack={handleCustomBack} />;
-                case 'vehicle-sale-agreement':
-                  return <VehicleSaleAgreementView onBack={handleCustomBack} />;
-                case 'document-restorer':
-                  return <DocumentRestorerView onBack={handleCustomBack} />;
-                default:
-                  return null;
-              }
+              const renderCustom = () => {
+                switch (route.toolId) {
+                  case 'id-card-print':
+                  case 'gov-card-a4-print':
+                    return <GovCardA4SaverView onBack={handleCustomBack} />;
+                  case 'exam-resizer':
+                    return <ExamResizerToolView onBack={handleCustomBack} />;
+                  case 'exam-dop-photo':
+                    return <ExamDopPhotoView onBack={handleCustomBack} />;
+                  case 'passport-photo-sheet':
+                    return <PassportPhotoSheetView onBack={handleCustomBack} />;
+                  case 'question-paper-cert':
+                    return <QuestionPaperCertView onBack={handleCustomBack} />;
+                  case 'pocket-cheat-practical':
+                    return <PocketCheatPracticalView onBack={handleCustomBack} />;
+                  case 'handwriting-to-text':
+                    return (
+                      <OcrToolView
+                        handwritingMode
+                        onBack={handleCustomBack}
+                        onOpenInEditor={openBytesInEditor}
+                      />
+                    );
+                  case 'booklet-index-maker':
+                    return <BookletIndexView onBack={handleCustomBack} />;
+                  case 'mpesb-vyapam-template':
+                    return <MpesbVyapamView onBack={handleCustomBack} />;
+                  case 'edistrict-bundle-formatter':
+                    return <EdistrictBundleView onBack={handleCustomBack} />;
+                  case 'samagra-ration-card':
+                    return <SamagraRationView onBack={handleCustomBack} />;
+                  case 'masked-aadhaar-pan':
+                    return <MaskedAadhaarView onBack={handleCustomBack} />;
+                  case 'bank-kyc-dbt-form':
+                    return <BankDbtKycView onBack={handleCustomBack} />;
+                  case 'shop-invoice-bill':
+                    return <ShopInvoiceBillView onBack={handleCustomBack} />;
+                  case 'visiting-card-qr':
+                    return <VisitingCardQrPosterView onBack={handleCustomBack} />;
+                  case 'emi-byaj-salary':
+                    return <EmiByajSalaryView onBack={handleCustomBack} />;
+                  case 'fee-receipt-student-id':
+                    return <FeeReceiptStudentIdView onBack={handleCustomBack} />;
+                  case 'thermal-duplex-helper':
+                    return <ThermalDuplexView onBack={handleCustomBack} />;
+                  case 'ecommerce-label-cropper':
+                    return <EcommerceLabelView onBack={handleCustomBack} />;
+                  case 'cheque-dd-aligner':
+                    return <ChequeDdAlignerView onBack={handleCustomBack} />;
+                  case 'bulk-photo-grid-a4':
+                    return <BulkPhotoGridView onBack={handleCustomBack} />;
+                  case 'batch-watermark-stamp':
+                    return <BatchWatermarkStampView onBack={handleCustomBack} />;
+                  case 'resume-biodata-maker':
+                    return <ResumeBiodataView onBack={handleCustomBack} />;
+                  case 'letter-application-maker':
+                    return <LetterApplicationView onBack={handleCustomBack} />;
+                  case 'hra-rent-receipt':
+                    return <HraRentReceiptView onBack={handleCustomBack} />;
+                  case 'vehicle-sale-agreement':
+                    return <VehicleSaleAgreementView onBack={handleCustomBack} />;
+                  case 'document-restorer':
+                    return <DocumentRestorerView onBack={handleCustomBack} />;
+                  case 'name-mismatch-affidavit':
+                    return <NameMismatchAffidavitView onBack={handleCustomBack} />;
+                  case 'landlord-noc-pack':
+                    return <LandlordNocView onBack={handleCustomBack} />;
+                  case 'municipal-vital-pack':
+                    return <MunicipalVitalView onBack={handleCustomBack} />;
+                  case 'family-doc-card':
+                    return <FamilyDocCardView onBack={handleCustomBack} />;
+                  case 'word-docx-editor':
+                    return <WordDocxEditorView onBack={handleCustomBack} />;
+                  case 'excel-xlsx-editor':
+                    return <ExcelSheetEditorView onBack={handleCustomBack} />;
+                  case 'pptx-slide-editor':
+                    return <PptxSlideEditorView onBack={handleCustomBack} />;
+                  default:
+                    return null;
+                }
+              };
+              return <Suspense fallback={<LazyFallback />}>{renderCustom()}</Suspense>;
             })()}
 
             {route.view === 'tool' && (
-              <ToolWorkspace
-                tool={getToolById(route.toolId)}
-                onBack={() => {
-                  setRoute({ view: 'home' });
-                  if (isNative) setMobileTab('tools');
-                }}
-                onOpenInEditor={openBytesInEditor}
-              />
+              <Suspense fallback={<LazyFallback />}>
+                <ToolWorkspace
+                  tool={getToolById(route.toolId)}
+                  onBack={() => {
+                    setRoute({ view: 'home' });
+                    if (isNative) setMobileTab('tools');
+                  }}
+                  onOpenInEditor={openBytesInEditor}
+                />
+              </Suspense>
             )}
 
             {route.view === 'editor-picker' && (() => {

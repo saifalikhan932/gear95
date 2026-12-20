@@ -58,16 +58,20 @@ declare global {
   }
 }
 
+export type SubscriptionPlanId = 'monthly_19' | 'yearly_149';
+
 export interface CreatedRazorpayOrder {
   orderId: string;
   amount: number;
   currency: string;
   key: string;
+  planId: SubscriptionPlanId;
 }
 
 export async function createRazorpayOrder(params: {
   uid: string;
   email: string;
+  plan: SubscriptionPlanId;
 }): Promise<CreatedRazorpayOrder> {
   const res = await fetch(RAZORPAY_CREATE_ORDER_URL, {
     method: 'POST',
@@ -75,6 +79,7 @@ export async function createRazorpayOrder(params: {
     body: JSON.stringify({
       uid: params.uid,
       email: params.email,
+      plan: params.plan,
     }),
   });
 
@@ -84,6 +89,7 @@ export async function createRazorpayOrder(params: {
     amount?: number;
     currency?: string;
     key?: string;
+    planId?: SubscriptionPlanId;
     error?: string;
   };
 
@@ -94,11 +100,13 @@ export async function createRazorpayOrder(params: {
     );
   }
 
+  const expectedAmount = params.plan === 'yearly_149' ? 14900 : 1900;
   return {
     orderId,
-    amount: Number(data.amount) || 1900,
+    amount: Number(data.amount) || expectedAmount,
     currency: data.currency || 'INR',
     key: data.key || RAZORPAY_KEY_ID,
+    planId: data.planId || params.plan,
   };
 }
 

@@ -62,6 +62,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     const body = parseBody(req.body);
     const uid = typeof body.uid === 'string' ? body.uid.trim() : '';
     const email = typeof body.email === 'string' ? body.email.trim() : '';
+    const rawPlan = typeof body.plan === 'string' ? body.plan.trim() : 'monthly_19';
+    const planId = rawPlan === 'yearly_149' ? 'yearly_149' : 'monthly_19';
+    const planConfig =
+      planId === 'yearly_149'
+        ? { amount: 14900, label: 'Gear95 Pro - 1 Year Best-Value Plan (365 Days)' }
+        : { amount: 1900, label: 'Gear95 Pro - Monthly Starter Plan (30 Days)' };
     const receiptUid = uid ? uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 14) : 'pro';
 
     const authHeader = `Basic ${Buffer.from(`${keyId}:${keySecret}`).toString('base64')}`;
@@ -73,12 +79,13 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        amount: 1900,
+        amount: planConfig.amount,
         currency: 'INR',
         receipt: `g95_${receiptUid}_${Date.now()}`,
         payment_capture: 1,
         notes: {
-          plan: 'Gear95 Pro - 1 Year Subscription',
+          planId,
+          plan: planConfig.label,
           ...(uid ? { uid } : {}),
           ...(email ? { email } : {}),
         },
@@ -104,9 +111,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     res.status(200).json({
       orderId: data.id,
       id: data.id,
-      amount: data.amount ?? 1900,
+      amount: data.amount ?? planConfig.amount,
       currency: data.currency ?? 'INR',
       key: keyId,
+      planId,
     });
   } catch (err) {
     res.status(500).json({

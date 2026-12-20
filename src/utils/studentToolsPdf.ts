@@ -235,12 +235,118 @@ export function replacePhotoEdgeBackground(
 
 export type PassportBgMode = 'original' | 'white' | 'blue' | 'sky-blue';
 export type PassportPaperSize = 'a4' | '4x6';
+export type SuitOverlayType =
+  | 'none'
+  | 'mens-navy-suit'
+  | 'mens-black-suit'
+  | 'womens-blazer'
+  | 'formal-shirt';
+
+function drawFormalAttireOverlay(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  suit: SuitOverlayType,
+  shoulderYOffsetPct = 0
+) {
+  if (suit === 'none') return;
+  const topY = Math.round(h * (0.68 + shoulderYOffsetPct / 100));
+  const cx = Math.round(w / 2);
+
+  const jacketColor =
+    suit === 'mens-black-suit'
+      ? '#111827'
+      : suit === 'mens-navy-suit'
+        ? '#1E293B'
+        : suit === 'womens-blazer'
+          ? '#312E81'
+          : '#F8FAFC';
+
+  const lapelColor =
+    suit === 'mens-black-suit'
+      ? '#1F2937'
+      : suit === 'mens-navy-suit'
+        ? '#27364F'
+        : suit === 'womens-blazer'
+          ? '#3730A3'
+          : '#E2E8F0';
+
+  ctx.save();
+  // Jacket / Shirt shoulder contour spanning full lower frame cleanly
+  ctx.fillStyle = jacketColor;
+  ctx.beginPath();
+  ctx.moveTo(0, h);
+  ctx.lineTo(0, Math.round(h * 0.8));
+  ctx.quadraticCurveTo(w * 0.16, topY, cx - 58, topY - 12);
+  ctx.lineTo(cx + 58, topY - 12);
+  ctx.quadraticCurveTo(w * 0.84, topY, w, Math.round(h * 0.8));
+  ctx.lineTo(w, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp White Dress Shirt V-Neck
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.moveTo(cx - 56, topY - 12);
+  ctx.lineTo(cx + 56, topY - 12);
+  ctx.lineTo(cx + 28, h);
+  ctx.lineTo(cx - 28, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Shirt Collar Tips
+  ctx.strokeStyle = '#CBD5E1';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(cx - 56, topY - 10);
+  ctx.lineTo(cx - 12, topY + 26);
+  ctx.lineTo(cx, topY + 12);
+  ctx.lineTo(cx + 12, topY + 26);
+  ctx.lineTo(cx + 56, topY - 10);
+  ctx.stroke();
+
+  if (suit === 'mens-navy-suit' || suit === 'mens-black-suit') {
+    // Silk Tie Knot + Blade
+    const tieCol = suit === 'mens-navy-suit' ? '#991B1B' : '#1D4ED8';
+    ctx.fillStyle = tieCol;
+    ctx.beginPath();
+    ctx.moveTo(cx - 13, topY + 14);
+    ctx.lineTo(cx + 13, topY + 14);
+    ctx.lineTo(cx + 18, h);
+    ctx.lineTo(cx - 18, h);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  if (suit !== 'formal-shirt') {
+    // Notched Suit Lapels
+    ctx.fillStyle = lapelColor;
+    ctx.beginPath();
+    ctx.moveTo(cx - 56, topY - 10);
+    ctx.lineTo(cx - 98, topY + 28);
+    ctx.lineTo(cx - 18, h);
+    ctx.lineTo(cx - 14, h);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(cx + 56, topY - 10);
+    ctx.lineTo(cx + 98, topY + 28);
+    ctx.lineTo(cx + 18, h);
+    ctx.lineTo(cx + 14, h);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+}
 
 export async function generatePassportPhotoSheet(opts: {
   imageDataUrl: string;
   count: 8 | 12 | 24;
   paper: PassportPaperSize;
   bgMode: PassportBgMode;
+  suitOverlay?: SuitOverlayType;
+  suitOffsetY?: number;
   showCutBorders: boolean;
   captionText?: string;
 }): Promise<GeneratedDocOutput> {
@@ -262,6 +368,10 @@ export async function generatePassportPhotoSheet(opts: {
           ? '#60A5FA'
           : '#FFFFFF';
     replacePhotoEdgeBackground(singlePhoto, photoH, bgHex);
+  }
+
+  if (opts.suitOverlay && opts.suitOverlay !== 'none') {
+    drawFormalAttireOverlay(pCtx, photoW, photoH, opts.suitOverlay, opts.suitOffsetY || 0);
   }
 
   const sheetDim =
@@ -847,4 +957,228 @@ export async function generateBookletWithIndex(opts: {
   const jpgBlob = firstCanvas ? await canvasToBlob(firstCanvas, 'image/jpeg', 0.92) : blob;
 
   return { pdfBytes, blob, previewDataUrls, jpgBlob };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  5. 4-COLUMN POCKET CHEAT SHEET & B.TECH PRACTICAL FILE MAKER              */
+/* -------------------------------------------------------------------------- */
+export async function generateFourColumnCheatSheetPdf(opts: {
+  title: string;
+  subjectCode: string;
+  notesText: string;
+  fontSizePx?: number;
+}): Promise<GeneratedDocOutput> {
+  const { width, height } = A4_CANVAS_PORTRAIT;
+  const { canvas, ctx } = createCanvas(width, height, '#FFFFFF');
+  const margin = 44;
+  const cols = 4;
+  const colGap = 24;
+  const colW = Math.floor((width - margin * 2 - colGap * (cols - 1)) / cols);
+  const topY = 96;
+  const maxY = height - 48;
+
+  ctx.fillStyle = '#0F172A';
+  ctx.fillRect(0, 0, width, 64);
+  ctx.fillStyle = '#FFFFFF';
+  ctx.textAlign = 'left';
+  ctx.font = `900 24px ${UI_FONT_STACK}`;
+  ctx.fillText(opts.title || 'LAST-MINUTE POCKET REVISION SHEET', margin, 42, width - 380);
+  ctx.textAlign = 'right';
+  ctx.fillStyle = '#93C5FD';
+  ctx.font = `700 20px ${UI_FONT_STACK}`;
+  ctx.fillText(opts.subjectCode || '4-Col Print • Cut & Fold', width - margin, 42);
+
+  // Dashed column fold/cut guides
+  for (let c = 1; c < cols; c++) {
+    const gx = margin + c * colW + (c - 0.5) * colGap;
+    ctx.save();
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(gx, 72);
+    ctx.lineTo(gx, height - 24);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const fSize = Math.max(13, Math.min(24, opts.fontSizePx || 17));
+  const lh = Math.round(fSize * 1.38);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#0F172A';
+  ctx.font = `500 ${fSize}px ${UI_FONT_STACK}`;
+
+  // Flow wrapped paragraphs smoothly across all 4 vertical columns
+  const lines: string[] = [];
+  const rawParas = (opts.notesText || '').replace(/\r\n/g, '\n').split('\n');
+  for (const para of rawParas) {
+    if (!para.trim()) {
+      lines.push('');
+      continue;
+    }
+    const words = para.split(/\s+/);
+    let cur = '';
+    for (const w of words) {
+      const test = cur ? `${cur} ${w}` : w;
+      if (ctx.measureText(test).width > colW - 8 && cur) {
+        lines.push(cur);
+        cur = w;
+      } else {
+        cur = test;
+      }
+    }
+    if (cur) lines.push(cur);
+  }
+
+  let col = 0;
+  let y = topY;
+  for (const line of lines) {
+    if (y > maxY) {
+      col++;
+      y = topY;
+      if (col >= cols) break;
+    }
+    const x = margin + col * (colW + colGap);
+    const isHeading = /^(#|\d+\.|UNIT|CH|FORMULA|NOTE|IMP)/i.test(line.trim());
+    ctx.font = `${isHeading ? '800' : '500'} ${fSize}px ${UI_FONT_STACK}`;
+    ctx.fillStyle = isHeading ? '#1D4ED8' : '#0F172A';
+    ctx.fillText(line.replace(/^#+\s*/, ''), x, y);
+    y += line === '' ? Math.round(lh * 0.6) : lh;
+  }
+
+  return await canvasesToPdfOutput([canvas], 'portrait');
+}
+
+export interface BtechPracticalInput {
+  collegeName: string;
+  department: string;
+  subjectNameCode: string;
+  studentName: string;
+  rollNo: string;
+  semesterBranch: string;
+  submittedTo: string;
+  experimentNo: string;
+  aim: string;
+  apparatusOrTech: string;
+  codeOrAlgorithm: string;
+  outputSummary: string;
+}
+
+export async function generateBtechPracticalFilePdf(
+  input: BtechPracticalInput
+): Promise<GeneratedDocOutput> {
+  const { width, height } = A4_CANVAS_PORTRAIT;
+  const margin = 100;
+  const cw = width - margin * 2;
+
+  // Page 1: Formal College Practical Cover Page
+  const { canvas: cover, ctx: cCtx } = createCanvas(width, height, '#FFFFFF');
+  cCtx.strokeStyle = '#0F172A';
+  cCtx.lineWidth = 6;
+  cCtx.strokeRect(56, 56, width - 112, height - 112);
+  cCtx.strokeStyle = '#2563EB';
+  cCtx.lineWidth = 2;
+  cCtx.strokeRect(72, 72, width - 144, height - 144);
+
+  cCtx.textAlign = 'center';
+  cCtx.fillStyle = '#0F172A';
+  cCtx.font = `900 44px ${UI_FONT_STACK}`;
+  cCtx.fillText((input.collegeName || 'INSTITUTE OF ENGINEERING & TECHNOLOGY').toUpperCase(), width / 2, 220, cw);
+
+  cCtx.fillStyle = '#2563EB';
+  cCtx.font = `800 30px ${UI_FONT_STACK}`;
+  cCtx.fillText(input.department || 'Department of Computer Science & Engineering', width / 2, 290, cw);
+
+  cCtx.fillStyle = '#0F172A';
+  cCtx.font = `900 66px ${SERIF_FONT_STACK}`;
+  cCtx.fillText('PRACTICAL LAB FILE', width / 2, 540);
+
+  cCtx.fillStyle = '#EFF6FF';
+  drawRoundedRectPath(cCtx, 180, 620, width - 360, 140, 18);
+  cCtx.fill();
+  cCtx.strokeStyle = '#93C5FD';
+  cCtx.lineWidth = 2.5;
+  cCtx.stroke();
+  cCtx.fillStyle = '#1E3A8A';
+  cCtx.font = `800 32px ${UI_FONT_STACK}`;
+  cCtx.fillText(input.subjectNameCode || 'CS-502: Database Management Systems Lab', width / 2, 702, width - 400);
+
+  // Submitted By / Submitted To
+  cCtx.fillStyle = '#F8FAFC';
+  drawRoundedRectPath(cCtx, margin, height - 620, cw, 340, 18);
+  cCtx.fill();
+  cCtx.strokeStyle = '#CBD5E1';
+  cCtx.lineWidth = 2;
+  cCtx.stroke();
+
+  cCtx.textAlign = 'left';
+  cCtx.fillStyle = '#2563EB';
+  cCtx.font = `800 24px ${UI_FONT_STACK}`;
+  cCtx.fillText('SUBMITTED BY:', margin + 40, height - 555);
+  cCtx.fillStyle = '#0F172A';
+  cCtx.font = `700 26px ${UI_FONT_STACK}`;
+  cCtx.fillText(`Name: ${input.studentName || 'Student Name'}`, margin + 40, height - 505);
+  cCtx.fillText(`Enrollment / Roll No: ${input.rollNo || '-'}`, margin + 40, height - 455);
+  cCtx.fillText(`Class / Sem: ${input.semesterBranch || '-'}`, margin + 40, height - 405);
+
+  cCtx.textAlign = 'right';
+  cCtx.fillStyle = '#2563EB';
+  cCtx.font = `800 24px ${UI_FONT_STACK}`;
+  cCtx.fillText('SUBMITTED TO:', width - margin - 40, height - 555);
+  cCtx.fillStyle = '#0F172A';
+  cCtx.font = `700 26px ${UI_FONT_STACK}`;
+  cCtx.fillText(input.submittedTo || 'Faculty In-Charge', width - margin - 40, height - 505);
+  cCtx.fillText('External / Internal Examiner Sign', width - margin - 40, height - 340);
+
+  // Page 2: Experiment Sheet
+  const { canvas: exp, ctx: eCtx } = createCanvas(width, height, '#FFFFFF');
+  eCtx.strokeStyle = '#CBD5E1';
+  eCtx.lineWidth = 3;
+  eCtx.strokeRect(48, 48, width - 96, height - 96);
+
+  eCtx.fillStyle = '#0F172A';
+  eCtx.fillRect(48, 48, width - 96, 110);
+  eCtx.fillStyle = '#FFFFFF';
+  eCtx.textAlign = 'left';
+  eCtx.font = `900 32px ${UI_FONT_STACK}`;
+  eCtx.fillText(`EXPERIMENT ${input.experimentNo || '01'}`, margin, 114);
+  eCtx.textAlign = 'right';
+  eCtx.fillStyle = '#93C5FD';
+  eCtx.font = `700 22px ${UI_FONT_STACK}`;
+  eCtx.fillText(`${input.studentName} (${input.rollNo})`, width - margin, 112);
+
+  let y = 225;
+  const drawLabBlock = (heading: string, text: string, mono = false) => {
+    eCtx.textAlign = 'left';
+    eCtx.fillStyle = '#2563EB';
+    eCtx.font = `800 25px ${UI_FONT_STACK}`;
+    eCtx.fillText(heading.toUpperCase(), margin, y);
+    y += 38;
+    eCtx.fillStyle = mono ? '#0F172A' : '#1E293B';
+    eCtx.font = mono ? `500 21px monospace` : `500 24px ${UI_FONT_STACK}`;
+    if (mono) {
+      eCtx.fillStyle = '#F8FAFC';
+      drawRoundedRectPath(eCtx, margin, y - 24, cw, 540, 12);
+      eCtx.fill();
+      eCtx.strokeStyle = '#E2E8F0';
+      eCtx.lineWidth = 2;
+      eCtx.stroke();
+      eCtx.fillStyle = '#0F172A';
+      y = drawWrappedText(eCtx, text || '-', margin + 20, y + 10, cw - 40, 32) + 46;
+    } else {
+      y = drawWrappedText(eCtx, text || '-', margin, y, cw, 36) + 34;
+    }
+  };
+
+  drawLabBlock('1. Aim / Objective:', input.aim);
+  drawLabBlock('2. Software / Apparatus Required:', input.apparatusOrTech);
+  drawLabBlock('3. Program Code / Procedure / Algorithm:', input.codeOrAlgorithm, true);
+  drawLabBlock('4. Result & Viva Output:', input.outputSummary);
+
+  eCtx.textAlign = 'right';
+  eCtx.fillStyle = '#475569';
+  eCtx.font = `700 22px ${UI_FONT_STACK}`;
+  eCtx.fillText('Faculty Signature & Grade: ____________', width - margin, height - 86);
+
+  return await canvasesToPdfOutput([cover, exp], 'portrait');
 }

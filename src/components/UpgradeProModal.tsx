@@ -8,6 +8,7 @@ import {
   RAZORPAY_KEY_ID,
   verifyRazorpayPayment,
   type RazorpayOptions,
+  type SubscriptionPlanId,
 } from '../utils/razorpay';
 import { hapticNotify, hapticTap } from '../utils/haptics';
 
@@ -15,11 +16,45 @@ interface UpgradeProModalProps {
   onClose: () => void;
 }
 
+const PLANS: Array<{
+  id: SubscriptionPlanId;
+  title: string;
+  price: number;
+  period: string;
+  days: number;
+  tag: string;
+  sub: string;
+  popular?: boolean;
+}> = [
+  {
+    id: 'yearly_149',
+    title: 'Annual Best-Value Plan',
+    price: 149,
+    period: 'Year',
+    days: 365,
+    tag: 'Most Popular • Save 35%',
+    sub: 'Just ₹12.40/month • Full 365 days unlocked',
+    popular: true,
+  },
+  {
+    id: 'monthly_19',
+    title: 'Monthly Starter Plan',
+    price: 19,
+    period: 'Month',
+    days: 30,
+    tag: '30 Days Access',
+    sub: 'Cheaper than a cup of tea • Renew anytime',
+  },
+];
+
 export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => {
   const { user, isOnline, activateProSubscription, setShowReferralModal } = useAuth();
+  const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlanId>('yearly_149');
   const [busy, setBusy] = useState(false);
   const [statusLabel, setStatusLabel] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const activePlan = PLANS.find((p) => p.id === selectedPlan) || PLANS[0];
 
   useEffect(() => {
     if (isOnline) {
@@ -37,7 +72,7 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
     }
     hapticTap('medium');
     setBusy(true);
-    setStatusLabel('Creating secure order...');
+    setStatusLabel(`Creating ₹${activePlan.price} order...`);
     setErrorMsg(null);
 
     if (!isRazorpayConfigured) {
@@ -50,7 +85,11 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
     try {
       const [loaded, order] = await Promise.all([
         loadRazorpayScript(),
-        createRazorpayOrder({ uid: user.uid, email: user.email }),
+        createRazorpayOrder({
+          uid: user.uid,
+          email: user.email,
+          plan: selectedPlan,
+        }),
       ]);
 
       if (!loaded || !window.Razorpay) {
@@ -66,10 +105,10 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
 
       const options: RazorpayOptions = {
         key: order.key || RAZORPAY_KEY_ID || 'rzp_live_UAIF2hVByPKZym',
-        amount: order.amount || 1900,
+        amount: order.amount || activePlan.price * 100,
         currency: order.currency || 'INR',
         name: 'Gear95',
-        description: 'Gear95 Pro - 1 Year Subscription',
+        description: `Gear95 Pro - ${activePlan.title} (${activePlan.days} Days)`,
         order_id: order.orderId,
         prefill: {
           name: user?.displayName || '',
@@ -92,7 +131,8 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
             await activateProSubscription(
               response.razorpay_payment_id,
               'razorpay',
-              verifiedOrderId
+              verifiedOrderId,
+              selectedPlan
             );
             hapticNotify('success');
           } catch (err) {
@@ -135,7 +175,12 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
     setBusy(true);
     setErrorMsg(null);
     try {
-      await activateProSubscription(`demo_pay_${Date.now()}`, 'demo');
+      await activateProSubscription(
+        `demo_pay_${Date.now()}`,
+        'demo',
+        undefined,
+        selectedPlan
+      );
       hapticNotify('success');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to unlock demo Pro.');
@@ -151,10 +196,10 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+        className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
       >
         {/* Royal Blue Hero Header */}
-        <div className="relative bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E40AF] px-6 pb-6 pt-7 text-white">
+        <div className="relative bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E40AF] px-6 pb-5 pt-6 text-white">
           <button
             type="button"
             onClick={onClose}
@@ -171,60 +216,100 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
             </span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/20 px-2.5 py-1 text-[11px] font-bold text-emerald-100 ring-1 ring-emerald-300/35">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />
-              140+ users upgraded to Gear95 Pro today
+              140+ users upgraded today
             </span>
           </div>
 
-          <div className="mt-3 flex flex-wrap items-baseline gap-2">
-            <span className="font-display text-4xl font-extrabold">₹19</span>
-            <span className="text-sm font-semibold text-blue-100">/ Year</span>
-            <span className="rounded-full bg-amber-300/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
-              No Watermark • 365 Days
-            </span>
-          </div>
-          <p className="mt-1.5 text-xs font-bold text-amber-200">
-            ₹19 / Year (Only ₹1.58/month — cheaper than a cup of tea!)
-          </p>
+          <h3 className="font-display mt-3 text-xl font-extrabold leading-tight">
+            Choose Your Pro Plan — Unlock Everything
+          </h3>
           <p className="mt-1 text-xs text-blue-100">
-            Your high-res preview is ready! Unlock instant clean downloads across Web, Android, Windows, macOS &amp; iOS.
+            Zero watermark across all 50+ Indian utility, CSC, Office (Word/Excel/PPT) &amp; PDF tools — 100% offline.
           </p>
         </div>
 
-        <div className="p-6">
-          <ul className="space-y-2.5">
+        <div className="p-5">
+          {/* Dual Plan Selector: ₹149/Year vs ₹19/Month */}
+          <div className="grid gap-2.5">
+            {PLANS.map((plan) => {
+              const isSelected = selectedPlan === plan.id;
+              return (
+                <button
+                  key={plan.id}
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    setSelectedPlan(plan.id);
+                  }}
+                  className={`relative flex items-center justify-between rounded-2xl border-2 p-3.5 text-left transition-all ${
+                    isSelected
+                      ? 'border-[#2563EB] bg-blue-50/70 shadow-sm dark:border-blue-500 dark:bg-blue-950/40'
+                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-700 dark:bg-slate-800/70'
+                  }`}
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-sm font-extrabold text-slate-900 dark:text-white">
+                        {plan.title}
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                          plan.popular
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {plan.tag}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      {plan.sub}
+                    </p>
+                  </div>
+                  <div className="ml-3 text-right">
+                    <div className="font-display text-2xl font-extrabold text-[#2563EB] dark:text-blue-400">
+                      ₹{plan.price}
+                    </div>
+                    <div className="text-[10px] font-bold uppercase text-slate-500">
+                      /{plan.period}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <ul className="mt-4 space-y-2">
             {[
-              'No Watermark — Clean Official, Exam & Print-Ready Exports',
-              'Unlimited Offline Tools & Custom Business Stamps (PAID / APPROVED / Custom Seal)',
-              'ID Card A4 Print Sheet (85.6×54mm), Exam Photo/Sign KB Resizer & <100KB PDF Compress',
-              '1-Click Scan Shadow Cleaner, Bank Statement PDF to Excel CSV & AES-256 Lock',
-              'Unlimited Inline Text Editing, Signature Vault & OCR (1 Year Full Access)',
+              'No Watermark — Official MPESB, e-District, GST Bills & Legal Drafts',
+              'Unlimited Live Word (.docx), Excel (.xlsx) & PowerPoint (.pptx) Editors',
+              'Unlimited ID Card / Gov Card A4 Savers, Thermal & Duplex Print Tools',
+              'Custom Business Seals (PAID / APPROVED) & Offline PDF Compression <100KB',
             ].map((item) => (
               <li
                 key={item}
-                className="flex items-start gap-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200"
+                className="flex items-start gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200"
               >
-                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-[#2563EB] dark:text-blue-400" />
+                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2563EB] dark:text-blue-400" />
                 <span>{item}</span>
               </li>
             ))}
           </ul>
 
           {!isOnline && (
-            <div className="mt-4 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
+            <div className="mt-3 flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
               <WifiOff className="h-4 w-4 shrink-0" />
-              <span>
-                You are offline. Connect to the internet to complete your ₹19 / Year Razorpay checkout.
-              </span>
+              <span>Internet is required for Razorpay checkout.</span>
             </div>
           )}
 
           {errorMsg && (
-            <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
+            <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">
               {errorMsg}
             </div>
           )}
 
-          <div className="mt-6 space-y-2.5">
+          <div className="mt-4 space-y-2">
             <button
               type="button"
               disabled={busy || !isOnline}
@@ -236,7 +321,10 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
               ) : (
                 <Sparkles className="h-4 w-4" />
               )}
-              <span>{statusLabel || 'Subscribe with Razorpay — ₹19 / Year'}</span>
+              <span>
+                {statusLabel ||
+                  `Pay ₹${activePlan.price} / ${activePlan.period} with Razorpay`}
+              </span>
             </button>
 
             {!isRazorpayConfigured && (
@@ -244,10 +332,10 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
                 type="button"
                 disabled={busy}
                 onClick={handleDemoUnlock}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-blue-200 bg-blue-50 py-3 text-xs font-bold text-[#2563EB] hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300"
+                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-blue-200 bg-blue-50 py-2.5 text-xs font-bold text-[#2563EB]"
               >
                 <Crown className="h-4 w-4" />
-                <span>Test / Demo Unlock (1 Year Pro)</span>
+                <span>Test / Demo Unlock ({activePlan.days} Days)</span>
               </button>
             )}
 
@@ -264,9 +352,9 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
             </button>
           </div>
 
-          <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-400">
+          <div className="mt-3 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-400">
             <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />
-            <span>Secured by Razorpay • 1 Year Full Access</span>
+            <span>Secured by Razorpay • Instant {activePlan.days}-Day Unlock</span>
           </div>
         </div>
       </div>

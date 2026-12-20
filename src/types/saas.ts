@@ -1,3 +1,13 @@
+export type SubscriptionPlanId = 'monthly_19' | 'yearly_149';
+
+export interface GlobalAnnouncementConfig {
+  enabled: boolean;
+  badge: string;
+  text: string;
+  color: 'blue' | 'emerald' | 'amber' | 'rose';
+  updatedAt: number;
+}
+
 export interface SaasUserProfile {
   uid: string;
   email: string;
@@ -7,6 +17,7 @@ export interface SaasUserProfile {
   trialsUsed: number;
   freeUsesRemaining: number;
   subscriptionExpiry: number | null;
+  subscriptionPlan?: SubscriptionPlanId | null;
   isBlocked: boolean;
   createdAt: number;
   lastLoginAt: number;
@@ -21,6 +32,7 @@ export interface PaymentRecord {
   email: string;
   amountInr: number;
   amountPaise: number;
+  planId?: SubscriptionPlanId;
   razorpayPaymentId: string;
   razorpayOrderId?: string;
   method: 'razorpay' | 'demo' | 'admin-grant';

@@ -47,7 +47,40 @@ import {
   REFERRAL_REWARD_DAYS,
   REFERRAL_TARGET_COUNT,
 } from '../utils/referral';
-import type { PaymentRecord, SaasUserProfile } from '../types/saas';
+import type {
+  GlobalAnnouncementConfig,
+  PaymentRecord,
+  SaasUserProfile,
+  SubscriptionPlanId,
+} from '../types/saas';
+
+const DEMO_SITE_CONFIG_KEY = 'gear95-demo-site-config-v1';
+const DEFAULT_SITE_ANNOUNCEMENT: GlobalAnnouncementConfig = {
+  enabled: false,
+  badge: 'NEW',
+  text: '',
+  color: 'blue',
+  updatedAt: 0,
+};
+
+function readDemoSiteConfig(): GlobalAnnouncementConfig {
+  try {
+    const raw = localStorage.getItem(DEMO_SITE_CONFIG_KEY);
+    if (!raw) return DEFAULT_SITE_ANNOUNCEMENT;
+    return { ...DEFAULT_SITE_ANNOUNCEMENT, ...(JSON.parse(raw) as Partial<GlobalAnnouncementConfig>) };
+  } catch {
+    return DEFAULT_SITE_ANNOUNCEMENT;
+  }
+}
+
+function writeDemoSiteConfig(cfg: GlobalAnnouncementConfig) {
+  try {
+    localStorage.setItem(DEMO_SITE_CONFIG_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore
+  }
+  window.dispatchEvent(new Event('gear95-site-config-sync'));
+}
 
 const NATIVE_AUTH_URL = 'https://gear95.vercel.app/?native_auth=1';
 const NATIVE_AUTH_CALLBACK_PREFIX = 'gear95://auth-callback';
@@ -337,14 +370,18 @@ interface AuthContextValue {
   activateProSubscription: (
     paymentId: string,
     method: 'razorpay' | 'demo',
-    orderId?: string
+    orderId?: string,
+    planId?: SubscriptionPlanId
   ) => Promise<void>;
+  siteAnnouncement: GlobalAnnouncementConfig;
+  updateSiteAnnouncement: (cfg: Omit<GlobalAnnouncementConfig, 'updatedAt'>) => Promise<void>;
   // Admin methods
   subscribeAdminData: (
     onUsers: (users: SaasUserProfile[]) => void,
     onPayments: (payments: PaymentRecord[]) => void
   ) => () => void;
-  adminGrantPro: (uid: string) => Promise<void>;
+  adminGrantPro: (uid: string, days?: number) => Promise<void>;
+  adminResetFreeTrials: (uid: string) => Promise<void>;
   adminRevokePro: (uid: string) => Promise<void>;
   adminToggleBlock: (uid: string, blocked: boolean) => Promise<void>;
 }
@@ -362,6 +399,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [upgradeAfterAuth, setUpgradeAfterAuth] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [showReferralModal, setShowReferralModal] = useState(false);
+  const [siteAnnouncement, setSiteAnnouncement] = useState<GlobalAnnouncementConfig>(() =>
+    readDemoSiteConfig()
+  );
 
   const writingSessionRef = useRef(false);
   const pendingAuthActionRef = useRef<Promise<void> | null>(null);
@@ -384,6 +424,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // ignore storage errors
     }
+  }, []);
+
+  // Subscribe to Live Global Announcement Banner (Firestore config/site)
+  useEffect(() => {
+    if (!isFirebaseConfigured || !db) {
+      const syncLocal = () => setSiteAnnouncement(readDemoSiteConfig());
+      syncLocal();
+      window.addEventListener('gear95-site-config-sync', syncLocal);
+      return () => window.removeEventListener('gear95-site-config-sync', syncLocal);
+    }
+
+    const unsub = onSnapshot(
+      doc(db, 'config', 'site'),
+      (snap) => {
+        if (!snap.exists()) {
+          setSiteAnnouncement(DEFAULT_SITE_ANNOUNCEMENT);
+          return;
+        }
+        const d = snap.data();
+        const rawAnn =
+          (d.announcement as Partial<GlobalAnnouncementConfig> | undefined) || d;
+        setSiteAnnouncement({
+          enabled: Boolean(rawAnn.enabled),
+          badge: typeof rawAnn.badge === 'string' ? rawAnn.badge : 'UPDATE',
+          text: typeof rawAnn.text === 'string' ? rawAnn.text : '',
+          color:
+            rawAnn.color === 'emerald' || rawAnn.color === 'amber' || rawAnn.color === 'rose'
+              ? rawAnn.color
+              : 'blue',
+          updatedAt: Number(rawAnn.updatedAt || 0),
+        });
+      },
+      () => {
+        // ignore if config/site doesn't exist yet or rules restrict offline
+      }
+    );
+    return () => unsub();
   }, []);
 
   const openAuthModal = useCallback((promptUpgradeAfter = false) => {
@@ -1392,15 +1469,22 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const activateProSubscription = async (
     paymentId: string,
     method: 'razorpay' | 'demo',
-    orderId?: string
+    orderId?: string,
+    planId: SubscriptionPlanId = 'yearly_149'
   ) => {
     if (!user) return;
+    const isMonthly = planId === 'monthly_19';
+    const durationMs = isMonthly ? ONE_MONTH_MS : ONE_YEAR_MS;
+    const amountInr = isMonthly ? 19 : 149;
+    const amountPaise = isMonthly ? 1900 : 14900;
+
     const baseTime = Math.max(Date.now(), user.subscriptionExpiry || 0);
-    const newExpiry = baseTime + ONE_YEAR_MS;
+    const newExpiry = baseTime + durationMs;
 
     const updatedUser: SaasUserProfile = {
       ...user,
       subscriptionExpiry: newExpiry,
+      subscriptionPlan: planId,
     };
 
     // Immediately update React state & local cache so isProActive unlocks without refresh
@@ -1412,8 +1496,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const paymentPayload: Omit<PaymentRecord, 'id'> = {
       uid: user.uid,
       email: user.email,
-      amountInr: 19,
-      amountPaise: 1900,
+      amountInr,
+      amountPaise,
+      planId,
       razorpayPaymentId: paymentId,
       ...(orderId ? { razorpayOrderId: orderId } : {}),
       method,
@@ -1425,12 +1510,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await Promise.all([
         updateDoc(doc(db, 'users', user.uid), {
           subscriptionExpiry: newExpiry,
+          subscriptionPlan: planId,
         }),
         addDoc(collection(db, 'payments'), paymentPayload),
       ]);
     } else {
       const users = readDemoUsers().map((u) =>
-        u.uid === user.uid ? { ...u, subscriptionExpiry: newExpiry } : u
+        u.uid === user.uid
+          ? { ...u, subscriptionExpiry: newExpiry, subscriptionPlan: planId }
+          : u
       );
       writeDemoUsers(users);
       const payments = readDemoPayments();
@@ -1605,13 +1693,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     []
   );
 
-  const adminGrantPro = async (uid: string) => {
-    const expiry = Date.now() + ONE_YEAR_MS;
+  const adminGrantPro = async (uid: string, days = 365) => {
+    const expiry = Date.now() + Math.max(1, days) * 24 * 60 * 60 * 1000;
+    const planId: SubscriptionPlanId = days <= 35 ? 'monthly_19' : 'yearly_149';
     if (isFirebaseConfigured && db) {
-      await updateDoc(doc(db, 'users', uid), { subscriptionExpiry: expiry });
+      await updateDoc(doc(db, 'users', uid), {
+        subscriptionExpiry: expiry,
+        subscriptionPlan: planId,
+      });
     } else {
       writeDemoUsers(
-        readDemoUsers().map((u) => (u.uid === uid ? { ...u, subscriptionExpiry: expiry } : u))
+        readDemoUsers().map((u) =>
+          u.uid === uid ? { ...u, subscriptionExpiry: expiry, subscriptionPlan: planId } : u
+        )
+      );
+    }
+  };
+
+  const adminResetFreeTrials = async (uid: string) => {
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'users', uid), {
+        trialsUsed: 0,
+        freeUsesRemaining: MAX_FREE_TRIALS,
+      });
+    } else {
+      writeDemoUsers(
+        readDemoUsers().map((u) =>
+          u.uid === uid ? { ...u, trialsUsed: 0, freeUsesRemaining: MAX_FREE_TRIALS } : u
+        )
+      );
+    }
+  };
+
+  const updateSiteAnnouncement = async (
+    cfg: Omit<GlobalAnnouncementConfig, 'updatedAt'>
+  ) => {
+    const payload: GlobalAnnouncementConfig = {
+      ...cfg,
+      updatedAt: Date.now(),
+    };
+    setSiteAnnouncement(payload);
+    writeDemoSiteConfig(payload);
+    if (isFirebaseConfigured && db) {
+      await setDoc(
+        doc(db, 'config', 'site'),
+        {
+          announcement: payload,
+          ...payload,
+        },
+        { merge: true }
       );
     }
   };
@@ -1668,8 +1798,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         requireAuthForAction,
         consumeTrialOrRequirePro,
         activateProSubscription,
+        siteAnnouncement,
+        updateSiteAnnouncement,
         subscribeAdminData,
         adminGrantPro,
+        adminResetFreeTrials,
         adminRevokePro,
         adminToggleBlock,
       }}

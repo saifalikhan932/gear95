@@ -118,12 +118,12 @@ export const Navbar: React.FC<NavbarProps> = ({
       ref={navRef}
       className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-[#0F172A]/95"
     >
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
         {/* Left: Custom SVG Logo */}
         <button
           type="button"
           onClick={handleLogoTap}
-          className="group flex items-center rounded-lg py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+          className="group flex shrink-0 items-center rounded-lg py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           aria-label="Gear95 Home"
         >
           <BrandLogo size="md" />
@@ -131,13 +131,13 @@ export const Navbar: React.FC<NavbarProps> = ({
 
         {/* Center/Left Navigation Dropdowns (Web / Desktop only) */}
         {!isNative && (
-          <nav className="hidden items-center gap-1 md:flex" aria-label="Main Navigation">
+          <nav className="hidden shrink-0 items-center gap-0.5 md:flex lg:gap-1" aria-label="Main Navigation">
           {/* Edit PDF Dropdown */}
           <div className="relative">
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'edit' ? null : 'edit')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-semibold transition-colors lg:px-3 ${
                 openMenu === 'edit'
                   ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
@@ -181,7 +181,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'convert' ? null : 'convert')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-semibold transition-colors lg:px-3 ${
                 openMenu === 'convert'
                   ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
@@ -251,7 +251,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'organize' ? null : 'organize')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-semibold transition-colors lg:px-3 ${
                 openMenu === 'organize'
                   ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
@@ -290,7 +290,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'all' ? null : 'all')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-semibold transition-colors lg:px-3 ${
                 openMenu === 'all'
                   ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
@@ -345,10 +345,10 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
 
                 <div
-                  className={`grid grid-cols-1 gap-4 ${
+                  className={`grid grid-cols-1 gap-3.5 ${
                     visibleMenuCategories.length === 1
                       ? 'md:grid-cols-3 lg:grid-cols-4'
-                      : 'sm:grid-cols-2 lg:grid-cols-4'
+                      : 'sm:grid-cols-2 lg:grid-cols-5'
                   }`}
                 >
                   {visibleMenuCategories.map((cat) => {
@@ -396,14 +396,14 @@ export const Navbar: React.FC<NavbarProps> = ({
                               key={tool.id}
                               type="button"
                               onClick={() => handlePick(tool.id)}
-                              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-white hover:text-[#2563EB] dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400"
+                              className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-white hover:text-[#2563EB] dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400"
                             >
-                              <span className={`shrink-0 ${tool.accentText}`}>
+                              <span className={`mt-0.5 shrink-0 ${tool.accentText}`}>
                                 <ToolIcon name={tool.iconName} className="h-4 w-4" />
                               </span>
-                              <span className="min-w-0 flex-1 truncate">{tool.name}</span>
+                              <span className="min-w-0 flex-1 leading-snug">{tool.name}</span>
                               {tool.badge && (
-                                <span className="shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-[#2563EB] dark:bg-blue-950 dark:text-blue-300">
+                                <span className="mt-0.5 shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-[#2563EB] dark:bg-blue-950 dark:text-blue-300">
                                   {tool.badge}
                                 </span>
                               )}
@@ -423,7 +423,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'download' ? null : 'download')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-semibold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-semibold transition-colors lg:px-3 ${
                 openMenu === 'download'
                   ? 'bg-blue-50 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-blue-600 dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400'
@@ -560,12 +560,12 @@ export const Navbar: React.FC<NavbarProps> = ({
         )}
 
         {/* Right: Refer Free Pro + Plan Status + Quick Launch + Light/Dark Toggle */}
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
           <button
             type="button"
             onClick={() => setShowReferralModal(true)}
             title="Refer 3 Friends & Get 1 Month Pro Free"
-            className="hidden items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700 transition-colors hover:bg-emerald-100 lg:inline-flex"
+            className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-extrabold text-emerald-700 transition-colors hover:bg-emerald-100 xl:inline-flex"
           >
             <Gift className="h-3.5 w-3.5" />
             <span>Free Pro</span>
@@ -586,9 +586,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                   ? `Verify your email (${user.email})`
                   : isProActive
                     ? `Gear95 Pro Active (${user.email})`
-                    : `${user.freeUsesRemaining} Free Trials Left — Click to Upgrade to ₹19 / Year Pro`
+                    : `${user.freeUsesRemaining} Free Trials Left — Click to Upgrade from ₹19/mo`
               }
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors ${
                 isProActive
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/60 dark:text-emerald-300'
                   : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/60 dark:text-amber-300'
@@ -607,19 +607,19 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => openAuthModal(false)}
-              title="Sign In or Create Account for 2 Free PDF Trials • Pro ₹19 / Year"
-              className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] transition-colors hover:bg-blue-100 dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60"
+              title="Sign In or Create Account for 2 Free PDF Trials • Pro ₹19/mo or ₹149/yr"
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] transition-colors hover:bg-blue-100 dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60"
             >
               <Crown className="h-3.5 w-3.5 text-amber-500" />
               <span>Sign In / Pro ₹19</span>
-              <span className="hidden rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] text-slate-700 sm:inline dark:bg-slate-900 dark:text-slate-200">
+              <span className="hidden rounded-full bg-white/90 px-1.5 py-0.5 text-[10px] text-slate-700 xl:inline dark:bg-slate-900 dark:text-slate-200">
                 2 Free Trials
               </span>
             </button>
           )}
 
           {isNative ? (
-            <span className="hidden items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#2563EB] sm:inline-flex dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-400">
+            <span className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-bold text-[#2563EB] sm:inline-flex dark:border-blue-800/70 dark:bg-blue-950/60 dark:text-blue-400">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               <span>Offline</span>
             </span>
@@ -627,7 +627,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => handlePick('edit-pdf')}
-              className="hidden items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] sm:inline-flex"
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#2563EB] px-3.5 py-2 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] sm:inline-flex"
             >
               <Sparkles className="h-4 w-4" />
               <span>Open PDF Editor</span>
