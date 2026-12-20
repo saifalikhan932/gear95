@@ -50,7 +50,6 @@ export default defineConfig(({ mode }) => {
         manifest: false,
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,mjs,wasm,webmanifest}'],
-          globIgnores: ['**/ort-wasm-*.wasm'],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           navigateFallback: 'index.html',
@@ -73,19 +72,8 @@ export default defineConfig(({ mode }) => {
               options: {
                 cacheName: 'gear95-ocr-assets',
                 expiration: {
-                  maxEntries: 30,
+                  maxEntries: 60,
                   maxAgeSeconds: 60 * 60 * 24 * 90,
-                },
-              },
-            },
-            {
-              urlPattern: /\/assets\/ort-.*\.wasm$/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gear95-ai-runtime',
-                expiration: {
-                  maxEntries: 12,
-                  maxAgeSeconds: 60 * 60 * 24 * 180,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

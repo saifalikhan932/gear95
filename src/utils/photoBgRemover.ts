@@ -1,7 +1,44 @@
 import { PDFDocument, PageSizes } from 'pdf-lib';
-import { removeBackground } from '@imgly/background-removal';
 import { canvasToBlob, loadImageElement, releaseCanvasMemory } from './pdfCanvasCore';
 import { applyTargetKbToPdf } from './pdfTools';
+
+const IMGLY_CDN_ESM_URL = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm';
+const IMGLY_PUBLIC_PATH = 'https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/';
+
+type ImgLyRemoveBgFn = (
+  image: Blob | File | string | ImageData,
+  config?: {
+    publicPath?: string;
+    model?: 'isnet' | 'isnet_fp16' | 'isnet_quint8';
+    device?: 'cpu' | 'gpu';
+    proxyToWorker?: boolean;
+    output?: {
+      format?: 'image/png' | 'image/jpeg' | 'image/webp';
+      quality?: number;
+    };
+    progress?: (key: string, current: number, total: number) => void;
+  }
+) => Promise<Blob>;
+
+let cachedRemoveBgPromise: Promise<ImgLyRemoveBgFn> | null = null;
+
+async function loadDynamicImglyRemoveBackground(): Promise<ImgLyRemoveBgFn> {
+  if (!cachedRemoveBgPromise) {
+    cachedRemoveBgPromise = import(/* @vite-ignore */ IMGLY_CDN_ESM_URL)
+      .then((mod: { removeBackground?: ImgLyRemoveBgFn; default?: ImgLyRemoveBgFn }) => {
+        const fn = mod.removeBackground || mod.default;
+        if (typeof fn !== 'function') {
+          throw new Error('AI background removal module failed to initialize.');
+        }
+        return fn;
+      })
+      .catch((err) => {
+        cachedRemoveBgPromise = null;
+        throw err;
+      });
+  }
+  return cachedRemoveBgPromise;
+}
 
 export type BgRemovalMode = 'ai-photo' | 'ink-signature';
 export type BgReplaceMode = 'transparent' | 'white' | 'passport-blue' | 'custom';
@@ -562,8 +599,12 @@ export async function removePhotoBackgroundAndEnhance(
       options.onProgress?.('Loading AI background model...', 12);
       const inputPng = await canvasToBlob(workCanvas, 'image/png', 1);
       try {
+        const removeBackground = await loadDynamicImglyRemoveBackground();
         const aiCutoutBlob = await removeBackground(inputPng, {
+          publicPath: IMGLY_PUBLIC_PATH,
           model: 'isnet_fp16',
+          device: 'cpu',
+          proxyToWorker: false,
           output: { format: 'image/png', quality: 1 },
           progress: (key, current, total) => {
             if (!total || total <= 0) return;
