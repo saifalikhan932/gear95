@@ -12,6 +12,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { downloadBytes } from '../../utils/pdfWorker';
 import { applyTargetKbToPdf } from '../../utils/pdfTools';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
 import {
   exportSlidesToPptxBlob,
   parsePptxFile,
@@ -122,7 +123,9 @@ export const PptxSlideEditorView: React.FC<PptxSlideEditorViewProps> = ({ onBack
       setHistIdx(0);
       setSelectedIdx(0);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Unable to parse this .pptx deck.');
+      const msg = e instanceof Error ? e.message : 'Unable to parse this .pptx deck.';
+      setErr(msg);
+      void reportSystemError('PowerPoint (.pptx) Editor', msg, e instanceof Error ? e.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -133,7 +136,11 @@ export const PptxSlideEditorView: React.FC<PptxSlideEditorViewProps> = ({ onBack
       setBusy(true);
       renderSlidesToPdfOutput(slides)
         .then((res) => setPdfOutput(res))
-        .catch(() => {})
+        .catch((e) => {
+          const msg = e instanceof Error ? e.message : 'Failed to render slide deck preview.';
+          setErr(msg);
+          void reportSystemError('PowerPoint (.pptx) Editor', msg, e instanceof Error ? e.stack : undefined);
+        })
         .finally(() => setBusy(false));
     }, 220);
     return () => clearTimeout(t);
@@ -176,13 +183,19 @@ export const PptxSlideEditorView: React.FC<PptxSlideEditorViewProps> = ({ onBack
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const blob = await exportSlidesToPptxBlob(slides);
-    await downloadBytes(
-      blob,
-      'Gear95-Presentation.pptx',
-      'application/vnd.openxmlformats-officedocument.presentationml.presentation'
-    );
-    hapticNotify('success');
+    try {
+      const blob = await exportSlidesToPptxBlob(slides);
+      await downloadBytes(
+        blob,
+        'Gear95-Presentation.pptx',
+        'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      );
+      hapticNotify('success');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to export .pptx file.';
+      setErr(msg);
+      void reportSystemError('PowerPoint (.pptx) Editor', msg, e instanceof Error ? e.stack : undefined);
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -190,9 +203,15 @@ export const PptxSlideEditorView: React.FC<PptxSlideEditorViewProps> = ({ onBack
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
-    await downloadBytes(finalPdf, 'Gear95-Presentation-Slides.pdf', 'application/pdf');
-    hapticNotify('success');
+    try {
+      const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
+      await downloadBytes(finalPdf, 'Gear95-Presentation-Slides.pdf', 'application/pdf');
+      hapticNotify('success');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to export presentation PDF.';
+      setErr(msg);
+      void reportSystemError('PowerPoint (.pptx) Editor', msg, e instanceof Error ? e.stack : undefined);
+    }
   };
 
   return (

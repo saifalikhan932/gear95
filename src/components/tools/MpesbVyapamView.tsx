@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileText, IdCard, ImagePlus, PenTool } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateMpesbVyapamTemplate } from '../../utils/mpCscToolsPdf';
+import { TargetKbSelector } from '../TargetKbSelector';
 import { ToolPageShell } from './ToolPageShell';
 
 interface MpesbVyapamViewProps {
@@ -23,6 +24,8 @@ export const MpesbVyapamView: React.FC<MpesbVyapamViewProps> = ({ onBack }) => {
     'मैं घोषणा करता/करती हूँ कि मेरे द्वारा आवेदन पत्र में दी गई सभी जानकारी मेरी जानकारी एवं विश्वास के अनुसार पूर्णतः सत्य है।'
   );
   const [whitenInputs, setWhitenInputs] = useState(true);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
     Awaited<ReturnType<typeof generateMpesbVyapamTemplate>> | null
@@ -57,8 +60,13 @@ export const MpesbVyapamView: React.FC<MpesbVyapamViewProps> = ({ onBack }) => {
           setBusy(false);
         }
       })
-      .catch(() => {
-        if (!cancelled) setBusy(false);
+      .catch((err) => {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Failed to build MPESB template.';
+          setErrorMsg(msg);
+          setBusy(false);
+          void reportSystemError('MPESB Vyapam Template', msg, err instanceof Error ? err.stack : undefined);
+        }
       });
     return () => {
       cancelled = true;
@@ -67,22 +75,26 @@ export const MpesbVyapamView: React.FC<MpesbVyapamViewProps> = ({ onBack }) => {
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.jpgBlob,
-      `MPESB-Vyapam-Template-${candidateName.slice(0, 14).replace(/\s+/g, '-')}.jpg`,
-      'image/jpeg'
-    );
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'MPESB Vyapam Template',
+      data: output.jpgBlob,
+      fileName: `MPESB-Vyapam-Template-${candidateName.slice(0, 14).replace(/\s+/g, '-')}.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, 'MPESB-Vyapam-Profile-Template.pdf', 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'MPESB Vyapam Template',
+      pdfBytes: output.pdfBytes,
+      fileName: 'MPESB-Vyapam-Profile-Template.pdf',
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -188,6 +200,11 @@ export const MpesbVyapamView: React.FC<MpesbVyapamViewProps> = ({ onBack }) => {
               <span>Clean paper shadow on uploaded signature scan</span>
             </label>
           </div>
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
         </div>
 
         <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm lg:col-span-7">
@@ -209,6 +226,9 @@ export const MpesbVyapamView: React.FC<MpesbVyapamViewProps> = ({ onBack }) => {
                 className="max-h-[480px] rounded-lg border border-slate-300 bg-white shadow-md"
               />
             )}
+          </div>
+          <div className="mt-4">
+            <TargetKbSelector compact label="A4 PDF Target KB (Optional)" targetKb={targetKb} onChange={setTargetKb} />
           </div>
           <div className="mt-4 flex flex-wrap gap-2.5">
             <button

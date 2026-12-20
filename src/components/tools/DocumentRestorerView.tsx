@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, FilePlus2, History, Loader2, Sparkles } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   restoreOldDocumentsToPdf,
   type DocumentRestorePreset,
 } from '../../utils/formsLegalPdf';
+import { TargetKbSelector } from '../TargetKbSelector';
 import { ToolPageShell } from './ToolPageShell';
 
 interface DocumentRestorerViewProps {
@@ -18,6 +19,7 @@ export const DocumentRestorerView: React.FC<DocumentRestorerViewProps> = ({ onBa
   const [files, setFiles] = useState<File[]>([]);
   const [preset, setPreset] = useState<DocumentRestorePreset>('marksheet-color');
   const [strength, setStrength] = useState(1.0);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<
     Awaited<ReturnType<typeof restoreOldDocumentsToPdf>> | null
@@ -49,8 +51,14 @@ export const DocumentRestorerView: React.FC<DocumentRestorerViewProps> = ({ onBa
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : 'Failed to restore document.');
+          const msg = err instanceof Error ? err.message : 'Failed to restore document.';
+          setErrorMsg(msg);
           setBusy(false);
+          void reportSystemError(
+            'Document & Marksheet Restorer',
+            msg,
+            err instanceof Error ? err.stack : undefined
+          );
         }
       });
     return () => {
@@ -60,10 +68,14 @@ export const DocumentRestorerView: React.FC<DocumentRestorerViewProps> = ({ onBa
 
   const handleDownloadPdf = async () => {
     if (!result) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(result.pdfBytes, `Restored-Document-${Date.now()}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Document & Marksheet Restorer',
+      pdfBytes: result.pdfBytes,
+      fileName: `Restored-Document-${Date.now()}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -158,6 +170,7 @@ export const DocumentRestorerView: React.FC<DocumentRestorerViewProps> = ({ onBa
 
         {!busy && result && (
           <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+            <TargetKbSelector compact targetKb={targetKb} onChange={setTargetKb} />
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-extrabold text-slate-900">
                 Before &amp; After Restoration ({result.pairs.length} Page{result.pairs.length > 1 ? 's' : ''})

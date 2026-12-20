@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Landmark } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateBankDbtKycPdf } from '../../utils/mpCscToolsPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -26,6 +26,8 @@ export const BankDbtKycView: React.FC<BankDbtKycViewProps> = ({ onBack }) => {
   const [panNumber, setPanNumber] = useState('ABCDE1234F');
   const [dateText, setDateText] = useState(() => new Date().toLocaleDateString('en-IN'));
 
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateBankDbtKycPdf>> | null>(
     null
@@ -33,6 +35,7 @@ export const BankDbtKycView: React.FC<BankDbtKycViewProps> = ({ onBack }) => {
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await generateBankDbtKycPdf({
         formType,
@@ -48,6 +51,14 @@ export const BankDbtKycView: React.FC<BankDbtKycViewProps> = ({ onBack }) => {
         language,
       });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build bank KYC/DBT form PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Bank DBT & Re-KYC Form',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -74,10 +85,14 @@ export const BankDbtKycView: React.FC<BankDbtKycViewProps> = ({ onBack }) => {
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `Bank-${formType}-${accountHolder.slice(0, 14)}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Bank DBT & Re-KYC Form',
+      pdfBytes: output.pdfBytes,
+      fileName: `Bank-${formType}-${accountHolder.slice(0, 14)}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -202,7 +217,12 @@ export const BankDbtKycView: React.FC<BankDbtKycViewProps> = ({ onBack }) => {
           />
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title="Formatted Bank Application Preview"
             previewUrls={output?.previewDataUrls || []}
@@ -212,6 +232,8 @@ export const BankDbtKycView: React.FC<BankDbtKycViewProps> = ({ onBack }) => {
               void rebuild();
             }}
             onDownloadPdf={handleDownloadPdf}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

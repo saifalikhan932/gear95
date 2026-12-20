@@ -13,6 +13,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { downloadBytes } from '../../utils/pdfWorker';
 import { applyTargetKbToPdf } from '../../utils/pdfTools';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
 import {
   exportEditableWordToDocxBlob,
   parseDocxFile,
@@ -73,7 +74,9 @@ export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }
       setHistory([parsed]);
       setHistIdx(0);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Unable to read this .docx file.');
+      const msg = e instanceof Error ? e.message : 'Unable to read this .docx file.';
+      setErr(msg);
+      void reportSystemError('Word (.docx) Editor', msg, e instanceof Error ? e.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -84,7 +87,11 @@ export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }
       setBusy(true);
       renderWordDocToPdf(docData)
         .then((res) => setPdfOutput(res))
-        .catch(() => {})
+        .catch((e) => {
+          const msg = e instanceof Error ? e.message : 'Failed to render Word preview.';
+          setErr(msg);
+          void reportSystemError('Word (.docx) Editor', msg, e instanceof Error ? e.stack : undefined);
+        })
         .finally(() => setBusy(false));
     }, 220);
     return () => clearTimeout(t);
@@ -118,14 +125,20 @@ export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const blob = await exportEditableWordToDocxBlob(docData);
-    const cleanName = (docData.title || 'document').replace(/[^a-z0-9-_]+/gi, '-').slice(0, 40);
-    await downloadBytes(
-      blob,
-      `${cleanName}.docx`,
-      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-    );
-    hapticNotify('success');
+    try {
+      const blob = await exportEditableWordToDocxBlob(docData);
+      const cleanName = (docData.title || 'document').replace(/[^a-z0-9-_]+/gi, '-').slice(0, 40);
+      await downloadBytes(
+        blob,
+        `${cleanName}.docx`,
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      );
+      hapticNotify('success');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to export .docx file.';
+      setErr(msg);
+      void reportSystemError('Word (.docx) Editor', msg, e instanceof Error ? e.stack : undefined);
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -133,10 +146,16 @@ export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
-    const cleanName = (docData.title || 'document').replace(/[^a-z0-9-_]+/gi, '-').slice(0, 40);
-    await downloadBytes(finalPdf, `${cleanName}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    try {
+      const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
+      const cleanName = (docData.title || 'document').replace(/[^a-z0-9-_]+/gi, '-').slice(0, 40);
+      await downloadBytes(finalPdf, `${cleanName}.pdf`, 'application/pdf');
+      hapticNotify('success');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to export Word PDF.';
+      setErr(msg);
+      void reportSystemError('Word (.docx) Editor', msg, e instanceof Error ? e.stack : undefined);
+    }
   };
 
   const titleSizeClass =

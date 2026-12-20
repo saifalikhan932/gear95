@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Briefcase, HeartHandshake, ImagePlus } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   generateMarriageBiodataPdf,
   generateResumePdf,
@@ -58,6 +58,8 @@ export const ResumeBiodataView: React.FC<ResumeBiodataViewProps> = ({ onBack }) 
   const [bPhone, setBPhone] = useState('+91 98260 55443');
   const [bAddr, setBAddr] = useState('42, Vijay Nagar, Indore (M.P.)');
   const [bPhoto, setBPhoto] = useState<string | null>(null);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateResumePdf>> | null>(null);
@@ -65,6 +67,7 @@ export const ResumeBiodataView: React.FC<ResumeBiodataViewProps> = ({ onBack }) 
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res =
         tab === 'resume'
@@ -103,6 +106,14 @@ export const ResumeBiodataView: React.FC<ResumeBiodataViewProps> = ({ onBack }) 
               photoDataUrl: bPhoto,
             });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build Resume/Biodata PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Resume & Marriage Biodata',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -149,28 +160,29 @@ export const ResumeBiodataView: React.FC<ResumeBiodataViewProps> = ({ onBack }) 
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.pdfBytes,
-      tab === 'resume'
-        ? `Resume-${rName.slice(0, 18).replace(/\s+/g, '-')}.pdf`
-        : `Marriage-Biodata-${bName.slice(0, 18).replace(/\s+/g, '-')}.pdf`,
-      'application/pdf'
-    );
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Resume & Marriage Biodata',
+      pdfBytes: output.pdfBytes,
+      fileName:
+        tab === 'resume'
+          ? `Resume-${rName.slice(0, 18).replace(/\s+/g, '-')}.pdf`
+          : `Marriage-Biodata-${bName.slice(0, 18).replace(/\s+/g, '-')}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.jpgBlob,
-      tab === 'resume' ? 'Job-Resume.jpg' : 'Marriage-Biodata.jpg',
-      'image/jpeg'
-    );
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Resume & Marriage Biodata',
+      data: output.jpgBlob,
+      fileName: tab === 'resume' ? 'Job-Resume.jpg' : 'Marriage-Biodata.jpg',
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -468,7 +480,12 @@ export const ResumeBiodataView: React.FC<ResumeBiodataViewProps> = ({ onBack }) 
           )}
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title={tab === 'resume' ? 'A4 Job Resume Preview' : 'Ornamental Marriage Biodata Preview'}
             previewUrls={output?.previewDataUrls || []}
@@ -479,6 +496,8 @@ export const ResumeBiodataView: React.FC<ResumeBiodataViewProps> = ({ onBack }) 
             }}
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, ReceiptText, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
 import { formatInr, shareDocumentWhatsAppOrNative } from '../../utils/pdfCanvasCore';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateShopInvoicePdf, type InvoiceLineItem } from '../../utils/businessToolsPdf';
 import { STAMP_COLORS, STAMP_PRESETS, type StampShape } from '../../utils/stampRenderer';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
@@ -40,6 +40,8 @@ export const ShopInvoiceBillView: React.FC<ShopInvoiceBillViewProps> = ({ onBack
     { id: '2', description: 'A4 Printing & Lamination Service', qty: 10, rate: 25, gstPercent: 0 },
   ]);
 
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateShopInvoicePdf>> | null>(
     null
@@ -56,6 +58,7 @@ export const ShopInvoiceBillView: React.FC<ShopInvoiceBillViewProps> = ({ onBack
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await generateShopInvoicePdf({
         shopName,
@@ -80,6 +83,10 @@ export const ShopInvoiceBillView: React.FC<ShopInvoiceBillViewProps> = ({ onBack
         stampColor,
       });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to generate shop invoice PDF.';
+      setErrorMsg(msg);
+      void reportSystemError('Shop Invoice & Bill', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -115,28 +122,46 @@ export const ShopInvoiceBillView: React.FC<ShopInvoiceBillViewProps> = ({ onBack
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `${invoiceNumber || 'Invoice'}-${customerName.slice(0, 15)}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Shop Invoice & Bill',
+      pdfBytes: output.pdfBytes,
+      fileName: `${invoiceNumber || 'Invoice'}-${customerName.slice(0, 15)}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, `${invoiceNumber || 'Invoice'}.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Shop Invoice & Bill',
+      data: output.jpgBlob,
+      fileName: `${invoiceNumber || 'Invoice'}.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleWhatsAppShare = async () => {
     if (!output) return;
-    hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const msg = `Bill from ${shopName}\nInvoice No: ${invoiceNumber}\nCustomer: ${customerName}\nTotal Amount: ${formatInr(
-      grandTotal
-    )}${upiId ? `\nPay via UPI: ${upiId}` : ''}\nGenerated cleanly with Gear95.`;
-    await shareDocumentWhatsAppOrNative(`Invoice ${invoiceNumber}`, msg, output.pdfBytes.length ? output.blob : undefined, `${invoiceNumber}.pdf`);
+    try {
+      const msg = `Bill from ${shopName}\nInvoice No: ${invoiceNumber}\nCustomer: ${customerName}\nTotal Amount: ${formatInr(
+        grandTotal
+      )}${upiId ? `\nPay via UPI: ${upiId}` : ''}\nGenerated cleanly with Gear95.`;
+      await shareDocumentWhatsAppOrNative(
+        `Invoice ${invoiceNumber}`,
+        msg,
+        output.pdfBytes.length ? output.blob : undefined,
+        `${invoiceNumber}.pdf`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to share invoice.';
+      setErrorMsg(msg);
+      void reportSystemError('Shop Invoice & Bill', msg, err instanceof Error ? err.stack : undefined);
+    }
   };
 
   return (
@@ -447,7 +472,12 @@ export const ShopInvoiceBillView: React.FC<ShopInvoiceBillViewProps> = ({ onBack
           </div>
         </div>
 
-        <div className="lg:col-span-6">
+        <div className="lg:col-span-6 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title="Live Invoice Preview (With Scannable UPI QR & Stamp)"
             previewUrls={output?.previewDataUrls || []}
@@ -459,6 +489,8 @@ export const ShopInvoiceBillView: React.FC<ShopInvoiceBillViewProps> = ({ onBack
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
             onShareWhatsApp={handleWhatsAppShare}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

@@ -213,6 +213,7 @@ export const OfficeEditorShell: React.FC<OfficeEditorShellProps> = ({
             className="bg-transparent text-[11px] font-extrabold text-slate-900 outline-none dark:text-white"
           >
             <option value="orig">Vector Sharp (Original)</option>
+            <option value="50">≤ 50 KB</option>
             <option value="100">≤ 100 KB</option>
             <option value="200">≤ 200 KB</option>
             <option value="250">≤ 250 KB</option>

@@ -14,6 +14,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { isNativeApp } from '../utils/nativeFile';
 import { downloadBytes } from '../utils/pdfWorker';
 import { hapticNotify, hapticTap } from '../utils/haptics';
+import { reportSystemError } from '../utils/systemErrorTracker';
 import { resizeImageToExactKb, type ResizedPhotoResult } from '../utils/indianPdfTools';
 
 interface ExamResizerToolViewProps {
@@ -139,8 +140,10 @@ export const ExamResizerToolView: React.FC<ExamResizerToolViewProps> = ({ onBack
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : 'Failed to resize image.');
+          const msg = err instanceof Error ? err.message : 'Failed to resize image.';
+          setErrorMsg(msg);
           setBusy(false);
+          void reportSystemError('Exam Photo Resizer', msg, err instanceof Error ? err.stack : undefined);
         }
       });
 
@@ -153,9 +156,15 @@ export const ExamResizerToolView: React.FC<ExamResizerToolViewProps> = ({ onBack
     if (!result) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const tag = presetId === 'signature' ? 'signature' : 'photo';
-    await downloadBytes(result.blob, `${sourceName}-${tag}-${result.kb}kb.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    try {
+      const tag = presetId === 'signature' ? 'signature' : 'photo';
+      await downloadBytes(result.blob, `${sourceName}-${tag}-${result.kb}kb.jpg`, 'image/jpeg');
+      hapticNotify('success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to export exam image.';
+      setErrorMsg(msg);
+      void reportSystemError('Exam Photo Resizer', msg, err instanceof Error ? err.stack : undefined);
+    }
   };
 
   return (

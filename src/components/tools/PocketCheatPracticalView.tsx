@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { BookOpen, NotebookPen } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   generateBtechPracticalFilePdf,
   generateFourColumnCheatSheetPdf,
@@ -45,6 +45,8 @@ export const PocketCheatPracticalView: React.FC<PocketCheatPracticalViewProps> =
     'The Employee table and SQL aggregate queries executed cleanly with 0 errors and verified department-wise salary averages.'
   );
 
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
     Awaited<ReturnType<typeof generateFourColumnCheatSheetPdf>> | null
@@ -52,6 +54,7 @@ export const PocketCheatPracticalView: React.FC<PocketCheatPracticalViewProps> =
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res =
         tab === 'cheat'
@@ -76,6 +79,14 @@ export const PocketCheatPracticalView: React.FC<PocketCheatPracticalViewProps> =
               outputSummary,
             });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build study sheet PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Pocket Cheat Sheet & Practical File',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -108,14 +119,15 @@ export const PocketCheatPracticalView: React.FC<PocketCheatPracticalViewProps> =
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.pdfBytes,
-      tab === 'cheat' ? '4-Column-Pocket-Sheet.pdf' : `Practical-Exp-${experimentNo}-${rollNo}.pdf`,
-      'application/pdf'
-    );
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Pocket Cheat Sheet & Practical File',
+      pdfBytes: output.pdfBytes,
+      fileName:
+        tab === 'cheat' ? '4-Column-Pocket-Sheet.pdf' : `Practical-Exp-${experimentNo}-${rollNo}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -288,7 +300,12 @@ export const PocketCheatPracticalView: React.FC<PocketCheatPracticalViewProps> =
           )}
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title={
               tab === 'cheat'
@@ -302,6 +319,8 @@ export const PocketCheatPracticalView: React.FC<PocketCheatPracticalViewProps> =
               void rebuild();
             }}
             onDownloadPdf={handleDownloadPdf}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

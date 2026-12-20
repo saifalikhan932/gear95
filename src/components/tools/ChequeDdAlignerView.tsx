@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Banknote } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
 import { amountInWords } from '../../utils/pdfCanvasCore';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateChequeDdPrintPdf, type BankChequePreset } from '../../utils/shopLegalAdvancedPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -30,6 +30,8 @@ export const ChequeDdAlignerView: React.FC<ChequeDdAlignerViewProps> = ({ onBack
   const [showGuideGrid, setShowGuideGrid] = useState(true);
   const [nudgeXMm, setNudgeXMm] = useState(0);
   const [nudgeYMm, setNudgeYMm] = useState(0);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateChequeDdPrintPdf>> | null>(
     null
@@ -51,12 +53,18 @@ export const ChequeDdAlignerView: React.FC<ChequeDdAlignerViewProps> = ({ onBack
     })
       .then((res) => {
         if (!cancelled) {
+          setErr('');
           setOutput(res);
           setBusy(false);
         }
       })
-      .catch(() => {
-        if (!cancelled) setBusy(false);
+      .catch((e) => {
+        if (!cancelled) {
+          const msg = e instanceof Error ? e.message : 'Failed to build cheque alignment PDF.';
+          setErr(msg);
+          setBusy(false);
+          void reportSystemError('Cheque & DD Aligner', msg, e instanceof Error ? e.stack : undefined);
+        }
       });
     return () => {
       cancelled = true;
@@ -65,20 +73,28 @@ export const ChequeDdAlignerView: React.FC<ChequeDdAlignerViewProps> = ({ onBack
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `${bank}-CTS2010-Cheque-Print.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Cheque & DD Aligner',
+      pdfBytes: output.pdfBytes,
+      fileName: `${bank}-CTS2010-Cheque-Print.pdf`,
+      targetKb,
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErr,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, `${bank}-CTS2010-Cheque-Preview.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Cheque & DD Aligner',
+      data: output.jpgBlob,
+      fileName: `${bank}-CTS2010-Cheque-Preview.jpg`,
+      mimeType: 'image/jpeg',
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErr,
+    });
   };
 
   return (
@@ -217,6 +233,11 @@ export const ChequeDdAlignerView: React.FC<ChequeDdAlignerViewProps> = ({ onBack
           <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
             Tip: First test-print once on plain A4 paper and hold it behind your cheque leaf against light to verify alignment.
           </div>
+          {err && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+              {err}
+            </div>
+          )}
         </div>
 
         <div className="lg:col-span-7">
@@ -226,6 +247,8 @@ export const ChequeDdAlignerView: React.FC<ChequeDdAlignerViewProps> = ({ onBack
             busy={busy}
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

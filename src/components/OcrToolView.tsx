@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { isNativeApp } from '../utils/nativeFile';
 import { downloadBytes, loadPdfJsDocument, renderPdfPageToCanvas } from '../utils/pdfWorker';
-import { htmlOrTextToPdf } from '../utils/pdfTools';
+import { applyTargetKbToPdf, htmlOrTextToPdf } from '../utils/pdfTools';
 import { cleanImageDataUrl } from '../utils/indianPdfTools';
 import {
   A4_CANVAS_PORTRAIT,
@@ -25,7 +25,9 @@ import {
   UI_FONT_STACK,
 } from '../utils/pdfCanvasCore';
 import { hapticNotify, hapticTap } from '../utils/haptics';
+import { reportSystemError } from '../utils/systemErrorTracker';
 import { useAuth } from '../contexts/AuthContext';
+import { TargetKbSelector } from './TargetKbSelector';
 
 interface OcrToolViewProps {
   onBack: () => void;
@@ -49,6 +51,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
   const [progress, setProgress] = useState(0);
   const [statusLabel, setStatusLabel] = useState('');
   const [extractedText, setExtractedText] = useState('');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -77,6 +80,11 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
       const msg = err instanceof Error ? err.message : '';
       if (msg && !/cancel/i.test(msg)) {
         setErrorMsg('Camera unavailable. Please pick an image or PDF file.');
+        void reportSystemError(
+          handwritingMode ? 'Handwriting to Digital Text' : 'OCR Image to Text',
+          msg,
+          err instanceof Error ? err.stack : undefined
+        );
       }
     }
   };
@@ -94,8 +102,14 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
         const canvas = document.createElement('canvas');
         await renderPdfPageToCanvas(page, canvas, 2);
         setImageUrl(canvas.toDataURL('image/png'));
-      } catch {
-        setErrorMsg('Could not render PDF page for OCR.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not render PDF page for OCR.';
+        setErrorMsg(msg);
+        void reportSystemError(
+          handwritingMode ? 'Handwriting to Digital Text' : 'OCR Image to Text',
+          msg,
+          err instanceof Error ? err.stack : undefined
+        );
       }
       return;
     }
@@ -137,10 +151,15 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
         setErrorMsg('No readable text detected. Try a sharper or higher-contrast photo.');
       }
     } catch (err) {
-      setErrorMsg(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'OCR failed. Ensure language data loaded cleanly.'
+          : 'OCR failed. Ensure language data loaded cleanly.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        handwritingMode ? 'Handwriting to Digital Text' : 'OCR Image to Text',
+        msg,
+        err instanceof Error ? err.stack : undefined
       );
     } finally {
       setRunning(false);
@@ -151,16 +170,37 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
     if (!extractedText) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const blob = new Blob([extractedText], { type: 'text/plain;charset=utf-8' });
-    await downloadBytes(blob, `Gear95-OCR-${Date.now()}.txt`, 'text/plain', 'converted');
+    try {
+      const blob = new Blob([extractedText], { type: 'text/plain;charset=utf-8' });
+      await downloadBytes(blob, `Gear95-OCR-${Date.now()}.txt`, 'text/plain', 'converted');
+      hapticNotify('success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save .txt file.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        handwritingMode ? 'Handwriting to Digital Text' : 'OCR Image to Text',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    }
   };
 
   const handleCreatePdf = async () => {
     if (!extractedText) return;
     hapticTap('medium');
     if (!requireAuthForAction()) return;
-    const bytes = await htmlOrTextToPdf(extractedText, false);
-    onOpenInEditor(bytes, `Gear95-OCR-${Date.now()}.pdf`);
+    try {
+      const bytes = await htmlOrTextToPdf(extractedText, false);
+      onOpenInEditor(bytes, `Gear95-OCR-${Date.now()}.pdf`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create editable PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        handwritingMode ? 'Handwriting to Digital Text' : 'OCR Image to Text',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    }
   };
 
   const handleDownloadFormattedPdf = async () => {
@@ -196,9 +236,20 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
     ctx.font = `500 25px ${UI_FONT_STACK}`;
     drawWrappedText(ctx, extractedText, margin, 250, cw, 40);
 
-    const out = await canvasesToPdfOutput([canvas], 'portrait');
-    await downloadBytes(out.pdfBytes, `Clean-Digital-Notes-${Date.now()}.pdf`, 'application/pdf', 'converted');
-    hapticNotify('success');
+    try {
+      const out = await canvasesToPdfOutput([canvas], 'portrait');
+      const finalBytes = await applyTargetKbToPdf(out.pdfBytes, targetKb);
+      await downloadBytes(finalBytes, `Clean-Digital-Notes-${Date.now()}.pdf`, 'application/pdf', 'converted');
+      hapticNotify('success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to download clean OCR PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        handwritingMode ? 'Handwriting to Digital Text' : 'OCR Image to Text',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    }
   };
 
   return (
@@ -415,6 +466,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
               onChange={(e) => setExtractedText(e.target.value)}
               className="w-full rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-relaxed text-slate-900 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
+            <TargetKbSelector compact targetKb={targetKb} onChange={setTargetKb} />
           </div>
         )}
       </div>

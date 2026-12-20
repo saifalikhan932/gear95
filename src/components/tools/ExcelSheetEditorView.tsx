@@ -4,6 +4,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { downloadBytes } from '../../utils/pdfWorker';
 import { applyTargetKbToPdf } from '../../utils/pdfTools';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
 import {
   colIndexToLetter,
   evaluateCellDisplay,
@@ -75,7 +76,9 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
       setHistIdx(0);
       setActiveIdx(0);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : 'Unable to parse .xlsx / .csv file.');
+      const msg = e instanceof Error ? e.message : 'Unable to parse .xlsx / .csv file.';
+      setErr(msg);
+      void reportSystemError('Excel (.xlsx) Editor', msg, e instanceof Error ? e.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -87,7 +90,11 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
       setBusy(true);
       renderSpreadsheetToPdf(activeSheet)
         .then((res) => setPdfOutput(res))
-        .catch(() => {})
+        .catch((e) => {
+          const msg = e instanceof Error ? e.message : 'Failed to render sheet PDF preview.';
+          setErr(msg);
+          void reportSystemError('Excel (.xlsx) Editor', msg, e instanceof Error ? e.stack : undefined);
+        })
         .finally(() => setBusy(false));
     }, 240);
     return () => clearTimeout(t);
@@ -146,13 +153,19 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const blob = await exportSheetsToXlsxBlob(sheets);
-    await downloadBytes(
-      blob,
-      'Gear95-Spreadsheet.xlsx',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
-    hapticNotify('success');
+    try {
+      const blob = await exportSheetsToXlsxBlob(sheets);
+      await downloadBytes(
+        blob,
+        'Gear95-Spreadsheet.xlsx',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      hapticNotify('success');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to export .xlsx file.';
+      setErr(msg);
+      void reportSystemError('Excel (.xlsx) Editor', msg, e instanceof Error ? e.stack : undefined);
+    }
   };
 
   const handleDownloadCsv = async () => {
@@ -160,9 +173,15 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const blob = exportSheetToCsvBlob(activeSheet);
-    await downloadBytes(blob, `${activeSheet.name || 'sheet'}.csv`, 'text/csv;charset=utf-8');
-    hapticNotify('success');
+    try {
+      const blob = exportSheetToCsvBlob(activeSheet);
+      await downloadBytes(blob, `${activeSheet.name || 'sheet'}.csv`, 'text/csv;charset=utf-8');
+      hapticNotify('success');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to export CSV.';
+      setErr(msg);
+      void reportSystemError('Excel (.xlsx) Editor', msg, e instanceof Error ? e.stack : undefined);
+    }
   };
 
   const handleDownloadPdf = async () => {
@@ -170,9 +189,15 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
-    await downloadBytes(finalPdf, `${activeSheet.name || 'sheet'}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    try {
+      const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
+      await downloadBytes(finalPdf, `${activeSheet.name || 'sheet'}.pdf`, 'application/pdf');
+      hapticNotify('success');
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Failed to export spreadsheet PDF.';
+      setErr(msg);
+      void reportSystemError('Excel (.xlsx) Editor', msg, e instanceof Error ? e.stack : undefined);
+    }
   };
 
   const colCount = activeSheet.cells[0]?.length || 6;

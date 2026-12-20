@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, BookOpen, FilePlus2, Sparkles, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateBookletWithIndex, type BookletChapterItem } from '../../utils/studentToolsPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -18,6 +19,7 @@ export const BookletIndexView: React.FC<BookletIndexViewProps> = ({ onBack }) =>
   const [headerText, setHeaderText] = useState('Gear95 Booklet • Confidential Study Material');
   const [includeIndexPage, setIncludeIndexPage] = useState(true);
   const [cleanScannedPages, setCleanScannedPages] = useState(true);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
     Awaited<ReturnType<typeof generateBookletWithIndex>> | null
@@ -29,21 +31,27 @@ export const BookletIndexView: React.FC<BookletIndexViewProps> = ({ onBack }) =>
     if (!fileList || fileList.length === 0) return;
     if (!requireAuthForAction()) return;
     setErrorMsg(null);
-    const added: BookletChapterItem[] = [];
-    for (let i = 0; i < fileList.length; i++) {
-      const f = fileList[i];
-      const bytes = new Uint8Array(await f.arrayBuffer());
-      const isPdf = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
-      added.push({
-        id: `bk-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-        title: f.name.replace(/\.[^.]+$/, ''),
-        fileName: f.name,
-        kind: isPdf ? 'pdf' : 'image',
-        bytes,
-      });
+    try {
+      const added: BookletChapterItem[] = [];
+      for (let i = 0; i < fileList.length; i++) {
+        const f = fileList[i];
+        const bytes = new Uint8Array(await f.arrayBuffer());
+        const isPdf = f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf');
+        added.push({
+          id: `bk-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+          title: f.name.replace(/\.[^.]+$/, ''),
+          fileName: f.name,
+          kind: isPdf ? 'pdf' : 'image',
+          bytes,
+        });
+      }
+      setItems((prev) => [...prev, ...added]);
+      setOutput(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to read one or more uploaded files.';
+      setErrorMsg(msg);
+      void reportSystemError('Smart Booklet Maker', msg, err instanceof Error ? err.stack : undefined);
     }
-    setItems((prev) => [...prev, ...added]);
-    setOutput(null);
   };
 
   const handleGenerate = async () => {
@@ -67,7 +75,9 @@ export const BookletIndexView: React.FC<BookletIndexViewProps> = ({ onBack }) =>
       setOutput(res);
       hapticNotify('success');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to build booklet.');
+      const msg = err instanceof Error ? err.message : 'Failed to build booklet.';
+      setErrorMsg(msg);
+      void reportSystemError('Smart Booklet Maker', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -75,10 +85,14 @@ export const BookletIndexView: React.FC<BookletIndexViewProps> = ({ onBack }) =>
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `${bookletTitle.slice(0, 28).replace(/\s+/g, '-')}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Smart Booklet Maker',
+      pdfBytes: output.pdfBytes,
+      fileName: `${bookletTitle.slice(0, 28).replace(/\s+/g, '-')}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const moveItem = (idx: number, dir: -1 | 1) => {
@@ -243,6 +257,8 @@ export const BookletIndexView: React.FC<BookletIndexViewProps> = ({ onBack }) =>
             onRefreshPreview={items.length > 0 ? handleGenerate : undefined}
             onDownloadPdf={handleDownloadPdf}
             pdfLabel="Download Complete Booklet PDF"
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

@@ -661,6 +661,7 @@ export type CompressLevel =
   | 'lossless'
   | 'balanced'
   | 'maximum'
+  | 'under-50kb'
   | 'under-100kb'
   | 'under-200kb'
   | 'under-250kb'
@@ -702,11 +703,12 @@ export async function compressPdf(
   }
 
   const targetKbMap: Partial<Record<CompressLevel, number>> = {
+    'under-50kb': 47,
     'under-100kb': 96,
     'under-200kb': 194,
     'under-250kb': 244,
     'under-500kb': 490,
-    'custom-kb': Math.max(25, Math.round(customTargetKb)),
+    'custom-kb': Math.max(10, Math.round(customTargetKb)),
   };
 
   const targetKb = targetKbMap[level];
@@ -732,7 +734,7 @@ export async function compressPdf(
   }
 
   // Leave a tiny metadata safety headroom so compressed PDF stays cleanly <= user's selected KB
-  const targetBytes = Math.max(18 * 1024, Math.floor((targetKb - Math.min(4, targetKb * 0.02)) * 1024));
+  const targetBytes = Math.max(8 * 1024, Math.floor((targetKb - Math.min(3, targetKb * 0.02)) * 1024));
   try {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
     const lossless = await doc.save({ useObjectStreams: true, addDefaultPage: false });
@@ -745,11 +747,13 @@ export async function compressPdf(
 
   // Iterative adaptive compression: step down DPI scale tiers & binary search JPEG quality cleanly
   const scaleTiers =
-    targetKb <= 120
-      ? [1.15, 0.82, 0.56, 0.38, 0.28]
-      : targetKb <= 260
-        ? [1.45, 1.05, 0.74, 0.5, 0.34]
-        : [1.75, 1.25, 0.88, 0.58];
+    targetKb <= 65
+      ? [0.85, 0.62, 0.44, 0.31, 0.22, 0.16]
+      : targetKb <= 120
+        ? [1.15, 0.82, 0.56, 0.38, 0.28]
+        : targetKb <= 260
+          ? [1.45, 1.05, 0.74, 0.5, 0.34]
+          : [1.75, 1.25, 0.88, 0.58];
 
   let smallestOverall: Uint8Array | null = null;
 

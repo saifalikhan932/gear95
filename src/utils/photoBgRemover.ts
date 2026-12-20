@@ -1,440 +1,662 @@
-import {
-  A4_CANVAS_PORTRAIT,
-  canvasesToPdfOutput,
-  canvasToBlob,
-  createCanvas,
-  loadImageElement,
-  releaseCanvasMemory,
-  type GeneratedDocOutput,
-} from './pdfCanvasCore';
+import { PDFDocument, PageSizes } from 'pdf-lib';
+import { removeBackground } from '@imgly/background-removal';
+import { canvasToBlob, loadImageElement, releaseCanvasMemory } from './pdfCanvasCore';
+import { applyTargetKbToPdf } from './pdfTools';
 
+export type BgRemovalMode = 'ai-photo' | 'ink-signature';
 export type BgReplaceMode = 'transparent' | 'white' | 'passport-blue' | 'custom';
+export type SignatureInkColor = 'original' | 'pure-black' | 'royal-blue' | 'crimson-stamp';
 
 export interface PhotoBgRemoveOptions {
-  sourceDataUrl: string;
+  file: File;
+  mode?: BgRemovalMode;
   bgMode: BgReplaceMode;
-  customBgHex?: string;
-  sensitivityPct: number; // 15..85 (edge tolerance)
-  edgeFeatherPx?: number; // 1..4
+  customColor: string;
   hdEnhance: boolean;
+  tolerance: number;
+  inkColor?: SignatureInkColor;
+  autoCropSignature?: boolean;
   targetKb: number | null;
+  preferFormat?: 'auto' | 'png' | 'jpeg';
+  onProgress?: (stage: string, percent: number) => void;
 }
 
 export interface PhotoBgRemoveResult {
-  previewDataUrl: string;
   outputBlob: Blob;
+  previewUrl: string;
+  originalPreviewUrl: string;
+  pdfBytes: Uint8Array;
   mimeType: 'image/png' | 'image/jpeg';
   extension: 'png' | 'jpg';
   width: number;
   height: number;
-  sizeBytes: number;
-  pdfOutput: GeneratedDocOutput;
+  usedAiModel: boolean;
+  usedFallbackSegmentation: boolean;
+  fallbackReason?: string;
+  modeUsed: BgRemovalMode;
 }
 
-function hexToRgb(hex: string): [number, number, number] {
-  const clean = hex.replace('#', '').trim();
-  if (clean.length === 3) {
-    return [
-      parseInt(clean[0] + clean[0], 16) || 255,
-      parseInt(clean[1] + clean[1], 16) || 255,
-      parseInt(clean[2] + clean[2], 16) || 255,
-    ];
-  }
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return [
-    Number.isFinite(r) ? r : 255,
-    Number.isFinite(g) ? g : 255,
-    Number.isFinite(b) ? b : 255,
-  ];
+const MAX_PROCESS_DIM = 1800;
+
+function getBackgroundFillColor(bgMode: BgReplaceMode, customColor: string): string | null {
+  if (bgMode === 'transparent') return null;
+  if (bgMode === 'white') return '#FFFFFF';
+  if (bgMode === 'passport-blue') return '#2563EB';
+  return /^#[0-9a-f]{3,8}$/i.test(customColor.trim()) ? customColor.trim() : '#FFFFFF';
 }
 
-function estimateBorderBackdropRgb(
-  data: Uint8ClampedArray,
-  w: number,
-  h: number
-): [number, number, number] {
-  const samples: Array<[number, number, number]> = [];
-  const stepX = Math.max(1, Math.floor(w / 24));
-  const stepY = Math.max(1, Math.floor(h / 24));
+function clampByte(n: number): number {
+  return n < 0 ? 0 : n > 255 ? 255 : Math.round(n);
+}
 
-  const pushPx = (x: number, y: number) => {
-    const idx = (y * w + x) * 4;
-    samples.push([data[idx], data[idx + 1], data[idx + 2]]);
-  };
-
-  for (let x = 0; x < w; x += stepX) {
-    pushPx(x, 1);
-    if (x < w * 0.25 || x > w * 0.75) pushPx(x, h - 2);
-  }
-  for (let y = 0; y < Math.floor(h * 0.65); y += stepY) {
-    pushPx(1, y);
-    pushPx(w - 2, y);
-  }
-
-  if (samples.length === 0) return [245, 245, 245];
-  const rArr = samples.map((s) => s[0]).sort((a, b) => a - b);
-  const gArr = samples.map((s) => s[1]).sort((a, b) => a - b);
-  const bArr = samples.map((s) => s[2]).sort((a, b) => a - b);
-  const mid = Math.floor(samples.length / 2);
-  return [rArr[mid], gArr[mid], bArr[mid]];
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
 
 /**
- * Flood-fill from perimeter borders so enclosed foreground features matching background
- * lightness (e.g. white collar/skin/teeth inside the torso) remain 100% protected.
+ * Fallback 100% offline border flood-fill segmentation if AI ONNX model has never been cached
+ * yet and the device is completely offline.
  */
-function buildBackgroundAlphaMask(
-  src: Uint8ClampedArray,
-  w: number,
-  h: number,
-  sensitivityPct: number
-): Uint8ClampedArray {
+function applyFallbackFloodFillMask(data: Uint8ClampedArray, w: number, h: number, tolerance: number): void {
   const total = w * h;
-  const alpha = new Uint8ClampedArray(total);
-  alpha.fill(255);
-
-  const [br, bg, bb] = estimateBorderBackdropRgb(src, w, h);
-  const clampedSens = Math.max(15, Math.min(85, sensitivityPct));
-  // Strict core threshold vs soft edge tolerance
-  const hardDist = 18 + (clampedSens / 100) * 68;
-  const softDist = hardDist + 24;
-  const hardSq = hardDist * hardDist;
-  const softSq = softDist * softDist;
-
-  const isUniformCornerBg = (() => {
-    const corners = [
-      [1, 1],
-      [w - 2, 1],
-      [Math.floor(w * 0.5), 1],
-    ];
-    let closeCount = 0;
-    for (const [cx, cy] of corners) {
-      const idx = (cy * w + cx) * 4;
-      const dSq = (src[idx] - br) ** 2 + (src[idx + 1] - bg) ** 2 + (src[idx + 2] - bb) ** 2;
-      if (dSq <= softSq * 1.4) closeCount++;
-    }
-    return closeCount >= 2;
-  })();
-
+  const bgDistThreshold = 18 + (tolerance / 100) * 95;
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
+
+  // Sample border ring average & variance
+  const borderColors: Array<[number, number, number]> = [];
+  const stepX = Math.max(1, Math.floor(w / 24));
+  const stepY = Math.max(1, Math.floor(h / 24));
+  for (let x = 0; x < w; x += stepX) {
+    const t = x * 4;
+    const b = ((h - 1) * w + x) * 4;
+    borderColors.push([data[t], data[t + 1], data[t + 2]]);
+    borderColors.push([data[b], data[b + 1], data[b + 2]]);
+  }
+  for (let y = 0; y < h; y += stepY) {
+    const l = y * w * 4;
+    const r = (y * w + (w - 1)) * 4;
+    borderColors.push([data[l], data[l + 1], data[l + 2]]);
+    borderColors.push([data[r], data[r + 1], data[r + 2]]);
+  }
+
+  let rSum = 0;
+  let gSum = 0;
+  let bSum = 0;
+  for (const [r, g, b] of borderColors) {
+    rSum += r;
+    gSum += g;
+    bSum += b;
+  }
+  const refR = rSum / Math.max(1, borderColors.length);
+  const refG = gSum / Math.max(1, borderColors.length);
+  const refB = bSum / Math.max(1, borderColors.length);
+
+  const colorDist = (idx: number, oR: number, oG: number, oB: number) => {
+    const p = idx * 4;
+    const dr = data[p] - oR;
+    const dg = data[p + 1] - oG;
+    const db = data[p + 2] - oB;
+    return Math.sqrt(dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11);
+  };
+
   let head = 0;
   let tail = 0;
-
-  const enqueueIfBg = (x: number, y: number, refR: number, refG: number, refB: number) => {
-    if (x < 0 || x >= w || y < 0 || y >= h) return;
-    const p = y * w + x;
-    if (visited[p]) return;
-    visited[p] = 1;
-
-    const i4 = p * 4;
-    if (src[i4 + 3] < 16) {
-      alpha[p] = 0;
-      queue[tail++] = p;
-      return;
-    }
-
-    const dr = src[i4] - br;
-    const dg = src[i4 + 1] - bg;
-    const db = src[i4 + 2] - bb;
-    const distGlobalSq = dr * dr + dg * dg + db * db;
-
-    const lr = src[i4] - refR;
-    const lg = src[i4 + 1] - refG;
-    const lb = src[i4 + 2] - refB;
-    const distLocalSq = lr * lr + lg * lg + lb * lb;
-
-    // Gentle gradient backdrops vary smoothly from corner to side
-    if (distGlobalSq <= hardSq || (distLocalSq <= hardSq * 0.42 && distGlobalSq <= softSq * 1.85)) {
-      alpha[p] = 0;
-      queue[tail++] = p;
-    } else if (distGlobalSq < softSq) {
-      const t = (Math.sqrt(distGlobalSq) - hardDist) / Math.max(1, softDist - hardDist);
-      alpha[p] = Math.round(Math.max(0, Math.min(255, t * 255)));
+  const seed = (idx: number) => {
+    if (visited[idx]) return;
+    if (colorDist(idx, refR, refG, refB) <= bgDistThreshold * 1.15) {
+      visited[idx] = 1;
+      queue[tail++] = idx;
     }
   };
 
-  // Seed perimeter pixels (top, left, right edges; skip center-bottom where body/clothes touch edge)
   for (let x = 0; x < w; x++) {
-    const topIdx = x * 4;
-    enqueueIfBg(x, 0, src[topIdx], src[topIdx + 1], src[topIdx + 2]);
+    seed(x);
+    seed((h - 1) * w + x);
   }
-  for (let y = 1; y < Math.floor(h * 0.92); y++) {
-    const li = y * w * 4;
-    const ri = (y * w + (w - 1)) * 4;
-    enqueueIfBg(0, y, src[li], src[li + 1], src[li + 2]);
-    enqueueIfBg(w - 1, y, src[ri], src[ri + 1], src[ri + 2]);
+  for (let y = 0; y < h; y++) {
+    seed(y * w);
+    seed(y * w + (w - 1));
   }
 
-  // BFS 4-neighbor flood-fill
+  const localThresh = bgDistThreshold * 0.52;
   while (head < tail) {
-    const p = queue[head++];
-    const px = p % w;
-    const py = (p - px) / w;
-    const i4 = p * 4;
-    const rr = src[i4];
-    const rg = src[i4 + 1];
-    const rb = src[i4 + 2];
+    const idx = queue[head++];
+    const p = idx * 4;
+    const cR = data[p];
+    const cG = data[p + 1];
+    const cB = data[p + 2];
+    const x = idx % w;
+    const y = (idx - x) / w;
 
-    enqueueIfBg(px + 1, py, rr, rg, rb);
-    enqueueIfBg(px - 1, py, rr, rg, rb);
-    enqueueIfBg(px, py + 1, rr, rg, rb);
-    enqueueIfBg(px, py - 1, rr, rg, rb);
-  }
-
-  // Soft pass on enclosed background pockets only when uniform studio backdrop detected
-  if (isUniformCornerBg) {
-    for (let p = 0; p < total; p++) {
-      if (alpha[p] < 255) continue;
-      const i4 = p * 4;
-      const dSq = (src[i4] - br) ** 2 + (src[i4 + 1] - bg) ** 2 + (src[i4 + 2] - bb) ** 2;
-      if (dSq < hardSq * 0.35) {
-        alpha[p] = 16;
+    const neighbors = [
+      x > 0 ? idx - 1 : -1,
+      x < w - 1 ? idx + 1 : -1,
+      y > 0 ? idx - w : -1,
+      y < h - 1 ? idx + w : -1,
+    ];
+    for (const n of neighbors) {
+      if (n < 0 || visited[n]) continue;
+      if (
+        colorDist(n, refR, refG, refB) <= bgDistThreshold &&
+        colorDist(n, cR, cG, cB) <= localThresh
+      ) {
+        visited[n] = 1;
+        queue[tail++] = n;
       }
     }
   }
 
-  // Smooth 1px edge feathering to remove harsh jagged halo around hair/shoulders
-  const smoothed = new Uint8ClampedArray(alpha);
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const p = y * w + x;
-      const a = alpha[p];
-      if (a > 0 && a < 255) {
-        const avg =
-          (alpha[p - 1] + alpha[p + 1] + alpha[p - w] + alpha[p + w] + a * 2) / 6;
-        smoothed[p] = Math.round(avg);
-      } else if (a === 255) {
-        const nZero =
-          (alpha[p - 1] === 0 ? 1 : 0) +
-          (alpha[p + 1] === 0 ? 1 : 0) +
-          (alpha[p - w] === 0 ? 1 : 0) +
-          (alpha[p + w] === 0 ? 1 : 0);
-        if (nZero >= 2) smoothed[p] = 165;
-      }
+  for (let i = 0; i < total; i++) {
+    if (visited[i]) {
+      data[i * 4 + 3] = 0;
     }
   }
-
-  return smoothed;
 }
 
 /**
- * HD Photo Enhancer: balances brightness/contrast, lifts shadows gently, boosts crispness
- * via 3x3 unsharp-mask convolution strictly on non-transparent foreground pixels.
+ * Crisp Ink Signature Extractor (100% Offline):
+ * Adaptive tile-based paper lighting estimation strips off-white/gray paper shadows and
+ * extracts crisp anti-aliased signature ink with optional recolor and tight auto-crop.
  */
-function applyHdSubjectEnhancement(
-  data: Uint8ClampedArray,
-  alphaMask: Uint8ClampedArray,
-  w: number,
-  h: number
-): void {
-  // Compute mild auto-contrast percentile on foreground pixels
-  const lumHist = new Uint32Array(256);
-  let fgCount = 0;
-  for (let p = 0; p < alphaMask.length; p++) {
-    if (alphaMask[p] < 128) continue;
-    const i = p * 4;
-    const lum = Math.min(255, Math.max(0, Math.round(0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2])));
-    lumHist[lum]++;
-    fgCount++;
+function extractCrispInkSignatureData(
+  sourceCanvas: HTMLCanvasElement,
+  tolerance: number,
+  inkColor: SignatureInkColor,
+  autoCrop: boolean
+): HTMLCanvasElement {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const srcCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
+  if (!srcCtx) throw new Error('Canvas context unavailable for signature extraction.');
+
+  const img = srcCtx.getImageData(0, 0, w, h);
+  const d = img.data;
+
+  // Compute local paper baseline on a coarse tile grid (handles shadow gradients across paper)
+  const tileSize = Math.max(20, Math.round(Math.min(w, h) / 14));
+  const cols = Math.max(1, Math.ceil(w / tileSize));
+  const rows = Math.max(1, Math.ceil(h / tileSize));
+  const tilePaperR = new Float32Array(cols * rows);
+  const tilePaperG = new Float32Array(cols * rows);
+  const tilePaperB = new Float32Array(cols * rows);
+
+  for (let ty = 0; ty < rows; ty++) {
+    const y0 = ty * tileSize;
+    const y1 = Math.min(h, y0 + tileSize);
+    for (let tx = 0; tx < cols; tx++) {
+      const x0 = tx * tileSize;
+      const x1 = Math.min(w, x0 + tileSize);
+      // Pick top-25% brightest pixels in tile to represent clean paper tone ignoring ink strokes
+      const samples: Array<{ luma: number; r: number; g: number; b: number }> = [];
+      const stride = Math.max(1, Math.floor((x1 - x0) / 8));
+      for (let y = y0; y < y1; y += stride) {
+        for (let x = x0; x < x1; x += stride) {
+          const p = (y * w + x) * 4;
+          const luma = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+          samples.push({ luma, r: d[p], g: d[p + 1], b: d[p + 2] });
+        }
+      }
+      samples.sort((a, b) => a.luma - b.luma);
+      const startTop = Math.floor(samples.length * 0.7);
+      let sR = 0;
+      let sG = 0;
+      let sB = 0;
+      let cnt = 0;
+      for (let k = startTop; k < samples.length; k++) {
+        sR += samples[k].r;
+        sG += samples[k].g;
+        sB += samples[k].b;
+        cnt++;
+      }
+      const idx = ty * cols + tx;
+      tilePaperR[idx] = cnt > 0 ? sR / cnt : 245;
+      tilePaperG[idx] = cnt > 0 ? sG / cnt : 245;
+      tilePaperB[idx] = cnt > 0 ? sB / cnt : 245;
+    }
   }
 
-  let low = 8;
-  let high = 248;
-  if (fgCount > 200) {
-    let acc = 0;
-    for (let l = 0; l < 256; l++) {
-      acc += lumHist[l];
-      if (acc >= fgCount * 0.015) {
-        low = Math.min(45, l);
-        break;
+  // Higher tolerance = stricter paper removal (only bold strokes); lower tolerance = captures faint pen hairlines
+  const sensitivity = 12 + ((100 - Math.max(10, Math.min(100, tolerance))) / 90) * 32;
+  const lowCut = Math.max(8, sensitivity * 0.58);
+  const highCut = lowCut + 28;
+
+  let minX = w;
+  let minY = h;
+  let maxX = -1;
+  let maxY = -1;
+
+  for (let y = 0; y < h; y++) {
+    const ty = Math.min(rows - 1, Math.floor(y / tileSize));
+    for (let x = 0; x < w; x++) {
+      const tx = Math.min(cols - 1, Math.floor(x / tileSize));
+      const tIdx = ty * cols + tx;
+      const pR = tilePaperR[tIdx];
+      const pG = tilePaperG[tIdx];
+      const pB = tilePaperB[tIdx];
+      const pLuma = 0.299 * pR + 0.587 * pG + 0.114 * pB;
+
+      const p = (y * w + x) * 4;
+      const r = d[p];
+      const g = d[p + 1];
+      const b = d[p + 2];
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+
+      const darknessDrop = Math.max(0, pLuma - luma);
+      const chromaShift = Math.sqrt(
+        (r - pR) * (r - pR) * 0.32 + (g - pG) * (g - pG) * 0.38 + (b - pB) * (b - pB) * 0.3
+      );
+      const inkMetric = darknessDrop * 0.78 + chromaShift * 0.45;
+      const alphaNorm = smoothstep(lowCut, highCut, inkMetric);
+      const outA = clampByte(alphaNorm * 255);
+      d[p + 3] = outA;
+
+      if (outA > 18) {
+        if (x < minX) minX = x;
+        if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
+        if (y > maxY) maxY = y;
+      }
+
+      if (outA > 0) {
+        if (inkColor === 'pure-black') {
+          d[p] = 11;
+          d[p + 1] = 15;
+          d[p + 2] = 25;
+        } else if (inkColor === 'royal-blue') {
+          d[p] = 24;
+          d[p + 1] = 68;
+          d[p + 2] = 206;
+        } else if (inkColor === 'crimson-stamp') {
+          d[p] = 185;
+          d[p + 1] = 28;
+          d[p + 2] = 28;
+        } else {
+          // Deepen original ink slightly so scanned strokes don't look washed out
+          d[p] = clampByte(r * 0.78);
+          d[p + 1] = clampByte(g * 0.78);
+          d[p + 2] = clampByte(b * 0.82);
+        }
       }
     }
-    acc = 0;
-    for (let l = 255; l >= 0; l--) {
-      acc += lumHist[l];
-      if (acc >= fgCount * 0.015) {
-        high = Math.max(210, l);
-        break;
-      }
-    }
   }
 
-  const span = Math.max(120, high - low);
-  const copy = new Uint8ClampedArray(data);
+  const outCanvas = document.createElement('canvas');
+  if (autoCrop && maxX > minX && maxY > minY) {
+    const padX = Math.max(18, Math.round((maxX - minX) * 0.08));
+    const padY = Math.max(14, Math.round((maxY - minY) * 0.12));
+    const sx = Math.max(0, minX - padX);
+    const sy = Math.max(0, minY - padY);
+    const sw = Math.min(w - sx, maxX - minX + 1 + padX * 2);
+    const sh = Math.min(h - sy, maxY - minY + 1 + padY * 2);
 
-  for (let p = 0; p < alphaMask.length; p++) {
-    if (alphaMask[p] < 20) continue;
-    const i = p * 4;
-    for (let c = 0; c < 3; c++) {
-      const stretched = ((copy[i + c] - low) * 255) / span;
-      // Gentle studio warmth/lift + natural contrast curve
-      const normalized = Math.max(0, Math.min(255, stretched * 0.72 + copy[i + c] * 0.28 + 4));
-      copy[i + c] = Math.round(normalized);
+    const tmp = document.createElement('canvas');
+    tmp.width = w;
+    tmp.height = h;
+    const tCtx = tmp.getContext('2d');
+    if (tCtx) {
+      tCtx.putImageData(img, 0, 0);
+      outCanvas.width = sw;
+      outCanvas.height = sh;
+      outCanvas.getContext('2d')?.drawImage(tmp, sx, sy, sw, sh, 0, 0, sw, sh);
     }
+    releaseCanvasMemory(tmp);
+    return outCanvas;
   }
 
-  // 3x3 Unsharp mask crispness filter
-  const amount = 0.42;
+  outCanvas.width = w;
+  outCanvas.height = h;
+  outCanvas.getContext('2d')?.putImageData(img, 0, 0);
+  return outCanvas;
+}
+
+/**
+ * HD Enhancer for foreground subject pixels only (keeps alpha edges uncorrupted):
+ * applies percentile contrast balancing, slight natural vibrance, and crisp unsharp detail.
+ */
+function applyHdSubjectEnhancement(canvas: HTMLCanvasElement, skipToneCurve = false): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const img = ctx.getImageData(0, 0, w, h);
+  const d = img.data;
+  const copy = new Uint8ClampedArray(d);
+
+  let minL = 255;
+  let maxL = 0;
+  for (let i = 0; i < d.length; i += 16) {
+    if (d[i + 3] < 40) continue;
+    const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    if (l < minL) minL = l;
+    if (l > maxL) maxL = l;
+  }
+
+  const lumaScale = !skipToneCurve && maxL - minL > 28 ? 242 / (maxL - minL) : 1;
+  const lumaShift = !skipToneCurve && maxL - minL > 28 ? 6 - minL * lumaScale : 0;
+
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
-      const p = y * w + x;
-      if (alphaMask[p] < 160) continue;
-      const i = p * 4;
+      const idx = (y * w + x) * 4;
+      if (copy[idx + 3] < 24) continue;
+
       for (let c = 0; c < 3; c++) {
-        const center = copy[i + c];
-        const avgNeighbors =
+        const center = copy[idx + c];
+        const neighborsAvg =
           (copy[((y - 1) * w + x) * 4 + c] +
             copy[((y + 1) * w + x) * 4 + c] +
             copy[(y * w + (x - 1)) * 4 + c] +
             copy[(y * w + (x + 1)) * 4 + c]) *
           0.25;
-        const sharpened = center + (center - avgNeighbors) * amount;
-        data[i + c] = Math.max(0, Math.min(255, Math.round(sharpened)));
+        const sharpened = center + (center - neighborsAvg) * 0.42;
+        const leveled = sharpened * lumaScale + lumaShift;
+        d[idx + c] = clampByte(leveled);
+      }
+
+      if (!skipToneCurve) {
+        const r = d[idx];
+        const g = d[idx + 1];
+        const b = d[idx + 2];
+        const avg = (r + g + b) / 3;
+        d[idx] = clampByte(avg + (r - avg) * 1.1);
+        d[idx + 1] = clampByte(avg + (g - avg) * 1.1);
+        d[idx + 2] = clampByte(avg + (b - avg) * 1.1);
       }
     }
   }
+
+  ctx.putImageData(img, 0, 0);
 }
 
-async function encodeToTargetKb(
-  sourceCanvas: HTMLCanvasElement,
-  mime: 'image/png' | 'image/jpeg',
-  targetKb: number | null
-): Promise<Blob> {
-  if (!targetKb || targetKb <= 0) {
-    return await canvasToBlob(sourceCanvas, mime, mime === 'image/jpeg' ? 0.95 : 1);
-  }
-  const targetBytes = targetKb * 1024;
+async function encodeImageToTargetKb(
+  fgCanvas: HTMLCanvasElement,
+  bgColor: string | null,
+  targetKb: number | null,
+  preferFormat: 'auto' | 'png' | 'jpeg'
+): Promise<{ blob: Blob; mimeType: 'image/png' | 'image/jpeg'; extension: 'png' | 'jpg'; width: number; height: number }> {
+  const wantsTransparent = bgColor === null && preferFormat !== 'jpeg';
+  const mimeType: 'image/png' | 'image/jpeg' = wantsTransparent ? 'image/png' : 'image/jpeg';
+  const extension: 'png' | 'jpg' = wantsTransparent ? 'png' : 'jpg';
 
-  if (mime === 'image/jpeg') {
-    let lo = 0.14;
-    let hi = 0.95;
-    let best: Blob | null = null;
-    for (let step = 0; step < 8; step++) {
-      const mid = (lo + hi) / 2;
-      const b = await canvasToBlob(sourceCanvas, 'image/jpeg', mid);
-      if (b.size <= targetBytes) {
-        best = b;
-        lo = mid;
-      } else {
-        hi = mid;
+  const compositeAtScale = (scale: number): HTMLCanvasElement => {
+    const out = document.createElement('canvas');
+    out.width = Math.max(16, Math.round(fgCanvas.width * scale));
+    out.height = Math.max(16, Math.round(fgCanvas.height * scale));
+    const ctx = out.getContext('2d');
+    if (ctx) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      if (bgColor) {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, out.width, out.height);
+      } else if (mimeType === 'image/jpeg') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, out.width, out.height);
+      }
+      ctx.drawImage(fgCanvas, 0, 0, out.width, out.height);
+    }
+    return out;
+  };
+
+  if (!targetKb || !Number.isFinite(targetKb) || targetKb <= 0) {
+    const full = compositeAtScale(1);
+    try {
+      const blob = await canvasToBlob(full, mimeType, mimeType === 'image/jpeg' ? 0.94 : 1);
+      return { blob, mimeType, extension, width: full.width, height: full.height };
+    } finally {
+      releaseCanvasMemory(full);
+    }
+  }
+
+  const maxBytes = Math.max(8 * 1024, Math.floor(targetKb * 1024));
+
+  if (mimeType === 'image/png') {
+    const scaleSteps = [1, 0.85, 0.7, 0.56, 0.45, 0.35, 0.25, 0.18];
+    let smallest: { blob: Blob; width: number; height: number } | null = null;
+    for (const scale of scaleSteps) {
+      const c = compositeAtScale(scale);
+      try {
+        const b = await canvasToBlob(c, 'image/png', 1);
+        if (!smallest || b.size < smallest.blob.size) {
+          smallest = { blob: b, width: c.width, height: c.height };
+        }
+        if (b.size <= maxBytes) {
+          return { blob: b, mimeType, extension, width: c.width, height: c.height };
+        }
+      } finally {
+        releaseCanvasMemory(c);
       }
     }
-    if (best && best.size <= targetBytes) return best;
+    return {
+      blob: smallest!.blob,
+      mimeType,
+      extension,
+      width: smallest!.width,
+      height: smallest!.height,
+    };
+  }
 
-    // Proportional scale backoff if still above strict target KB
-    for (const scale of [0.8, 0.64, 0.5, 0.36]) {
-      const sw = Math.max(64, Math.round(sourceCanvas.width * scale));
-      const sh = Math.max(64, Math.round(sourceCanvas.height * scale));
-      const { canvas: sc, ctx: sctx } = createCanvas(sw, sh, '#FFFFFF');
-      sctx.drawImage(sourceCanvas, 0, 0, sw, sh);
-      const b = await canvasToBlob(sc, 'image/jpeg', 0.78);
-      releaseCanvasMemory(sc);
-      if (b.size <= targetBytes || scale === 0.36) return b;
+  // Binary search JPEG quality across scale tiers cleanly
+  const scaleTiers = [1, 0.82, 0.65, 0.48, 0.34, 0.24];
+  let smallest: { blob: Blob; width: number; height: number } | null = null;
+
+  for (const scale of scaleTiers) {
+    const c = compositeAtScale(scale);
+    let low = 0.08;
+    let high = 0.96;
+    let bestAtTier: Blob | null = null;
+    try {
+      for (let i = 0; i < 8; i++) {
+        const mid = (low + high) / 2;
+        const candidate = await canvasToBlob(c, 'image/jpeg', mid);
+        if (!smallest || candidate.size < smallest.blob.size) {
+          smallest = { blob: candidate, width: c.width, height: c.height };
+        }
+        if (candidate.size <= maxBytes) {
+          bestAtTier = candidate;
+          low = mid;
+        } else {
+          high = mid;
+        }
+      }
+      if (bestAtTier) {
+        return { blob: bestAtTier, mimeType, extension, width: c.width, height: c.height };
+      }
+    } finally {
+      releaseCanvasMemory(c);
     }
   }
-
-  // PNG Target KB: keep crisp transparency and adjust pixel scale cleanly
-  const initialPng = await canvasToBlob(sourceCanvas, 'image/png', 1);
-  if (initialPng.size <= targetBytes) return initialPng;
-
-  let bestPng = initialPng;
-  for (const scale of [0.78, 0.6, 0.45, 0.32, 0.22]) {
-    const sw = Math.max(64, Math.round(sourceCanvas.width * scale));
-    const sh = Math.max(64, Math.round(sourceCanvas.height * scale));
-    const { canvas: sc, ctx: sctx } = createCanvas(sw, sh, '');
-    sctx.clearRect(0, 0, sw, sh);
-    sctx.drawImage(sourceCanvas, 0, 0, sw, sh);
-    const b = await canvasToBlob(sc, 'image/png', 1);
-    releaseCanvasMemory(sc);
-    bestPng = b;
-    if (b.size <= targetBytes) return b;
-  }
-  return bestPng;
-}
-
-export async function removePhotoBackgroundAndEnhance(
-  opts: PhotoBgRemoveOptions
-): Promise<PhotoBgRemoveResult> {
-  const img = await loadImageElement(opts.sourceDataUrl);
-  const maxDim = 1800;
-  const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.max(24, Math.round(img.naturalWidth * scale));
-  const h = Math.max(24, Math.round(img.naturalHeight * scale));
-
-  const { canvas: workCanvas, ctx: workCtx } = createCanvas(w, h, '');
-  workCtx.clearRect(0, 0, w, h);
-  workCtx.drawImage(img, 0, 0, w, h);
-
-  const imgData = workCtx.getImageData(0, 0, w, h);
-  const alphaMask = buildBackgroundAlphaMask(imgData.data, w, h, opts.sensitivityPct);
-
-  if (opts.hdEnhance) {
-    applyHdSubjectEnhancement(imgData.data, alphaMask, w, h);
-  }
-
-  for (let p = 0; p < alphaMask.length; p++) {
-    imgData.data[p * 4 + 3] = alphaMask[p];
-  }
-  workCtx.putImageData(imgData, 0, 0);
-
-  const isTransparent = opts.bgMode === 'transparent';
-  const fillColor =
-    opts.bgMode === 'passport-blue'
-      ? '#2563EB'
-      : opts.bgMode === 'custom'
-        ? opts.customBgHex || '#FFFFFF'
-        : '#FFFFFF';
-
-  const { canvas: outCanvas, ctx: outCtx } = createCanvas(w, h, isTransparent ? '' : fillColor);
-  if (isTransparent) {
-    outCtx.clearRect(0, 0, w, h);
-  } else {
-    const [r, g, b] = hexToRgb(fillColor);
-    outCtx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-    outCtx.fillRect(0, 0, w, h);
-  }
-  outCtx.drawImage(workCanvas, 0, 0);
-
-  const mimeType: 'image/png' | 'image/jpeg' = isTransparent ? 'image/png' : 'image/jpeg';
-  const extension: 'png' | 'jpg' = isTransparent ? 'png' : 'jpg';
-  const previewDataUrl = outCanvas.toDataURL(mimeType, mimeType === 'image/jpeg' ? 0.94 : 1);
-  const outputBlob = await encodeToTargetKb(outCanvas, mimeType, opts.targetKb);
-
-  // Also prepare crisp 300-DPI A4 centered PDF print sheet
-  const { canvas: pdfCanvas, ctx: pdfCtx } = createCanvas(
-    A4_CANVAS_PORTRAIT.width,
-    A4_CANVAS_PORTRAIT.height,
-    '#FFFFFF'
-  );
-  const maxPdfW = A4_CANVAS_PORTRAIT.width - 240;
-  const maxPdfH = A4_CANVAS_PORTRAIT.height - 320;
-  const pdfScale = Math.min(maxPdfW / w, maxPdfH / h);
-  const dw = Math.round(w * pdfScale);
-  const dh = Math.round(h * pdfScale);
-  const dx = Math.round((A4_CANVAS_PORTRAIT.width - dw) / 2);
-  const dy = Math.round((A4_CANVAS_PORTRAIT.height - dh) / 2);
-
-  if (!isTransparent) {
-    pdfCtx.fillStyle = fillColor;
-    pdfCtx.fillRect(dx, dy, dw, dh);
-  }
-  pdfCtx.drawImage(outCanvas, dx, dy, dw, dh);
-
-  releaseCanvasMemory(workCanvas);
-  releaseCanvasMemory(outCanvas);
-  const pdfOutput = await canvasesToPdfOutput([pdfCanvas], 'portrait');
 
   return {
-    previewDataUrl,
-    outputBlob,
+    blob: smallest!.blob,
     mimeType,
     extension,
-    width: w,
-    height: h,
-    sizeBytes: outputBlob.size,
-    pdfOutput,
+    width: smallest!.width,
+    height: smallest!.height,
   };
+}
+
+async function buildPrintablePdfFromImage(
+  blob: Blob,
+  mimeType: 'image/png' | 'image/jpeg',
+  width: number,
+  height: number,
+  targetKb: number | null
+): Promise<Uint8Array> {
+  const doc = await PDFDocument.create();
+  const [a4W, a4H] = PageSizes.A4;
+  const page = doc.addPage([a4W, a4H]);
+  const bytes = await blob.arrayBuffer();
+  const embedded = mimeType === 'image/png' ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
+
+  const margin = 44;
+  const maxW = a4W - margin * 2;
+  const maxH = a4H - margin * 2;
+  const fit = Math.min(maxW / Math.max(1, width), maxH / Math.max(1, height));
+  const drawW = width * fit;
+  const drawH = height * fit;
+
+  page.drawImage(embedded, {
+    x: (a4W - drawW) / 2,
+    y: (a4H - drawH) / 2,
+    width: drawW,
+    height: drawH,
+  });
+
+  const rawPdf = await doc.save({ useObjectStreams: true });
+  return await applyTargetKbToPdf(rawPdf, targetKb);
+}
+
+/**
+ * Main AI Photo Cutout (@imgly/background-removal) + 100% Offline Ink Signature Extractor.
+ */
+export async function removePhotoBackgroundAndEnhance(
+  options: PhotoBgRemoveOptions
+): Promise<PhotoBgRemoveResult> {
+  const mode: BgRemovalMode = options.mode || 'ai-photo';
+  const inkColor: SignatureInkColor = options.inkColor || 'original';
+  const autoCropSignature = options.autoCropSignature !== false;
+
+  const originalPreviewUrl = URL.createObjectURL(options.file);
+  const srcImg = await loadImageElement(originalPreviewUrl);
+
+  const origW = srcImg.naturalWidth || srcImg.width;
+  const origH = srcImg.naturalHeight || srcImg.height;
+  const downScale = Math.min(1, MAX_PROCESS_DIM / Math.max(1, origW, origH));
+  const procW = Math.max(32, Math.round(origW * downScale));
+  const procH = Math.max(32, Math.round(origH * downScale));
+
+  const workCanvas = document.createElement('canvas');
+  workCanvas.width = procW;
+  workCanvas.height = procH;
+  const wCtx = workCanvas.getContext('2d', { willReadFrequently: true });
+  if (!wCtx) {
+    releaseCanvasMemory(workCanvas);
+    throw new Error('Could not initialize image processing canvas.');
+  }
+  wCtx.imageSmoothingEnabled = true;
+  wCtx.imageSmoothingQuality = 'high';
+  wCtx.drawImage(srcImg, 0, 0, procW, procH);
+
+  let fgCanvas: HTMLCanvasElement = workCanvas;
+  let usedAiModel = false;
+  let usedFallbackSegmentation = false;
+  let fallbackReason: string | undefined;
+
+  try {
+    if (mode === 'ink-signature') {
+      options.onProgress?.('Extracting clean ink strokes...', 45);
+      fgCanvas = extractCrispInkSignatureData(
+        workCanvas,
+        options.tolerance,
+        inkColor,
+        autoCropSignature
+      );
+      if (options.hdEnhance) {
+        options.onProgress?.('Sharpening signature edges...', 75);
+        applyHdSubjectEnhancement(fgCanvas, true);
+      }
+    } else {
+      options.onProgress?.('Loading AI background model...', 12);
+      const inputPng = await canvasToBlob(workCanvas, 'image/png', 1);
+      try {
+        const aiCutoutBlob = await removeBackground(inputPng, {
+          model: 'isnet_fp16',
+          output: { format: 'image/png', quality: 1 },
+          progress: (key, current, total) => {
+            if (!total || total <= 0) return;
+            const ratio = Math.max(0, Math.min(1, current / total));
+            const label = key.startsWith('fetch:')
+              ? 'Downloading offline AI model (cached for future use)...'
+              : 'Removing background with AI precision...';
+            options.onProgress?.(label, Math.round(12 + ratio * 65));
+          },
+        });
+        usedAiModel = true;
+        const cutoutUrl = URL.createObjectURL(aiCutoutBlob);
+        try {
+          const cutImg = await loadImageElement(cutoutUrl);
+          const aiCanvas = document.createElement('canvas');
+          aiCanvas.width = cutImg.naturalWidth || procW;
+          aiCanvas.height = cutImg.naturalHeight || procH;
+          const aiCtx = aiCanvas.getContext('2d', { willReadFrequently: true });
+          if (aiCtx) {
+            aiCtx.drawImage(cutImg, 0, 0, aiCanvas.width, aiCanvas.height);
+            // Apply subtle edge feather/defringe if user raised edge tolerance above neutral 45
+            if (options.tolerance > 50) {
+              const id = aiCtx.getImageData(0, 0, aiCanvas.width, aiCanvas.height);
+              const px = id.data;
+              const cutFloor = Math.round(((options.tolerance - 50) / 50) * 60);
+              for (let i = 3; i < px.length; i += 4) {
+                if (px[i] > 0 && px[i] < cutFloor) {
+                  px[i] = 0;
+                }
+              }
+              aiCtx.putImageData(id, 0, 0);
+            }
+          }
+          fgCanvas = aiCanvas;
+        } finally {
+          URL.revokeObjectURL(cutoutUrl);
+        }
+      } catch (aiErr) {
+        // Fallback smoothly to offline corner flood-fill if uncached offline or WASM failed
+        usedFallbackSegmentation = true;
+        fallbackReason =
+          aiErr instanceof Error
+            ? aiErr.message
+            : 'AI model unavailable offline; applied local edge cutout.';
+        options.onProgress?.('Applying offline fallback cutout...', 65);
+        const imgData = wCtx.getImageData(0, 0, procW, procH);
+        applyFallbackFloodFillMask(imgData.data, procW, procH, options.tolerance);
+        wCtx.putImageData(imgData, 0, 0);
+        fgCanvas = workCanvas;
+      }
+
+      if (options.hdEnhance) {
+        options.onProgress?.('Enhancing HD photo clarity...', 84);
+        applyHdSubjectEnhancement(fgCanvas, false);
+      }
+    }
+
+    options.onProgress?.('Finalizing output & target KB...', 92);
+    const fillHex = getBackgroundFillColor(options.bgMode, options.customColor);
+    const encoded = await encodeImageToTargetKb(
+      fgCanvas,
+      fillHex,
+      options.targetKb,
+      options.preferFormat || 'auto'
+    );
+    const pdfBytes = await buildPrintablePdfFromImage(
+      encoded.blob,
+      encoded.mimeType,
+      encoded.width,
+      encoded.height,
+      options.targetKb
+    );
+    const previewUrl = URL.createObjectURL(encoded.blob);
+    options.onProgress?.('Done!', 100);
+
+    return {
+      outputBlob: encoded.blob,
+      previewUrl,
+      originalPreviewUrl,
+      pdfBytes,
+      mimeType: encoded.mimeType,
+      extension: encoded.extension,
+      width: encoded.width,
+      height: encoded.height,
+      usedAiModel,
+      usedFallbackSegmentation,
+      fallbackReason,
+      modeUsed: mode,
+    };
+  } finally {
+    if (fgCanvas !== workCanvas) {
+      releaseCanvasMemory(fgCanvas);
+    }
+    releaseCanvasMemory(workCanvas);
+  }
 }

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, ShieldAlert, UserCheck } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { resizeImageToExactKb, type ResizedPhotoResult } from '../../utils/indianPdfTools';
 import { extractGovCardFileAsImages } from '../../utils/businessToolsPdf';
 import { generateMaskedAadhaarPrintPdf } from '../../utils/mpCscToolsPdf';
@@ -25,6 +25,8 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
   const [maskW, setMaskW] = useState(50);
   const [maskH, setMaskH] = useState(11);
   const [cleanBg, setCleanBg] = useState(true);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [cardOutput, setCardOutput] = useState<
     Awaited<ReturnType<typeof generateMaskedAadhaarPrintPdf>> | null
@@ -41,10 +43,17 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
   const handleFrontUpload = async (file?: File) => {
     if (!file) return;
     if (!requireAuthForAction()) return;
-    const { frontDataUrl, backDataUrl } = await extractGovCardFileAsImages(file);
-    setFrontUrl(frontDataUrl);
-    if (backDataUrl && backDataUrl !== frontDataUrl) {
-      setBackUrl(backDataUrl);
+    setErrorMsg(null);
+    try {
+      const { frontDataUrl, backDataUrl } = await extractGovCardFileAsImages(file);
+      setFrontUrl(frontDataUrl);
+      if (backDataUrl && backDataUrl !== frontDataUrl) {
+        setBackUrl(backDataUrl);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to read ID card photo/PDF.';
+      setErrorMsg(msg);
+      void reportSystemError('Masked Aadhaar & Biometric', msg, err instanceof Error ? err.stack : undefined);
     }
   };
 
@@ -71,8 +80,13 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
           setBusy(false);
         }
       })
-      .catch(() => {
-        if (!cancelled) setBusy(false);
+      .catch((err) => {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Failed to build masked Aadhaar PDF.';
+          setErrorMsg(msg);
+          setBusy(false);
+          void reportSystemError('Masked Aadhaar & Biometric', msg, err instanceof Error ? err.stack : undefined);
+        }
       });
     return () => {
       cancelled = true;
@@ -96,8 +110,13 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
           setBusy(false);
         }
       })
-      .catch(() => {
-        if (!cancelled) setBusy(false);
+      .catch((err) => {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : 'Failed to process biometric photo.';
+          setErrorMsg(msg);
+          setBusy(false);
+          void reportSystemError('Masked Aadhaar & Biometric', msg, err instanceof Error ? err.stack : undefined);
+        }
       });
     return () => {
       cancelled = true;
@@ -106,18 +125,26 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
 
   const handleDownloadCard = async () => {
     if (!cardOutput) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(cardOutput.pdfBytes, `Masked-ID-Print-${last4}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Masked Aadhaar & Biometric',
+      pdfBytes: cardOutput.pdfBytes,
+      fileName: `Masked-ID-Print-${last4}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadBio = async () => {
     if (!bioRes) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(bioRes.blob, `Biometric-Photo-200x230-${bioRes.kb}kb.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Masked Aadhaar & Biometric',
+      data: bioRes.blob,
+      fileName: `Biometric-Photo-200x230-${bioRes.kb}kb.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -261,6 +288,11 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
               />
               <span>Auto-whiten scan background for crisp hotel/KYC print</span>
             </label>
+            {errorMsg && (
+              <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {errorMsg}
+              </div>
+            )}
           </div>
 
           <div className="lg:col-span-7">
@@ -270,6 +302,8 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
               busy={busy}
               emptyText="Upload an Aadhaar / PAN photo or PDF and position the XXXX-XXXX mask over the number."
               onDownloadPdf={handleDownloadCard}
+              targetKb={targetKb}
+              onTargetKbChange={setTargetKb}
             />
           </div>
         </div>

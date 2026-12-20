@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Images } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   generatePassportPhotoSheet,
   type PassportBgMode,
@@ -25,6 +25,7 @@ export const PassportPhotoSheetView: React.FC<PassportPhotoSheetViewProps> = ({ 
   const [suitOffsetY, setSuitOffsetY] = useState<number>(0);
   const [showCutBorders, setShowCutBorders] = useState(true);
   const [captionText, setCaptionText] = useState('');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generatePassportPhotoSheet>> | null>(
     null
@@ -67,8 +68,10 @@ export const PassportPhotoSheetView: React.FC<PassportPhotoSheetViewProps> = ({ 
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : 'Failed to build passport sheet.');
+          const msg = err instanceof Error ? err.message : 'Failed to build passport sheet.';
+          setErrorMsg(msg);
           setBusy(false);
+          void reportSystemError('Passport Photo Sheet', msg, err instanceof Error ? err.stack : undefined);
         }
       });
     return () => {
@@ -78,18 +81,26 @@ export const PassportPhotoSheetView: React.FC<PassportPhotoSheetViewProps> = ({ 
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `Passport-Sheet-${count}-${paper}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Passport Photo Sheet',
+      pdfBytes: output.pdfBytes,
+      fileName: `Passport-Sheet-${count}-${paper}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, `Passport-Sheet-${count}-${paper}.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Passport Photo Sheet',
+      data: output.jpgBlob,
+      fileName: `Passport-Sheet-${count}-${paper}.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -267,6 +278,8 @@ export const PassportPhotoSheetView: React.FC<PassportPhotoSheetViewProps> = ({ 
             emptyText="Upload a portrait photo to apply formal suit attire, Blue/White BG, and arrange 8, 12, or 24 copies."
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CreditCard, ImagePlus, QrCode } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
 import { shareDocumentWhatsAppOrNative } from '../../utils/pdfCanvasCore';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   generateShopUpiPosterPdf,
   generateVisitingCardSheetPdf,
@@ -37,6 +37,8 @@ export const VisitingCardQrPosterView: React.FC<VisitingCardQrPosterViewProps> =
   const [fixedAmount, setFixedAmount] = useState<string>('');
   const [posterColor, setPosterColor] = useState('#2563EB');
 
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
     Awaited<ReturnType<typeof generateVisitingCardSheetPdf>> | null
@@ -45,6 +47,7 @@ export const VisitingCardQrPosterView: React.FC<VisitingCardQrPosterViewProps> =
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res =
         mode === 'visiting-card'
@@ -68,6 +71,14 @@ export const VisitingCardQrPosterView: React.FC<VisitingCardQrPosterViewProps> =
               themeColor: posterColor,
             });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build visiting card / UPI poster.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Visiting Card & UPI QR Poster',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -99,26 +110,29 @@ export const VisitingCardQrPosterView: React.FC<VisitingCardQrPosterViewProps> =
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.pdfBytes,
-      mode === 'visiting-card' ? 'Visiting-Cards-10-per-A4.pdf' : `UPI-QR-Poster-${upiShopName.slice(0, 18)}.pdf`,
-      'application/pdf'
-    );
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Visiting Card & UPI QR Poster',
+      pdfBytes: output.pdfBytes,
+      fileName:
+        mode === 'visiting-card'
+          ? 'Visiting-Cards-10-per-A4.pdf'
+          : `UPI-QR-Poster-${upiShopName.slice(0, 18)}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.jpgBlob,
-      mode === 'visiting-card' ? 'Visiting-Cards-10-per-A4.jpg' : 'UPI-QR-Poster.jpg',
-      'image/jpeg'
-    );
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Visiting Card & UPI QR Poster',
+      data: output.jpgBlob,
+      fileName: mode === 'visiting-card' ? 'Visiting-Cards-10-per-A4.jpg' : 'UPI-QR-Poster.jpg',
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -327,7 +341,12 @@ export const VisitingCardQrPosterView: React.FC<VisitingCardQrPosterViewProps> =
           )}
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title={
               mode === 'visiting-card'
@@ -345,13 +364,25 @@ export const VisitingCardQrPosterView: React.FC<VisitingCardQrPosterViewProps> =
             onShareWhatsApp={async () => {
               if (!output) return;
               if (!(await consumeTrialOrRequirePro())) return;
-              await shareDocumentWhatsAppOrNative(
-                mode === 'visiting-card' ? businessName : `${upiShopName} UPI QR`,
-                mode === 'upi-poster' ? `Pay ${upiShopName} via UPI ID: ${upiId}` : `${businessName} - ${phone}`,
-                output.blob,
-                mode === 'visiting-card' ? 'Visiting-Cards.pdf' : 'UPI-QR-Poster.pdf'
-              );
+              try {
+                await shareDocumentWhatsAppOrNative(
+                  mode === 'visiting-card' ? businessName : `${upiShopName} UPI QR`,
+                  mode === 'upi-poster' ? `Pay ${upiShopName} via UPI ID: ${upiId}` : `${businessName} - ${phone}`,
+                  output.blob,
+                  mode === 'visiting-card' ? 'Visiting-Cards.pdf' : 'UPI-QR-Poster.pdf'
+                );
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : 'Failed to share document.';
+                setErrorMsg(msg);
+                void reportSystemError(
+                  'Visiting Card & UPI QR Poster',
+                  msg,
+                  err instanceof Error ? err.stack : undefined
+                );
+              }
             }}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

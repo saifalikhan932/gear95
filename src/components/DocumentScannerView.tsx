@@ -16,9 +16,12 @@ import {
 } from 'lucide-react';
 import { PDFDocument, PageSizes } from 'pdf-lib';
 import { isNativeApp } from '../utils/nativeFile';
+import { applyTargetKbToPdf } from '../utils/pdfTools';
 import { downloadBytes } from '../utils/pdfWorker';
 import { hapticTap } from '../utils/haptics';
+import { reportSystemError } from '../utils/systemErrorTracker';
 import { useAuth } from '../contexts/AuthContext';
+import { TargetKbSelector } from './TargetKbSelector';
 
 type ScanFilter = 'enhance' | 'bw' | 'grayscale' | 'original';
 
@@ -115,6 +118,7 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
   const [pages, setPages] = useState<ScannedPage[]>([]);
   const [defaultFilter, setDefaultFilter] = useState<ScanFilter>('enhance');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const fallbackInputRef = useRef<HTMLInputElement>(null);
@@ -160,6 +164,7 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
       const msg = err instanceof Error ? err.message : '';
       if (msg && !/cancel/i.test(msg)) {
         setErrorMsg('Camera capture unavailable. You can pick an image from your gallery.');
+        void reportSystemError('Document Scanner', msg, err instanceof Error ? err.stack : undefined);
       }
     } finally {
       setBusy(false);
@@ -181,7 +186,9 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
         await addDataUrlAsPage(dataUrl);
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load image.');
+      const msg = err instanceof Error ? err.message : 'Failed to load image.';
+      setErrorMsg(msg);
+      void reportSystemError('Document Scanner', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -255,10 +262,13 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
     setBusy(true);
     try {
       const bytes = await buildPdfBytes();
+      const finalBytes = await applyTargetKbToPdf(bytes, targetKb);
       const stamp = new Date().toISOString().slice(0, 10);
-      await downloadBytes(bytes, `Gear95-Scan-${stamp}.pdf`, 'application/pdf', 'scanned');
+      await downloadBytes(finalBytes, `Gear95-Scan-${stamp}.pdf`, 'application/pdf', 'scanned');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to build scanned PDF.');
+      const msg = err instanceof Error ? err.message : 'Failed to build scanned PDF.';
+      setErrorMsg(msg);
+      void reportSystemError('Document Scanner', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -274,7 +284,9 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
       const stamp = new Date().toISOString().slice(0, 10);
       onOpenInEditor(bytes, `Gear95-Scan-${stamp}.pdf`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to open scan in editor.');
+      const msg = err instanceof Error ? err.message : 'Failed to open scan in editor.';
+      setErrorMsg(msg);
+      void reportSystemError('Document Scanner', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -482,8 +494,11 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
             ))}
           </div>
 
-          {/* Export / Open Actions */}
-          <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+          {/* Target File Size Control + Export / Open Actions */}
+          <div className="mt-6">
+            <TargetKbSelector compact targetKb={targetKb} onChange={setTargetKb} />
+          </div>
+          <div className="mt-4 flex flex-col gap-3 sm:flex-row">
             <button
               type="button"
               disabled={busy}

@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Scale } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateNameMismatchAffidavitPdf } from '../../utils/shopLegalAdvancedPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -23,6 +23,8 @@ export const NameMismatchAffidavitView: React.FC<NameMismatchAffidavitViewProps>
   const [doc2Name, setDoc2Name] = useState('10वीं अंकसूची / वोटर आईडी');
   const [place, setPlace] = useState('Bhopal');
   const [dateText, setDateText] = useState(() => new Date().toLocaleDateString('en-IN'));
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
@@ -32,6 +34,7 @@ export const NameMismatchAffidavitView: React.FC<NameMismatchAffidavitViewProps>
   useEffect(() => {
     const timer = setTimeout(() => {
       setBusy(true);
+      setErrorMsg(null);
       generateNameMismatchAffidavitPdf({
         language,
         deponentName,
@@ -46,6 +49,15 @@ export const NameMismatchAffidavitView: React.FC<NameMismatchAffidavitViewProps>
         dateText,
       })
         .then((res) => setOutput(res))
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Failed to build affidavit PDF.';
+          setErrorMsg(msg);
+          void reportSystemError(
+            'Name-Mismatch Affidavit',
+            msg,
+            err instanceof Error ? err.stack : undefined
+          );
+        })
         .finally(() => setBusy(false));
     }, 180);
     return () => clearTimeout(timer);
@@ -53,20 +65,28 @@ export const NameMismatchAffidavitView: React.FC<NameMismatchAffidavitViewProps>
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, 'Name-Mismatch-Affidavit-Draft.pdf', 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Name-Mismatch Affidavit',
+      pdfBytes: output.pdfBytes,
+      fileName: 'Name-Mismatch-Affidavit-Draft.pdf',
+      targetKb,
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, 'Name-Mismatch-Affidavit-Draft.jpg', 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Name-Mismatch Affidavit',
+      data: output.jpgBlob,
+      fileName: 'Name-Mismatch-Affidavit-Draft.jpg',
+      mimeType: 'image/jpeg',
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -210,13 +230,20 @@ export const NameMismatchAffidavitView: React.FC<NameMismatchAffidavitViewProps>
           </div>
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title="Affidavit Draft Preview (A4 Print Sheet)"
             previewUrls={output?.previewDataUrls || []}
             busy={busy}
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

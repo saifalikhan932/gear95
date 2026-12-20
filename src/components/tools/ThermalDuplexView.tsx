@@ -1,9 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileUp, Layers, Printer } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { convertPdfToThermalStrip, splitPdfForManualDuplex } from '../../utils/shopLegalAdvancedPdf';
+import { TargetKbSelector } from '../TargetKbSelector';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
 interface ThermalDuplexViewProps {
@@ -19,6 +20,7 @@ export const ThermalDuplexView: React.FC<ThermalDuplexViewProps> = ({ onBack }) 
   const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
 
   const [thermalRes, setThermalRes] = useState<
     Awaited<ReturnType<typeof convertPdfToThermalStrip>> | null
@@ -33,9 +35,15 @@ export const ThermalDuplexView: React.FC<ThermalDuplexViewProps> = ({ onBack }) 
     if (!file) return;
     if (!requireAuthForAction()) return;
     setErr('');
-    setFileName(file.name.replace(/\.pdf$/i, ''));
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    setPdfBytes(bytes);
+    try {
+      setFileName(file.name.replace(/\.pdf$/i, ''));
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      setPdfBytes(bytes);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'Unable to read selected PDF.';
+      setErr(msg);
+      void reportSystemError('Thermal & Duplex Printer', msg, e instanceof Error ? e.stack : undefined);
+    }
   };
 
   useEffect(() => {
@@ -58,8 +66,10 @@ export const ThermalDuplexView: React.FC<ThermalDuplexViewProps> = ({ onBack }) 
         })
         .catch((e) => {
           if (!cancelled) {
-            setErr(e instanceof Error ? e.message : 'Failed to convert thermal strip.');
+            const msg = e instanceof Error ? e.message : 'Failed to convert thermal strip.';
+            setErr(msg);
             setBusy(false);
+            void reportSystemError('Thermal & Duplex Printer', msg, e instanceof Error ? e.stack : undefined);
           }
         });
     } else {
@@ -72,8 +82,10 @@ export const ThermalDuplexView: React.FC<ThermalDuplexViewProps> = ({ onBack }) 
         })
         .catch((e) => {
           if (!cancelled) {
-            setErr(e instanceof Error ? e.message : 'Failed to split PDF for duplex.');
+            const msg = e instanceof Error ? e.message : 'Failed to split PDF for duplex.';
+            setErr(msg);
             setBusy(false);
+            void reportSystemError('Thermal & Duplex Printer', msg, e instanceof Error ? e.stack : undefined);
           }
         });
     }
@@ -85,26 +97,30 @@ export const ThermalDuplexView: React.FC<ThermalDuplexViewProps> = ({ onBack }) 
 
   const handleDownloadThermal = async () => {
     if (!thermalRes) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      thermalRes.pdfBytes,
-      `${fileName || 'receipt'}-${rollMm}mm-thermal.pdf`,
-      'application/pdf'
-    );
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Thermal & Duplex Printer',
+      pdfBytes: thermalRes.pdfBytes,
+      fileName: `${fileName || 'receipt'}-${rollMm}mm-thermal.pdf`,
+      targetKb,
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErr,
+    });
   };
 
   const handleDownloadDuplexPart = async (part: 'odd' | 'even') => {
     if (!duplexRes) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
     const bytes = part === 'odd' ? duplexRes.oddBytes : duplexRes.evenReversedBytes;
     const suffix = part === 'odd' ? 'STEP1-Odd-Pages' : 'STEP2-Even-Reversed';
-    await downloadBytes(bytes, `${fileName || 'document'}-${suffix}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Thermal & Duplex Printer',
+      pdfBytes: bytes,
+      fileName: `${fileName || 'document'}-${suffix}.pdf`,
+      targetKb,
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErr,
+    });
   };
 
   return (
@@ -228,12 +244,19 @@ export const ThermalDuplexView: React.FC<ThermalDuplexViewProps> = ({ onBack }) 
               emptyText="Upload any PDF bill, ticket, or receipt to optimize for a 58mm or 80mm thermal printer."
               onDownloadPdf={handleDownloadThermal}
               pdfLabel={`Download ${rollMm}mm Thermal PDF`}
+              targetKb={targetKb}
+              onTargetKbChange={setTargetKb}
             />
           ) : (
             <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
               <h2 className="mb-4 text-sm font-bold text-slate-800">
                 2-Step Manual Duplex Split ({duplexRes ? `${duplexRes.totalPages} Pages` : 'Ready'})
               </h2>
+              {duplexRes && (
+                <div className="mb-4">
+                  <TargetKbSelector compact targetKb={targetKb} onChange={setTargetKb} />
+                </div>
+              )}
               {!duplexRes ? (
                 <div className="flex h-64 items-center justify-center rounded-2xl border border-dashed border-slate-200 bg-slate-50 px-6 text-center text-xs font-medium text-slate-500">
                   {busy ? 'Splitting pages into Odd and Reversed Even decks...' : 'Upload a multi-page PDF to prepare Odd + Reverse-Even print files.'}

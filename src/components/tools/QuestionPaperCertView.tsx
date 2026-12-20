@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Award, GraduationCap, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   generateCertificatePdf,
   generateQuestionPaperPdf,
@@ -57,6 +57,8 @@ export const QuestionPaperCertView: React.FC<QuestionPaperCertViewProps> = ({ on
   const [sigLeft, setSigLeft] = useState('Course Coordinator');
   const [sigRight, setSigRight] = useState('Principal / Director');
   const [certColor, setCertColor] = useState('#1D4ED8');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
@@ -65,6 +67,7 @@ export const QuestionPaperCertView: React.FC<QuestionPaperCertViewProps> = ({ on
 
   const buildPreview = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res =
         tab === 'paper'
@@ -92,6 +95,14 @@ export const QuestionPaperCertView: React.FC<QuestionPaperCertViewProps> = ({ on
               accentColor: certColor,
             });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build document preview.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Question Paper & Certificate Generator',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -127,26 +138,31 @@ export const QuestionPaperCertView: React.FC<QuestionPaperCertViewProps> = ({ on
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
     const fname =
       tab === 'paper'
         ? `Question-Paper-${examTitle.slice(0, 20).replace(/\s+/g, '-')}.pdf`
         : `Certificate-${recipientName.trim() || 'Award'}.pdf`;
-    await downloadBytes(output.pdfBytes, fname, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Question Paper & Certificate Generator',
+      pdfBytes: output.pdfBytes,
+      fileName: fname,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.jpgBlob,
-      tab === 'paper' ? 'Question-Paper.jpg' : `Certificate-${recipientName.trim() || 'Award'}.jpg`,
-      'image/jpeg'
-    );
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Question Paper & Certificate Generator',
+      data: output.jpgBlob,
+      fileName:
+        tab === 'paper' ? 'Question-Paper.jpg' : `Certificate-${recipientName.trim() || 'Award'}.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -414,7 +430,12 @@ export const QuestionPaperCertView: React.FC<QuestionPaperCertViewProps> = ({ on
           )}
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title={tab === 'paper' ? 'Formatted Question Paper Preview' : 'Certificate A4 Landscape Preview'}
             previewUrls={output?.previewDataUrls || []}
@@ -425,6 +446,8 @@ export const QuestionPaperCertView: React.FC<QuestionPaperCertViewProps> = ({ on
             }}
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { CreditCard, FilePlus2, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   extractGovCardFileAsImages,
   generateGovCardsA4PrintSheet,
@@ -29,6 +29,7 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
   const [cards, setCards] = useState<GovCardPairInput[]>([]);
   const [activeType, setActiveType] = useState<GovCardType>('eshram');
   const [showCutLines, setShowCutLines] = useState(true);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
     Awaited<ReturnType<typeof generateGovCardsA4PrintSheet>> | null
@@ -65,7 +66,9 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
       }
       setCards((prev) => [...prev, ...added]);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to extract card pages.');
+      const msg = err instanceof Error ? err.message : 'Failed to extract card pages.';
+      setErrorMsg(msg);
+      void reportSystemError('Gov Card A4 Saver', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -87,8 +90,10 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : 'Failed to render A4 sheet.');
+          const msg = err instanceof Error ? err.message : 'Failed to render A4 sheet.';
+          setErrorMsg(msg);
           setBusy(false);
+          void reportSystemError('Gov Card A4 Saver', msg, err instanceof Error ? err.stack : undefined);
         }
       });
     return () => {
@@ -98,18 +103,26 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `Gov-Cards-${cards.length}-on-A4.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Gov Card A4 Saver',
+      pdfBytes: output.pdfBytes,
+      fileName: `Gov-Cards-${cards.length}-on-A4.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, `Gov-Cards-${cards.length}-on-A4.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Gov Card A4 Saver',
+      data: output.jpgBlob,
+      fileName: `Gov-Cards-${cards.length}-on-A4.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -298,6 +311,8 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
             emptyText="Upload 1 to 5 E-Shram, Ayushman, Voter ID, or Ration Card PDFs/images to print cleanly on 1 A4 sheet."
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

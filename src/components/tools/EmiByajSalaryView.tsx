@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { BadgeIndianRupee, Calculator, FileSpreadsheet } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
 import { formatInr } from '../../utils/pdfCanvasCore';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   calculateBankEmi,
   calculateVillageByaj,
@@ -58,6 +58,8 @@ export const EmiByajSalaryView: React.FC<EmiByajSalaryViewProps> = ({ onBack }) 
   const [professionalTax, setProfessionalTax] = useState(200);
   const [tdsOrAdvance, setTdsOrAdvance] = useState(0);
 
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateVillageByajPdf>> | null>(
     null
@@ -79,6 +81,7 @@ export const EmiByajSalaryView: React.FC<EmiByajSalaryViewProps> = ({ onBack }) 
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res =
         tab === 'byaj'
@@ -121,6 +124,14 @@ export const EmiByajSalaryView: React.FC<EmiByajSalaryViewProps> = ({ onBack }) 
                 tdsOrAdvance,
               });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build receipt/schedule PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'EMI, Village Byaj & Salary Slip',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -168,16 +179,20 @@ export const EmiByajSalaryView: React.FC<EmiByajSalaryViewProps> = ({ onBack }) 
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
     const name =
       tab === 'byaj'
         ? `Village-Byaj-Receipt-${borrowerName.slice(0, 15)}.pdf`
         : tab === 'emi'
           ? `Loan-EMI-Schedule-${applicantName.slice(0, 15)}.pdf`
           : `Salary-Slip-${employeeName.slice(0, 15)}-${payMonth.replace(/\s+/g, '-')}.pdf`;
-    await downloadBytes(output.pdfBytes, name, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'EMI, Village Byaj & Salary Slip',
+      pdfBytes: output.pdfBytes,
+      fileName: name,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -550,7 +565,12 @@ export const EmiByajSalaryView: React.FC<EmiByajSalaryViewProps> = ({ onBack }) 
           )}
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title={
               tab === 'byaj'
@@ -566,6 +586,8 @@ export const EmiByajSalaryView: React.FC<EmiByajSalaryViewProps> = ({ onBack }) 
               void rebuild();
             }}
             onDownloadPdf={handleDownloadPdf}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

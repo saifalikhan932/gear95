@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Home } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateLandlordNocPackPdf } from '../../utils/shopLegalAdvancedPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -27,6 +27,8 @@ export const LandlordNocView: React.FC<LandlordNocViewProps> = ({ onBack }) => {
   const [sinceDate, setSinceDate] = useState('01 June 2024');
   const [landlordPhone, setLandlordPhone] = useState('9826012345');
   const [issueDate, setIssueDate] = useState(() => new Date().toLocaleDateString('en-IN'));
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateLandlordNocPackPdf>> | null>(
@@ -36,6 +38,7 @@ export const LandlordNocView: React.FC<LandlordNocViewProps> = ({ onBack }) => {
   useEffect(() => {
     const timer = setTimeout(() => {
       setBusy(true);
+      setErrorMsg(null);
       generateLandlordNocPackPdf({
         landlordName,
         landlordGuardian,
@@ -47,6 +50,11 @@ export const LandlordNocView: React.FC<LandlordNocViewProps> = ({ onBack }) => {
         issueDate,
       })
         .then((res) => setOutput(res))
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Failed to build Landlord NOC PDF.';
+          setErrorMsg(msg);
+          void reportSystemError('Landlord NOC', msg, err instanceof Error ? err.stack : undefined);
+        })
         .finally(() => setBusy(false));
     }, 180);
     return () => clearTimeout(timer);
@@ -54,20 +62,28 @@ export const LandlordNocView: React.FC<LandlordNocViewProps> = ({ onBack }) => {
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, 'Landlord-NOC-Address-Proof.pdf', 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Landlord NOC',
+      pdfBytes: output.pdfBytes,
+      fileName: 'Landlord-NOC-Address-Proof.pdf',
+      targetKb,
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, 'Landlord-NOC-Address-Proof.jpg', 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Landlord NOC',
+      data: output.jpgBlob,
+      fileName: 'Landlord-NOC-Address-Proof.jpg',
+      mimeType: 'image/jpeg',
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -171,13 +187,20 @@ export const LandlordNocView: React.FC<LandlordNocViewProps> = ({ onBack }) => {
           </div>
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title="Landlord NOC Letter Preview (A4 Print)"
             previewUrls={output?.previewDataUrls || []}
             busy={busy}
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

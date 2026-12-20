@@ -14,8 +14,11 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { isNativeApp } from '../utils/nativeFile';
-import { downloadBytes } from '../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../utils/haptics';
+import { applyTargetKbToPdf } from '../utils/pdfTools';
+import { hapticTap } from '../utils/haptics';
+import { reportSystemError } from '../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../utils/toolExportHelper';
+import { TargetKbSelector } from './TargetKbSelector';
 import {
   generateIdCardA4Sheet,
   type IdCardSheetResult,
@@ -45,6 +48,7 @@ export const IdCardPrintToolView: React.FC<IdCardPrintToolViewProps> = ({ onBack
   const [copies, setCopies] = useState<1 | 2 | 3 | 4>(1);
   const [showCutLines, setShowCutLines] = useState(true);
   const [cleanBackground, setCleanBackground] = useState(true);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [rendering, setRendering] = useState(false);
   const [sheetResult, setSheetResult] = useState<IdCardSheetResult | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -75,8 +79,10 @@ export const IdCardPrintToolView: React.FC<IdCardPrintToolViewProps> = ({ onBack
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : 'Unable to render A4 print sheet.');
+          const msg = err instanceof Error ? err.message : 'Unable to render A4 print sheet.';
+          setErrorMsg(msg);
           setRendering(false);
+          void reportSystemError('ID Card A4 Print', msg, err instanceof Error ? err.stack : undefined);
         }
       });
 
@@ -126,24 +132,34 @@ export const IdCardPrintToolView: React.FC<IdCardPrintToolViewProps> = ({ onBack
       if (side === 'front') setFront(payload);
       else setBack(payload);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to read photo.');
+      const msg = err instanceof Error ? err.message : 'Unable to read photo.';
+      setErrorMsg(msg);
+      void reportSystemError('ID Card A4 Print', msg, err instanceof Error ? err.stack : undefined);
     }
   };
 
   const handleDownloadPdf = async () => {
     if (!sheetResult) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(sheetResult.pdfBytes, `Gear95-ID-Card-A4-${copies}x.pdf`);
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'ID Card A4 Print',
+      pdfBytes: sheetResult.pdfBytes,
+      fileName: `Gear95-ID-Card-A4-${copies}x.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!sheetResult) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(sheetResult.jpgBlob, `Gear95-ID-Card-A4-${copies}x.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'ID Card A4 Print',
+      data: sheetResult.jpgBlob,
+      fileName: `Gear95-ID-Card-A4-${copies}x.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const renderSideCard = (
@@ -378,6 +394,9 @@ export const IdCardPrintToolView: React.FC<IdCardPrintToolViewProps> = ({ onBack
         {/* High-Resolution Preview-First Sheet */}
         {front && (
           <div className="mt-6 border-t border-slate-200 pt-6 dark:border-slate-800">
+            <div className="mb-4">
+              <TargetKbSelector compact targetKb={targetKb} onChange={setTargetKb} />
+            </div>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white">

@@ -10,6 +10,7 @@ interface TargetKbSelectorProps {
 
 const PRESETS: Array<{ label: string; value: number | null }> = [
   { label: 'Original', value: null },
+  { label: '50 KB', value: 50 },
   { label: '100 KB', value: 100 },
   { label: '200 KB', value: 200 },
   { label: '250 KB', value: 250 },
@@ -72,7 +73,7 @@ export const TargetKbSelector: React.FC<TargetKbSelectorProps> = ({
           type="button"
           onClick={() => {
             setCustomMode(true);
-            onChange(Math.max(25, customValue || 150));
+            onChange(Math.max(10, customValue || 150));
           }}
           className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
             activeIsCustom
@@ -87,11 +88,11 @@ export const TargetKbSelector: React.FC<TargetKbSelectorProps> = ({
           <div className="ml-1 inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-white px-2.5 py-1 dark:border-blue-800 dark:bg-slate-900">
             <input
               type="number"
-              min={25}
+              min={10}
               max={10000}
               value={targetKb ?? customValue}
               onChange={(e) => {
-                const next = Math.max(25, Math.min(10000, Number(e.target.value) || 25));
+                const next = Math.max(10, Math.min(10000, Number(e.target.value) || 10));
                 setCustomValue(next);
                 onChange(next);
               }}

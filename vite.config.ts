@@ -50,6 +50,7 @@ export default defineConfig(({ mode }) => {
         manifest: false,
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,mjs,wasm,webmanifest}'],
+          globIgnores: ['**/ort-wasm-*.wasm'],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           navigateFallback: 'index.html',
@@ -74,6 +75,48 @@ export default defineConfig(({ mode }) => {
                 expiration: {
                   maxEntries: 30,
                   maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+              },
+            },
+            {
+              urlPattern: /\/assets\/ort-.*\.wasm$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gear95-ai-runtime',
+                expiration: {
+                  maxEntries: 12,
+                  maxAgeSeconds: 60 * 60 * 24 * 180,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(?:staticimgly\.com|.*\.staticimgly\.com)\/@imgly\/background-removal-data\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gear95-ai-models',
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 180,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net\/npm)\/(?:@imgly|onnxruntime-web)\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gear95-ai-runtime',
+                expiration: {
+                  maxEntries: 40,
+                  maxAgeSeconds: 60 * 60 * 24 * 180,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
                 },
               },
             },

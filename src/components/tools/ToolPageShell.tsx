@@ -7,6 +7,8 @@ import {
   RefreshCw,
   Share2,
   ShieldCheck,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { isNativeApp } from '../../utils/nativeFile';
 import { hapticTap } from '../../utils/haptics';
@@ -100,6 +102,7 @@ export const DocPreviewCard: React.FC<DocPreviewCardProps> = ({
   onTargetKbChange,
 }) => {
   const [pageIdx, setPageIdx] = React.useState(0);
+  const [zoomPct, setZoomPct] = React.useState(100);
   React.useEffect(() => {
     if (pageIdx >= previewUrls.length) setPageIdx(0);
   }, [previewUrls.length, pageIdx]);
@@ -136,6 +139,34 @@ export const DocPreviewCard: React.FC<DocPreviewCardProps> = ({
               </button>
             </div>
           )}
+          {previewUrls.length > 0 && (
+            <div className="flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 px-1 py-0.5 text-[11px] font-bold text-slate-700">
+              <button
+                type="button"
+                onClick={() => setZoomPct((z) => Math.max(75, z - 25))}
+                title="Zoom Out"
+                className="rounded p-1 hover:bg-white"
+              >
+                <ZoomOut className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomPct(100)}
+                title="Reset Zoom"
+                className="px-1"
+              >
+                {zoomPct}%
+              </button>
+              <button
+                type="button"
+                onClick={() => setZoomPct((z) => Math.min(200, z + 25))}
+                title="Zoom In"
+                className="rounded p-1 hover:bg-white"
+              >
+                <ZoomIn className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           {onRefreshPreview && (
             <button
               type="button"
@@ -160,7 +191,12 @@ export const DocPreviewCard: React.FC<DocPreviewCardProps> = ({
           <img
             src={previewUrls[pageIdx] || previewUrls[0]}
             alt="Generated document preview"
-            className="max-h-[540px] w-auto rounded-lg bg-white object-contain shadow-md"
+            style={
+              zoomPct === 100
+                ? undefined
+                : { transform: `scale(${zoomPct / 100})`, transformOrigin: 'top center' }
+            }
+            className="max-h-[540px] w-auto rounded-lg bg-white object-contain shadow-md transition-transform"
           />
         ) : (
           <p className="max-w-xs text-center text-xs font-semibold text-slate-500">{emptyText}</p>

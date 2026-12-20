@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { FileText } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   LETTER_TEMPLATES,
   generateFormalLetterPdf,
@@ -24,6 +25,8 @@ export const LetterApplicationView: React.FC<LetterApplicationViewProps> = ({ on
   const [body, setBody] = useState(LETTER_TEMPLATES[0].body);
   const [senderName, setSenderName] = useState('Rajesh Kumar');
   const [senderContact, setSenderContact] = useState('Mob: +91 98765 43210 • A/c: XXXX-1234');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateFormalLetterPdf>> | null>(
     null
@@ -41,6 +44,7 @@ export const LetterApplicationView: React.FC<LetterApplicationViewProps> = ({ on
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await generateFormalLetterPdf({
         language,
@@ -52,6 +56,10 @@ export const LetterApplicationView: React.FC<LetterApplicationViewProps> = ({ on
         senderContact,
       });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build letter PDF.';
+      setErrorMsg(msg);
+      void reportSystemError('Letter & Application Maker', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -66,10 +74,14 @@ export const LetterApplicationView: React.FC<LetterApplicationViewProps> = ({ on
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `Letter-${selectedTplId}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Letter & Application Maker',
+      pdfBytes: output.pdfBytes,
+      fileName: `Letter-${selectedTplId}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -170,7 +182,12 @@ export const LetterApplicationView: React.FC<LetterApplicationViewProps> = ({ on
           </div>
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title="Formal Letter & Application A4 Preview"
             previewUrls={output?.previewDataUrls || []}
@@ -180,6 +197,8 @@ export const LetterApplicationView: React.FC<LetterApplicationViewProps> = ({ on
               void rebuild();
             }}
             onDownloadPdf={handleDownloadPdf}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

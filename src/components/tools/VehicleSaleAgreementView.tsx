@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { CarFront } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateVehicleSaleAgreementPdf } from '../../utils/formsLegalPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -39,6 +39,8 @@ export const VehicleSaleAgreementView: React.FC<VehicleSaleAgreementViewProps> =
     () => `${new Date().toLocaleDateString('en-IN')} at 04:30 PM`
   );
   const [place, setPlace] = useState('Bhopal (M.P.)');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
@@ -47,6 +49,7 @@ export const VehicleSaleAgreementView: React.FC<VehicleSaleAgreementViewProps> =
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res = await generateVehicleSaleAgreementPdf({
         language,
@@ -71,6 +74,14 @@ export const VehicleSaleAgreementView: React.FC<VehicleSaleAgreementViewProps> =
         place,
       });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build vehicle sale agreement PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Vehicle Sale Agreement',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -106,14 +117,14 @@ export const VehicleSaleAgreementView: React.FC<VehicleSaleAgreementViewProps> =
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.pdfBytes,
-      `Vehicle-Sale-Agreement-${regNumber.toUpperCase()}.pdf`,
-      'application/pdf'
-    );
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Vehicle Sale Agreement',
+      pdfBytes: output.pdfBytes,
+      fileName: `Vehicle-Sale-Agreement-${regNumber.toUpperCase()}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -303,7 +314,12 @@ export const VehicleSaleAgreementView: React.FC<VehicleSaleAgreementViewProps> =
           </div>
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title="Vehicle Sale Agreement & Delivery Proof PDF"
             previewUrls={output?.previewDataUrls || []}
@@ -313,6 +329,8 @@ export const VehicleSaleAgreementView: React.FC<VehicleSaleAgreementViewProps> =
               void rebuild();
             }}
             onDownloadPdf={handleDownloadPdf}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

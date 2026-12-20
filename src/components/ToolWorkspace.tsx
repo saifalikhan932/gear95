@@ -385,14 +385,43 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   const handleLoadSamplePdf = async () => {
     if (!requireAuthForAction()) return;
     setErrorMsg(null);
-    const sampleBytes = await createSamplePdf();
-    const file = new File([sampleBytes.slice()], 'gear95-sample.pdf', {
-      type: 'application/pdf',
-    });
-    await loadFiles([file]);
+    try {
+      const sampleBytes = await createSamplePdf();
+      const file = new File([sampleBytes.slice()], 'gear95-sample.pdf', {
+        type: 'application/pdf',
+      });
+      await loadFiles([file]);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create sample PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        tool.name,
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    }
   };
 
   const primaryFile = files[0];
+
+  const safeDownload = async (
+    data: Uint8Array | Blob,
+    fileName: string,
+    mimeType = 'application/pdf'
+  ) => {
+    try {
+      if (!(await consumeTrialOrRequirePro())) return;
+      await downloadBytes(data, fileName, mimeType);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : `Failed to export ${fileName}.`;
+      setErrorMsg(msg);
+      void reportSystemError(
+        tool.name,
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    }
+  };
 
   const renderFirstPagePreview = async (bytes: Uint8Array): Promise<string | null> => {
     const canvas = document.createElement('canvas');
@@ -1050,6 +1079,11 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
             <div className="grid gap-2.5 sm:grid-cols-3">
               {[
                 {
+                  id: 'under-50kb' as const,
+                  title: 'Under 50 KB (Target)',
+                  desc: 'Ultra-compact micro size for strict govt portal limits.',
+                },
+                {
                   id: 'under-100kb' as const,
                   title: 'Under 100 KB (Target)',
                   desc: 'Best for SSC / UPSC / Scholarship & Govt portal PDF uploads.',
@@ -1103,10 +1137,10 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
                 <label className="text-xs font-bold text-slate-700">Target Max Size (KB):</label>
                 <input
                   type="number"
-                  min={25}
+                  min={10}
                   max={5000}
                   value={customTargetKb}
-                  onChange={(e) => setCustomTargetKb(Math.max(25, Number(e.target.value) || 150))}
+                  onChange={(e) => setCustomTargetKb(Math.max(10, Number(e.target.value) || 50))}
                   className="w-28 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-900"
                 />
                 <span className="text-[11px] font-medium text-slate-500">KB</span>
@@ -1357,10 +1391,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={async () => {
-                  if (!(await consumeTrialOrRequirePro())) return;
-                  await downloadBytes(generatedPdf.bytes, generatedPdf.name);
-                }}
+                onClick={() => void safeDownload(generatedPdf.bytes, generatedPdf.name)}
                 className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-2.5 text-xs font-bold text-white shadow hover:bg-[#1D4ED8]"
               >
                 <Download className="h-4 w-4" />
@@ -1389,14 +1420,13 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
             </div>
             <button
               type="button"
-              onClick={async () => {
-                if (!(await consumeTrialOrRequirePro())) return;
-                await downloadBytes(
+              onClick={() =>
+                void safeDownload(
                   generatedDocx.blob,
                   generatedDocx.name,
                   'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-                );
-              }}
+                )
+              }
               className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-2.5 text-xs font-bold text-white shadow hover:bg-[#1D4ED8]"
             >
               <Download className="h-4 w-4" />
@@ -1419,13 +1449,12 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
-                  onClick={async () => {
-                    if (!(await consumeTrialOrRequirePro())) return;
-                    await downloadBytes(
+                  onClick={() =>
+                    void safeDownload(
                       cleanedScanResult.pdfBytes,
                       (primaryFile?.name.replace(/\.[^.]+$/, '') || 'gear95-scan') + '-cleaned.pdf'
-                    );
-                  }}
+                    )
+                  }
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8]"
                 >
                   <Download className="h-4 w-4" />
@@ -1434,10 +1463,9 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
                 {cleanedScanResult.jpgBlob && (
                   <button
                     type="button"
-                    onClick={async () => {
+                    onClick={() => {
                       if (!cleanedScanResult.jpgBlob) return;
-                      if (!(await consumeTrialOrRequirePro())) return;
-                      await downloadBytes(
+                      void safeDownload(
                         cleanedScanResult.jpgBlob,
                         (primaryFile?.name.replace(/\.[^.]+$/, '') || 'gear95-scan') + '-cleaned.jpg',
                         'image/jpeg'
@@ -1493,10 +1521,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
               {imagesZip && (
                 <button
                   type="button"
-                  onClick={async () => {
-                    if (!(await consumeTrialOrRequirePro())) return;
-                    await downloadBytes(imagesZip, 'gear95-images.zip', 'application/zip');
-                  }}
+                  onClick={() => void safeDownload(imagesZip, 'gear95-images.zip', 'application/zip')}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8]"
                 >
                   <Archive className="h-4 w-4" />
@@ -1519,10 +1544,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
                     <span className="text-xs font-semibold">Page {img.pageNumber}</span>
                     <button
                       type="button"
-                      onClick={async () => {
-                        if (!(await consumeTrialOrRequirePro())) return;
-                        await downloadBytes(img.blob, img.filename, img.blob.type);
-                      }}
+                      onClick={() => void safeDownload(img.blob, img.filename, img.blob.type)}
                       className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-2.5 py-1 text-xs font-bold text-blue-600 hover:bg-blue-100 dark:bg-blue-950 dark:text-blue-400"
                     >
                       <Download className="h-3.5 w-3.5" />
@@ -1555,14 +1577,13 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={async () => {
-                    if (!(await consumeTrialOrRequirePro())) return;
-                    await downloadBytes(
+                  onClick={() =>
+                    void safeDownload(
                       new Blob([extractedText], { type: 'text/plain;charset=utf-8' }),
                       (primaryFile?.name.replace(/\.pdf$/i, '') || 'gear95') + '.txt',
                       'text/plain'
-                    );
-                  }}
+                    )
+                  }
                   className="inline-flex items-center gap-1 rounded-lg bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -1590,14 +1611,13 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
               </div>
               <button
                 type="button"
-                onClick={async () => {
-                  if (!(await consumeTrialOrRequirePro())) return;
-                  await downloadBytes(
+                onClick={() =>
+                  void safeDownload(
                     new Blob([csvResult.csv], { type: 'text/csv;charset=utf-8' }),
                     (primaryFile?.name.replace(/\.pdf$/i, '') || 'gear95-table') + '.csv',
                     'text/csv'
-                  );
-                }}
+                  )
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white hover:bg-[#1D4ED8]"
               >
                 <Download className="h-4 w-4" />
@@ -1633,10 +1653,9 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
               </h3>
               <button
                 type="button"
-                onClick={async () => {
-                  if (!(await consumeTrialOrRequirePro())) return;
-                  await downloadBytes(splitResults.zipBlob, 'gear95-split.zip', 'application/zip');
-                }}
+                onClick={() =>
+                  void safeDownload(splitResults.zipBlob, 'gear95-split.zip', 'application/zip')
+                }
                 className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white"
               >
                 <Archive className="h-4 w-4" />
@@ -1652,10 +1671,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
                   <span className="truncate font-semibold">{sf.name}</span>
                   <button
                     type="button"
-                    onClick={async () => {
-                      if (!(await consumeTrialOrRequirePro())) return;
-                      await downloadBytes(sf.bytes, sf.name);
-                    }}
+                    onClick={() => void safeDownload(sf.bytes, sf.name)}
                     className="rounded-lg bg-blue-50 px-2.5 py-1 font-bold text-blue-600 dark:bg-blue-950 dark:text-blue-400"
                   >
                     Download
@@ -1696,13 +1712,12 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
             </div>
             <button
               type="button"
-              onClick={async () => {
-                if (!(await consumeTrialOrRequirePro())) return;
-                await downloadBytes(
+              onClick={() =>
+                void safeDownload(
                   compressedResult.bytes,
                   (primaryFile?.name.replace(/\.pdf$/i, '') || 'gear95') + '-compressed.pdf'
-                );
-              }}
+                )
+              }
               className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-2.5 text-xs font-bold text-white shadow hover:bg-[#1D4ED8]"
             >
               <Download className="h-4 w-4" />

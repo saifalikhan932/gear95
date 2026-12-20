@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ImagePlus, LayoutGrid, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateBulkPhotoA4GridPdf } from '../../utils/shopLegalAdvancedPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -16,6 +16,7 @@ export const BulkPhotoGridView: React.FC<BulkPhotoGridViewProps> = ({ onBack }) 
   const [slotsPerPage, setSlotsPerPage] = useState<2 | 4 | 6>(4);
   const [cleanScans, setCleanScans] = useState(true);
   const [showCutBorders, setShowCutBorders] = useState(true);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateBulkPhotoA4GridPdf>> | null>(
@@ -41,8 +42,10 @@ export const BulkPhotoGridView: React.FC<BulkPhotoGridViewProps> = ({ onBack }) 
       })
       .catch((e) => {
         if (!cancelled) {
-          setErr(e instanceof Error ? e.message : 'Failed to build A4 grid sheet.');
+          const msg = e instanceof Error ? e.message : 'Failed to build A4 grid sheet.';
+          setErr(msg);
           setBusy(false);
+          void reportSystemError('Bulk Photo A4 Grid', msg, e instanceof Error ? e.stack : undefined);
         }
       });
     return () => {
@@ -52,20 +55,28 @@ export const BulkPhotoGridView: React.FC<BulkPhotoGridViewProps> = ({ onBack }) 
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `Bulk-A4-${slotsPerPage}up-Sheet.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Bulk Photo A4 Grid',
+      pdfBytes: output.pdfBytes,
+      fileName: `Bulk-A4-${slotsPerPage}up-Sheet.pdf`,
+      targetKb,
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErr,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, `Bulk-A4-${slotsPerPage}up-Page1.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Bulk Photo A4 Grid',
+      data: output.jpgBlob,
+      fileName: `Bulk-A4-${slotsPerPage}up-Page1.jpg`,
+      mimeType: 'image/jpeg',
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErr,
+    });
   };
 
   return (
@@ -183,6 +194,8 @@ export const BulkPhotoGridView: React.FC<BulkPhotoGridViewProps> = ({ onBack }) 
             emptyText="Select 2 or more document/certificate photos to pack them cleanly onto A4 sheets."
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

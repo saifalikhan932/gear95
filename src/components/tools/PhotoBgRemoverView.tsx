@@ -1,408 +1,660 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  CheckCircle2,
   Download,
-  FileImage,
-  FileUp,
-  Gauge,
+  FileText,
+  ImagePlus,
+  Loader2,
+  PenTool,
+  RefreshCw,
   Share2,
-  Sliders,
   Sparkles,
   Wand2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadBytes, formatFileSize } from '../../utils/pdfWorker';
-import { applyTargetKbToPdf } from '../../utils/pdfTools';
-import { shareDocumentWhatsAppOrNative } from '../../utils/pdfCanvasCore';
+import { confirmLargeFileOnMobile, shareDocumentWhatsAppOrNative } from '../../utils/pdfCanvasCore';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { TargetKbSelector } from '../TargetKbSelector';
+import { ToolPageShell } from './ToolPageShell';
 import {
   removePhotoBackgroundAndEnhance,
+  type BgRemovalMode,
   type BgReplaceMode,
   type PhotoBgRemoveResult,
+  type SignatureInkColor,
 } from '../../utils/photoBgRemover';
-import { ToolPageShell } from './ToolPageShell';
 
 interface PhotoBgRemoverViewProps {
   onBack: () => void;
 }
 
-const TARGET_KB_OPTIONS: Array<{ label: string; value: number | null }> = [
-  { label: 'Original', value: null },
-  { label: '50 KB', value: 50 },
-  { label: '100 KB', value: 100 },
-  { label: '200 KB', value: 200 },
-];
-
 export const PhotoBgRemoverView: React.FC<PhotoBgRemoverViewProps> = ({ onBack }) => {
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
-  const [sourceDataUrl, setSourceDataUrl] = useState<string>('');
-  const [sourceName, setSourceName] = useState<string>('photo');
+  const inputRef = useRef<HTMLInputElement>(null);
+  const runIdRef = useRef(0);
+
+  const [file, setFile] = useState<File | null>(null);
+  const [dragOver, setDragOver] = useState(false);
+  const [mode, setMode] = useState<BgRemovalMode>('ai-photo');
   const [bgMode, setBgMode] = useState<BgReplaceMode>('transparent');
-  const [customBgHex, setCustomBgHex] = useState('#F1F5F9');
-  const [sensitivityPct, setSensitivityPct] = useState(46);
+  const [customColor, setCustomColor] = useState('#F1F5F9');
   const [hdEnhance, setHdEnhance] = useState(true);
+  const [tolerance, setTolerance] = useState(45);
+  const [inkColor, setInkColor] = useState<SignatureInkColor>('pure-black');
+  const [autoCropSignature, setAutoCropSignature] = useState(true);
   const [targetKb, setTargetKb] = useState<number | null>(null);
-  const [customKbInput, setCustomKbInput] = useState('150');
-  const [customKbMode, setCustomKbMode] = useState(false);
 
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
+  const [progressStage, setProgressStage] = useState('');
+  const [progressPct, setProgressPct] = useState(0);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [previewZoom, setPreviewZoom] = useState<1 | 1.5 | 2>(1);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [result, setResult] = useState<PhotoBgRemoveResult | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
 
-  const handleUpload = (file?: File) => {
-    if (!file) return;
-    if (!requireAuthForAction()) return;
-    setErr('');
-    setSourceName(file.name.replace(/\.[a-z0-9]+$/i, '') || 'photo');
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setSourceDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
-  };
+  const revokeUrls = useCallback((res: PhotoBgRemoveResult | null) => {
+    if (!res) return;
+    if (res.previewUrl) URL.revokeObjectURL(res.previewUrl);
+    if (res.originalPreviewUrl) URL.revokeObjectURL(res.originalPreviewUrl);
+  }, []);
 
   useEffect(() => {
-    if (!sourceDataUrl) return;
-    let active = true;
-    const t = setTimeout(() => {
-      setBusy(true);
-      removePhotoBackgroundAndEnhance({
-        sourceDataUrl,
-        bgMode,
-        customBgHex,
-        sensitivityPct,
-        hdEnhance,
-        targetKb,
-      })
-        .then((res) => {
-          if (active) setResult(res);
-        })
-        .catch((e) => {
-          if (active) {
-            setErr(e instanceof Error ? e.message : 'Unable to process photo background.');
-          }
-        })
-        .finally(() => {
-          if (active) setBusy(false);
-        });
-    }, 180);
     return () => {
-      active = false;
-      clearTimeout(t);
+      revokeUrls(result);
     };
-  }, [sourceDataUrl, bgMode, customBgHex, sensitivityPct, hdEnhance, targetKb]);
+  }, [result, revokeUrls]);
+
+  const handleFileSelected = (selected?: File | null) => {
+    if (!selected) return;
+    if (!requireAuthForAction()) return;
+    if (!confirmLargeFileOnMobile(selected)) return;
+    setErrorMsg(null);
+    setShowOriginal(false);
+    setFile(selected);
+  };
+
+  const runProcessing = useCallback(async () => {
+    if (!file) return;
+    const myRunId = ++runIdRef.current;
+    setBusy(true);
+    setErrorMsg(null);
+    setProgressStage(
+      mode === 'ink-signature' ? 'Extracting crisp ink signature...' : 'Preparing AI cutout...'
+    );
+    setProgressPct(8);
+
+    try {
+      const processed = await removePhotoBackgroundAndEnhance({
+        file,
+        mode,
+        bgMode,
+        customColor,
+        hdEnhance,
+        tolerance,
+        inkColor,
+        autoCropSignature,
+        targetKb,
+        onProgress: (stage, pct) => {
+          if (myRunId !== runIdRef.current) return;
+          setProgressStage(stage);
+          setProgressPct(pct);
+        },
+      });
+      if (myRunId !== runIdRef.current) {
+        revokeUrls(processed);
+        return;
+      }
+      setResult(processed);
+      hapticTap('light');
+    } catch (err) {
+      if (myRunId !== runIdRef.current) return;
+      const msg = err instanceof Error ? err.message : 'Failed to process photo background.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Photo Background Remover',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    } finally {
+      if (myRunId === runIdRef.current) {
+        setBusy(false);
+      }
+    }
+  }, [
+    file,
+    mode,
+    bgMode,
+    customColor,
+    hdEnhance,
+    tolerance,
+    inkColor,
+    autoCropSignature,
+    targetKb,
+    revokeUrls,
+  ]);
+
+  useEffect(() => {
+    if (!file) return;
+    const timer = window.setTimeout(() => {
+      void runProcessing();
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [file, runProcessing]);
 
   const handleDownloadImage = async () => {
     if (!result) return;
     if (!requireAuthForAction()) return;
-    hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      result.outputBlob,
-      `${sourceName}-bg-removed.${result.extension}`,
-      result.mimeType,
-      'converted'
-    );
-    hapticNotify('success');
+    try {
+      const base = (file?.name || 'Gear95-Photo').replace(/\.[^.]+$/, '');
+      const prefix = mode === 'ink-signature' ? 'Signature' : 'CleanBG';
+      await downloadBytes(
+        result.outputBlob,
+        `${base}-${prefix}.${result.extension}`,
+        result.mimeType,
+        'converted'
+      );
+      hapticNotify('success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to download processed image.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Photo Background Remover',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    }
   };
 
   const handleDownloadPdf = async () => {
     if (!result) return;
     if (!requireAuthForAction()) return;
-    hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    const pdfBytes = await applyTargetKbToPdf(result.pdfOutput.pdfBytes, targetKb);
-    await downloadBytes(pdfBytes, `${sourceName}-studio-a4.pdf`, 'application/pdf', 'converted');
-    hapticNotify('success');
+    try {
+      const base = (file?.name || 'Gear95-Photo').replace(/\.[^.]+$/, '');
+      await downloadBytes(result.pdfBytes, `${base}-A4.pdf`, 'application/pdf', 'converted');
+      hapticNotify('success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to download PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Photo Background Remover',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    }
   };
 
   const handleShare = async () => {
     if (!result) return;
     if (!requireAuthForAction()) return;
-    hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    await shareDocumentWhatsAppOrNative(
-      `${sourceName}-bg-removed.${result.extension}`,
-      'Processed 100% offline with Gear95 Photo BG Remover & HD Enhancer',
-      result.outputBlob,
-      `${sourceName}-bg-removed.${result.extension}`
-    );
+    try {
+      const base = (file?.name || 'Gear95-Photo').replace(/\.[^.]+$/, '');
+      await shareDocumentWhatsAppOrNative(
+        mode === 'ink-signature'
+          ? 'Gear95 Transparent Ink Signature'
+          : 'Gear95 Clean Background Photo',
+        mode === 'ink-signature'
+          ? 'Extracted transparent ink signature using Gear95.'
+          : 'Background removed & HD enhanced with Gear95.',
+        result.outputBlob,
+        `${base}-Clean.${result.extension}`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to share processed image.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Photo Background Remover',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
+    }
   };
+
+  const bgChoices: Array<{ id: BgReplaceMode; label: string; swatchClass: string }> = [
+    {
+      id: 'transparent',
+      label: 'Transparent (PNG)',
+      swatchClass:
+        'bg-[linear-gradient(45deg,#e2e8f0_25%,transparent_25%),linear-gradient(-45deg,#e2e8f0_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#e2e8f0_75%),linear-gradient(-45deg,transparent_75%,#e2e8f0_75%)] bg-[length:10px_10px]',
+    },
+    { id: 'white', label: 'Pure White', swatchClass: 'bg-white border border-slate-300' },
+    { id: 'passport-blue', label: 'Passport Blue', swatchClass: 'bg-[#2563EB]' },
+    { id: 'custom', label: 'Custom Color', swatchClass: '' },
+  ];
+
+  const inkChoices: Array<{ id: SignatureInkColor; label: string; dot: string }> = [
+    { id: 'pure-black', label: 'Pure Black', dot: '#0B0F19' },
+    { id: 'royal-blue', label: 'Royal Blue', dot: '#1D4ED8' },
+    { id: 'crimson-stamp', label: 'Stamp Red', dot: '#B91C1C' },
+    { id: 'original', label: 'Natural Ink', dot: '#475569' },
+  ];
 
   return (
     <ToolPageShell
-      title="1-Click Photo Background Remover & HD Enhancer"
-      subtitle="Remove backgrounds from portraits, ID photos, or products cleanly offline. Switch between Transparent PNG, Pure White, Passport Blue, or Custom Color, boost sharpness with HD Enhancer, and hit any exact Target KB size."
+      title="AI Photo BG Remover & Crisp Ink Signature"
+      subtitle="True ONNX AI background cutout for portraits & products, plus offline Crisp Ink Signature extractor with HD Enhance & exact Target KB control."
       icon={Wand2}
-      accentClass="bg-purple-50 text-purple-600"
+      accentClass="bg-violet-50 text-violet-600"
+      badgeText="ONNX AI Cutout + Offline Ink Mode • Cached Offline After 1st Run"
       onBack={onBack}
     >
-      <input
-        ref={fileRef}
-        type="file"
-        accept="image/*"
-        className="hidden"
-        onChange={(e) => {
-          handleUpload(e.target.files?.[0]);
-          e.target.value = '';
-        }}
-      />
-
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Left Controls Panel */}
-        <div className="space-y-5 rounded-3xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-5">
-          <button
-            type="button"
-            onClick={() => {
-              if (!requireAuthForAction()) return;
-              fileRef.current?.click();
-            }}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-purple-300 bg-purple-50/70 px-4 py-4 text-sm font-extrabold text-purple-700 hover:bg-purple-100/70"
-          >
-            <FileUp className="h-5 w-5" />
-            <span>{sourceDataUrl ? 'Choose Another Photo' : 'Upload Portrait / ID / Product Photo'}</span>
-          </button>
-
-          {err && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-              {err}
-            </div>
-          )}
-
-          {/* Background Replacement Mode */}
-          <div>
-            <label className="mb-2 block text-xs font-extrabold text-slate-800">
-              1-Click Background Color
-            </label>
+        {/* Controls Column */}
+        <div className="space-y-4 lg:col-span-5">
+          {/* Mode Switcher */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              Select Extraction Engine
+            </p>
             <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: 'transparent', label: 'Transparent (PNG)', dot: 'bg-gradient-to-br from-slate-200 to-slate-400' },
-                  { id: 'white', label: 'Pure White', dot: 'bg-white border border-slate-300' },
-                  { id: 'passport-blue', label: 'Passport Blue', dot: 'bg-[#2563EB]' },
-                  { id: 'custom', label: 'Custom Color', dot: 'bg-gradient-to-r from-rose-500 via-amber-400 to-emerald-500' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setBgMode(opt.id)}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 text-left text-xs font-bold ${
-                    bgMode === opt.id
-                      ? 'border-purple-600 bg-purple-50 text-purple-900 shadow-xs'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                  }`}
-                >
-                  <span className={`h-4 w-4 shrink-0 rounded-full ${opt.dot}`} />
-                  <span>{opt.label}</span>
-                </button>
-              ))}
-            </div>
-
-            {bgMode === 'custom' && (
-              <div className="mt-2.5 flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-                <input
-                  type="color"
-                  value={customBgHex}
-                  onChange={(e) => setCustomBgHex(e.target.value)}
-                  className="h-7 w-10 cursor-pointer rounded border-0 bg-transparent"
-                />
-                <span className="font-mono text-xs font-bold text-slate-700">{customBgHex}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Edge Removal Tolerance Slider */}
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
-            <div className="mb-1.5 flex items-center justify-between text-xs font-bold text-slate-700">
-              <span className="inline-flex items-center gap-1.5">
-                <Sliders className="h-3.5 w-3.5 text-purple-600" />
-                <span>Edge Detection Tolerance</span>
-              </span>
-              <span className="text-purple-700">{sensitivityPct}%</span>
-            </div>
-            <input
-              type="range"
-              min={15}
-              max={85}
-              value={sensitivityPct}
-              onChange={(e) => setSensitivityPct(Number(e.target.value))}
-              className="w-full accent-purple-600"
-            />
-          </div>
-
-          {/* HD Photo Enhancer Switch */}
-          <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500 text-white">
-                <Sparkles className="h-4 w-4" />
-              </span>
-              <div>
-                <div className="text-xs font-extrabold text-slate-900">HD Photo Enhancer</div>
-                <div className="text-[11px] font-medium text-slate-600">
-                  Boost subject sharpness, lighting balance &amp; clarity
-                </div>
-              </div>
-            </div>
-            <input
-              type="checkbox"
-              checked={hdEnhance}
-              onChange={(e) => setHdEnhance(e.target.checked)}
-              className="h-4 w-4 accent-purple-600"
-            />
-          </label>
-
-          {/* Universal Target File Size (KB) Control */}
-          <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
-            <div className="mb-2 flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800">
-                <Gauge className="h-3.5 w-3.5 text-purple-600" />
-                <span>Target File Size (KB)</span>
-              </span>
-              <span className="text-[11px] font-semibold text-slate-500">
-                {targetKb ? `Cap ≤ ${targetKb} KB` : 'Full Original'}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap gap-1.5">
-              {TARGET_KB_OPTIONS.map((opt) => {
-                const selected = !customKbMode && targetKb === opt.value;
-                return (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => {
-                      setCustomKbMode(false);
-                      setTargetKb(opt.value);
-                    }}
-                    className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${
-                      selected
-                        ? 'bg-purple-600 text-white shadow-xs'
-                        : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-
               <button
                 type="button"
                 onClick={() => {
-                  setCustomKbMode(true);
-                  const val = Math.max(10, parseInt(customKbInput, 10) || 150);
-                  setTargetKb(val);
+                  hapticTap('light');
+                  setMode('ai-photo');
                 }}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-bold ${
-                  customKbMode
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition-all ${
+                  mode === 'ai-photo'
+                    ? 'bg-violet-600 text-white shadow-xs'
+                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
                 }`}
               >
-                Custom KB
+                <Wand2 className="h-4 w-4" />
+                <span>AI Photo Cutout</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('light');
+                  setMode('ink-signature');
+                  setBgMode('transparent');
+                }}
+                className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-xs font-bold transition-all ${
+                  mode === 'ink-signature'
+                    ? 'bg-indigo-600 text-white shadow-xs'
+                    : 'bg-slate-50 text-slate-700 hover:bg-slate-100'
+                }`}
+              >
+                <PenTool className="h-4 w-4" />
+                <span>Crisp Ink Signature</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Upload Box */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragOver(true);
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOver(false);
+              handleFileSelected(e.dataTransfer.files?.[0]);
+            }}
+            className={`rounded-2xl border bg-white p-4 shadow-xs transition-colors ${
+              dragOver ? 'border-violet-500 bg-violet-50/40' : 'border-slate-200'
+            }`}
+          >
+            <input
+              ref={inputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                handleFileSelected(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  {mode === 'ink-signature'
+                    ? '1. Upload Signature / Stamp Photo'
+                    : '1. Upload Portrait, Product or ID Photo'}
+                </h2>
+                <p className="mt-0.5 truncate text-xs text-slate-500">
+                  {file ? `${file.name} (${formatFileSize(file.size)})` : 'Drag & drop or choose JPG / PNG / WebP'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => inputRef.current?.click()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs hover:bg-violet-700"
+              >
+                <ImagePlus className="h-4 w-4" />
+                <span>{file ? 'Change' : 'Choose Image'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Replacement Background + Options */}
+          <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div>
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                2. New Background
+              </h3>
+              <div className="mt-2.5 grid grid-cols-2 gap-2">
+                {bgChoices.map((choice) => {
+                  const active = bgMode === choice.id;
+                  return (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      onClick={() => {
+                        hapticTap('light');
+                        setBgMode(choice.id);
+                      }}
+                      className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-all ${
+                        active
+                          ? 'border-violet-600 bg-violet-50 text-violet-900 shadow-xs'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {choice.id === 'custom' ? (
+                        <span
+                          className="h-4 w-4 shrink-0 rounded-md border border-slate-300"
+                          style={{ backgroundColor: customColor }}
+                        />
+                      ) : (
+                        <span className={`h-4 w-4 shrink-0 rounded-md ${choice.swatchClass}`} />
+                      )}
+                      <span className="truncate">{choice.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {bgMode === 'custom' && (
+                <div className="mt-2.5 flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
+                  <label className="text-xs font-bold text-slate-600">Pick Fill Color:</label>
+                  <input
+                    type="color"
+                    value={customColor}
+                    onChange={(e) => setCustomColor(e.target.value)}
+                    className="h-7 w-10 cursor-pointer rounded border border-slate-300 bg-white p-0.5"
+                  />
+                  <span className="font-mono text-xs font-semibold text-slate-700">{customColor}</span>
+                </div>
+              )}
+            </div>
+
+            {mode === 'ink-signature' && (
+              <div className="space-y-2.5 border-t border-slate-100 pt-3">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                  Signature Ink Style & Trim
+                </h3>
+                <div className="grid grid-cols-2 gap-2">
+                  {inkChoices.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setInkColor(c.id)}
+                      className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold ${
+                        inkColor === c.id
+                          ? 'border-indigo-600 bg-indigo-50 text-indigo-900'
+                          : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span className="h-3.5 w-3.5 rounded-full" style={{ backgroundColor: c.dot }} />
+                      <span>{c.label}</span>
+                    </button>
+                  ))}
+                </div>
+                <label className="flex cursor-pointer items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-800">
+                  <span>Auto-Crop Excess White Margin</span>
+                  <input
+                    type="checkbox"
+                    checked={autoCropSignature}
+                    onChange={(e) => setAutoCropSignature(e.target.checked)}
+                    className="h-4 w-4 accent-indigo-600"
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="border-t border-slate-100 pt-3">
+              <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                <span>
+                  {mode === 'ink-signature' ? 'Paper Cleanup Threshold' : 'Edge Fringe Cleanup'}
+                </span>
+                <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-extrabold text-slate-700">
+                  {tolerance}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={95}
+                value={tolerance}
+                onChange={(e) => setTolerance(Number(e.target.value))}
+                className="mt-2 w-full accent-violet-600"
+              />
+              <div className="mt-0.5 flex justify-between text-[10px] font-medium text-slate-400">
+                <span>
+                  {mode === 'ink-signature' ? 'Capture faint strokes' : 'Preserve soft hair'}
+                </span>
+                <span>
+                  {mode === 'ink-signature' ? 'Strict bold ink only' : 'Tighter edge trim'}
+                </span>
+              </div>
+            </div>
+
+            <div className="border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('light');
+                  setHdEnhance((v) => !v);
+                }}
+                className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-xs font-bold transition-all ${
+                  hdEnhance
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : 'border-slate-200 bg-white text-slate-700'
+                }`}
+              >
+                <span className="inline-flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-emerald-600" />
+                  <span>
+                    {mode === 'ink-signature' ? 'Crisp Ink Stroke Enhancer' : 'HD Photo Enhancer'}
+                  </span>
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase ${
+                    hdEnhance ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-600'
+                  }`}
+                >
+                  {hdEnhance ? 'ON' : 'OFF'}
+                </span>
               </button>
             </div>
 
-            {customKbMode && (
-              <div className="mt-2.5 flex items-center gap-2">
-                <input
-                  type="number"
-                  min={10}
-                  max={5000}
-                  value={customKbInput}
-                  onChange={(e) => {
-                    setCustomKbInput(e.target.value);
-                    const parsed = parseInt(e.target.value, 10);
-                    if (Number.isFinite(parsed) && parsed >= 10) {
-                      setTargetKb(parsed);
-                    }
-                  }}
-                  className="w-28 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold"
-                />
-                <span className="text-xs font-semibold text-slate-500">KB target cap</span>
-              </div>
+            <div className="border-t border-slate-100 pt-3">
+              <TargetKbSelector
+                compact
+                label="3. Target File Size (KB)"
+                targetKb={targetKb}
+                onChange={setTargetKb}
+              />
+            </div>
+
+            {file && (
+              <button
+                type="button"
+                onClick={() => void runProcessing()}
+                disabled={busy}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-extrabold text-white hover:bg-slate-800 disabled:opacity-60"
+              >
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                <span>Re-Run Processing</span>
+              </button>
             )}
           </div>
         </div>
 
-        {/* Right Preview & Download Card */}
-        <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-xs lg:col-span-7">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-extrabold text-slate-900">
-              {busy ? 'Processing HD Cutout...' : 'Live Cutout Preview'}
-            </h3>
-            {result && (
-              <span className="rounded-full bg-purple-50 px-3 py-1 text-[11px] font-extrabold text-purple-700">
-                {result.width}×{result.height}px • {formatFileSize(result.sizeBytes)} (.
-                {result.extension.toUpperCase()})
-              </span>
-            )}
-          </div>
+        {/* Live Preview + Export Column */}
+        <div className="lg:col-span-7">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-extrabold text-slate-900">Live Preview</h2>
+                {result && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    {result.width}×{result.height}px • {formatFileSize(result.outputBlob.size)}
+                    {result.usedAiModel && ' • AI Cutout'}
+                    {result.modeUsed === 'ink-signature' && ' • Crisp Ink'}
+                  </span>
+                )}
+              </div>
 
-          <div
-            className="flex min-h-[340px] items-center justify-center overflow-hidden rounded-2xl border border-slate-200 p-4"
-            style={
-              bgMode === 'transparent'
-                ? {
-                    backgroundImage:
-                      'linear-gradient(45deg, #e2e8f0 25%, transparent 25%), linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e2e8f0 75%), linear-gradient(-45deg, transparent 75%, #e2e8f0 75%)',
-                    backgroundSize: '20px 20px',
-                    backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
-                    backgroundColor: '#f8fafc',
-                  }
-                : { backgroundColor: '#f8fafc' }
-            }
-          >
-            {result ? (
-              <img
-                src={result.previewDataUrl}
-                alt="Background removed preview"
-                className="max-h-[420px] w-auto rounded-xl object-contain shadow-sm"
-              />
-            ) : (
-              <div className="text-center text-slate-400">
-                <FileImage className="mx-auto mb-2 h-10 w-10 opacity-40" />
-                <p className="text-xs font-semibold">
-                  Upload any photo on the left to remove its background cleanly in 1 click.
-                </p>
+              {result && (
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-xs font-bold">
+                    <button
+                      type="button"
+                      onClick={() => setShowOriginal(false)}
+                      className={`rounded-lg px-2.5 py-1 ${
+                        !showOriginal ? 'bg-white text-violet-700 shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Result
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowOriginal(true)}
+                      className={`rounded-lg px-2.5 py-1 ${
+                        showOriginal ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
+                      }`}
+                    >
+                      Original
+                    </button>
+                  </div>
+                  <div className="inline-flex items-center rounded-xl border border-slate-200 bg-slate-50 p-0.5 text-[11px] font-bold text-slate-700">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom((z) => (z === 2 ? 1.5 : 1))}
+                      title="Zoom Out"
+                      className="rounded-lg p-1 hover:bg-white"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="px-1.5">{Math.round(previewZoom * 100)}%</span>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewZoom((z) => (z === 1 ? 1.5 : 2))}
+                      title="Zoom In"
+                      className="rounded-lg p-1 hover:bg-white"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {result?.usedFallbackSegmentation && (
+              <div className="mb-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                <span>
+                  Used offline edge-border cutout ({result.fallbackReason || 'AI model not cached offline yet'}). Connect once to cache the remove.bg-grade ONNX model for permanent offline use.
+                </span>
               </div>
             )}
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              disabled={!result || busy}
-              onClick={() => void handleDownloadImage()}
-              className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-purple-600 px-4 py-3 text-xs font-extrabold text-white shadow-sm hover:bg-purple-700 disabled:opacity-50"
-            >
-              <Download className="h-4 w-4" />
-              <span>
-                Download {bgMode === 'transparent' ? 'Transparent PNG' : 'HD JPG Image'}
-              </span>
-            </button>
+            {errorMsg && (
+              <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {errorMsg}
+              </div>
+            )}
 
-            <button
-              type="button"
-              disabled={!result || busy}
-              onClick={() => void handleDownloadPdf()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-50"
-            >
-              <Download className="h-4 w-4" />
-              <span>A4 Print PDF</span>
-            </button>
+            <div className="relative flex min-h-[340px] max-h-[520px] items-center justify-center overflow-auto rounded-2xl border border-slate-200 bg-[linear-gradient(45deg,#f1f5f9_25%,transparent_25%),linear-gradient(-45deg,#f1f5f9_25%,transparent_25%),linear-gradient(45deg,transparent_75%,#f1f5f9_75%),linear-gradient(-45deg,transparent_75%,#f1f5f9_75%)] bg-[length:20px_20px] p-4">
+              {busy && (
+                <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 rounded-2xl bg-white/85 px-6 text-center backdrop-blur-[2px]">
+                  <Loader2 className="h-8 w-8 animate-spin text-violet-600" />
+                  <p className="text-xs font-extrabold text-slate-800">
+                    {progressStage || 'Processing...'}
+                  </p>
+                  <div className="h-1.5 w-48 overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full bg-violet-600 transition-all duration-200"
+                      style={{ width: `${Math.max(8, progressPct)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
 
-            <button
-              type="button"
-              disabled={!result || busy}
-              onClick={() => void handleShare()}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50"
-            >
-              <Share2 className="h-4 w-4" />
-              <span>Share</span>
-            </button>
+              {result ? (
+                <img
+                  src={showOriginal ? result.originalPreviewUrl : result.previewUrl}
+                  alt="Background removal preview"
+                  style={{
+                    transform: `scale(${previewZoom})`,
+                    transformOrigin: 'center center',
+                  }}
+                  className="max-h-[440px] w-auto rounded-lg object-contain shadow-sm transition-transform"
+                />
+              ) : (
+                <div className="max-w-sm text-center">
+                  <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-violet-100 text-violet-600">
+                    {mode === 'ink-signature' ? (
+                      <PenTool className="h-6 w-6" />
+                    ) : (
+                      <Wand2 className="h-6 w-6" />
+                    )}
+                  </div>
+                  <p className="text-sm font-bold text-slate-800">
+                    {mode === 'ink-signature'
+                      ? 'Upload a Paper Signature or Stamp Photo'
+                      : 'Upload Any Portrait, Product or ID Photo'}
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {mode === 'ink-signature'
+                      ? 'Automatically removes gray/yellow paper shadows and outputs clean transparent ink ready for PDF forms.'
+                      : 'ONNX AI isolates subjects cleanly on Transparent PNG, Pure White, Passport Blue, or Custom Color backgrounds.'}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {result && (
+              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadImage()}
+                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-violet-600 px-4 py-3 text-xs font-extrabold text-white shadow-sm hover:bg-violet-700"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>
+                    Download {result.extension.toUpperCase()} ({formatFileSize(result.outputBlob.size)})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadPdf()}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-3 text-xs font-extrabold text-slate-800 hover:bg-slate-50"
+                >
+                  <FileText className="h-4 w-4 text-blue-600" />
+                  <span>Print PDF ({formatFileSize(result.pdfBytes.length)})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleShare()}
+                  className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-extrabold text-emerald-700 hover:bg-emerald-100"
+                >
+                  <Share2 className="h-4 w-4" />
+                  <span>Share</span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </div>

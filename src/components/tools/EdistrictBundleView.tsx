@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { FilePlus2, FolderArchive, Sparkles, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateEdistrictBundlePdf } from '../../utils/mpCscToolsPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -14,6 +15,7 @@ export const EdistrictBundleView: React.FC<EdistrictBundleViewProps> = ({ onBack
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
   const [files, setFiles] = useState<File[]>([]);
   const [targetMaxKb, setTargetMaxKb] = useState(450);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [cleanScans, setCleanScans] = useState(true);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
@@ -36,7 +38,9 @@ export const EdistrictBundleView: React.FC<EdistrictBundleViewProps> = ({ onBack
       setOutput(res);
       hapticNotify('success');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to format bundle.');
+      const msg = err instanceof Error ? err.message : 'Failed to format bundle.';
+      setErrorMsg(msg);
+      void reportSystemError('e-District Bundle', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -44,10 +48,14 @@ export const EdistrictBundleView: React.FC<EdistrictBundleViewProps> = ({ onBack
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `eDistrict-Bundle-${output.kb}kb.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'e-District Bundle',
+      pdfBytes: output.pdfBytes,
+      fileName: `eDistrict-Bundle-${output.kb}kb.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -168,6 +176,8 @@ export const EdistrictBundleView: React.FC<EdistrictBundleViewProps> = ({ onBack
             onRefreshPreview={files.length > 0 ? handleBuild : undefined}
             onDownloadPdf={output ? handleDownloadPdf : undefined}
             pdfLabel={output ? `Download Portal PDF (${output.kb} KB)` : 'Download PDF'}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

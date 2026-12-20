@@ -1,8 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { Download, FilePlus2, ImagePlus, Stamp, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { batchApplyWatermarkAndStamp } from '../../utils/businessToolsPdf';
 import { STAMP_COLORS, STAMP_PRESETS, type StampShape } from '../../utils/stampRenderer';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
@@ -24,6 +25,7 @@ export const BatchWatermarkStampView: React.FC<BatchWatermarkStampViewProps> = (
   const [rotationDeg, setRotationDeg] = useState(15);
   const [position, setPosition] = useState<'center' | 'bottom-right' | 'top-right'>('bottom-right');
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<
@@ -38,13 +40,19 @@ export const BatchWatermarkStampView: React.FC<BatchWatermarkStampViewProps> = (
     if (!list || list.length === 0) return;
     if (!requireAuthForAction()) return;
     setErrorMsg(null);
-    const next: Array<{ name: string; bytes: Uint8Array }> = [];
-    for (let i = 0; i < list.length; i++) {
-      const f = list[i];
-      next.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+    try {
+      const next: Array<{ name: string; bytes: Uint8Array }> = [];
+      for (let i = 0; i < list.length; i++) {
+        const f = list[i];
+        next.push({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) });
+      }
+      setFiles((prev) => [...prev, ...next]);
+      setResult(null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to read selected PDF file.';
+      setErrorMsg(msg);
+      void reportSystemError('Batch Watermark & Stamp', msg, err instanceof Error ? err.stack : undefined);
     }
-    setFiles((prev) => [...prev, ...next]);
-    setResult(null);
   };
 
   const handleRunBatch = async () => {
@@ -72,7 +80,9 @@ export const BatchWatermarkStampView: React.FC<BatchWatermarkStampViewProps> = (
       setResult(res);
       hapticNotify('success');
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Batch stamping failed.');
+      const msg = err instanceof Error ? err.message : 'Batch stamping failed.';
+      setErrorMsg(msg);
+      void reportSystemError('Batch Watermark & Stamp', msg, err instanceof Error ? err.stack : undefined);
     } finally {
       setBusy(false);
     }
@@ -80,14 +90,25 @@ export const BatchWatermarkStampView: React.FC<BatchWatermarkStampViewProps> = (
 
   const handleDownloadAll = async () => {
     if (!result) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
     if (result.files.length === 1) {
-      await downloadBytes(result.files[0].pdfBytes, result.files[0].fileName, 'application/pdf');
+      await exportToolPdfSafely({
+        toolName: 'Batch Watermark & Stamp',
+        pdfBytes: result.files[0].pdfBytes,
+        fileName: result.files[0].fileName,
+        targetKb,
+        consumeTrialOrRequirePro,
+        onError: setErrorMsg,
+      });
     } else {
-      await downloadBytes(result.zipBlob, `Gear95-Batch-Stamped-${result.files.length}files.zip`, 'application/zip');
+      await exportToolBlobSafely({
+        toolName: 'Batch Watermark & Stamp',
+        data: result.zipBlob,
+        fileName: `Gear95-Batch-Stamped-${result.files.length}files.zip`,
+        mimeType: 'application/zip',
+        consumeTrialOrRequirePro,
+        onError: setErrorMsg,
+      });
     }
-    hapticNotify('success');
   };
 
   return (
@@ -339,6 +360,8 @@ export const BatchWatermarkStampView: React.FC<BatchWatermarkStampViewProps> = (
                 ? `Download All ${result.files.length} Stamped PDFs (.ZIP)`
                 : 'Download Stamped PDF'
             }
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
           {result && result.files.length > 1 && (
             <div className="rounded-2xl border border-slate-200 bg-white p-4">
@@ -350,10 +373,16 @@ export const BatchWatermarkStampView: React.FC<BatchWatermarkStampViewProps> = (
                   <button
                     key={f.fileName}
                     type="button"
-                    onClick={async () => {
-                      if (!(await consumeTrialOrRequirePro())) return;
-                      await downloadBytes(f.pdfBytes, f.fileName, 'application/pdf');
-                    }}
+                    onClick={() =>
+                      void exportToolPdfSafely({
+                        toolName: 'Batch Watermark & Stamp',
+                        pdfBytes: f.pdfBytes,
+                        fileName: f.fileName,
+                        targetKb,
+                        consumeTrialOrRequirePro,
+                        onError: setErrorMsg,
+                      })
+                    }
                     className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-blue-50"
                   >
                     <Download className="h-3.5 w-3.5 text-[#2563EB]" />

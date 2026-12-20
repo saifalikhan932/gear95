@@ -374,6 +374,11 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
         }
       } catch (err) {
         console.error('Page render error:', err);
+        void reportSystemError(
+          'PDF Editor',
+          err instanceof Error ? err.message : 'PDF page render failed',
+          err instanceof Error ? err.stack : undefined
+        );
       }
     })();
 
@@ -1255,8 +1260,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       })
       .catch((err) => {
         if (cancelled) return;
-        setDocError(err?.message || 'Unable to open this PDF file.');
+        const msg = err?.message || 'Unable to open this PDF file.';
+        setDocError(msg);
         setLoadingDoc(false);
+        void reportSystemError('PDF Editor', msg, err instanceof Error ? err.stack : undefined);
       });
 
     return () => {

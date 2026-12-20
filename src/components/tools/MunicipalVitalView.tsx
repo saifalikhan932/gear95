@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Building2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateMunicipalVitalPackPdf } from '../../utils/shopLegalAdvancedPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
 
@@ -31,6 +31,8 @@ export const MunicipalVitalView: React.FC<MunicipalVitalViewProps> = ({ onBack }
   const [address, setAddress] = useState('Ward 18, Arera Colony, Bhopal');
   const [witness1, setWitness1] = useState('Mahesh Tiwari (Mob: 9826100112)');
   const [witness2, setWitness2] = useState('Deepak Joshi (Mob: 9993011223)');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<
@@ -40,6 +42,7 @@ export const MunicipalVitalView: React.FC<MunicipalVitalViewProps> = ({ onBack }
   useEffect(() => {
     const timer = setTimeout(() => {
       setBusy(true);
+      setErrorMsg(null);
       generateMunicipalVitalPackPdf({
         recordType,
         language,
@@ -54,6 +57,15 @@ export const MunicipalVitalView: React.FC<MunicipalVitalViewProps> = ({ onBack }
         witness2,
       })
         .then((res) => setOutput(res))
+        .catch((err) => {
+          const msg = err instanceof Error ? err.message : 'Failed to build municipal pack PDF.';
+          setErrorMsg(msg);
+          void reportSystemError(
+            'Municipal Vital Registration',
+            msg,
+            err instanceof Error ? err.stack : undefined
+          );
+        })
         .finally(() => setBusy(false));
     }, 180);
     return () => clearTimeout(timer);
@@ -73,20 +85,28 @@ export const MunicipalVitalView: React.FC<MunicipalVitalViewProps> = ({ onBack }
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, 'Municipal-Vital-Application-Pack.pdf', 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Municipal Vital Registration',
+      pdfBytes: output.pdfBytes,
+      fileName: 'Municipal-Vital-Application-Pack.pdf',
+      targetKb,
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, 'Municipal-Vital-Application-Pack.jpg', 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Municipal Vital Registration',
+      data: output.jpgBlob,
+      fileName: 'Municipal-Vital-Application-Pack.jpg',
+      mimeType: 'image/jpeg',
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -234,13 +254,20 @@ export const MunicipalVitalView: React.FC<MunicipalVitalViewProps> = ({ onBack }
           </div>
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title="Municipal Registration & Witness Pack Preview"
             previewUrls={output?.previewDataUrls || []}
             busy={busy}
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

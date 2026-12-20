@@ -3,9 +3,10 @@ import { Camera as CameraIcon, CheckCircle2, Download, FileText, ImagePlus, Load
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
 import { useAuth } from '../../contexts/AuthContext';
 import { isNativeApp } from '../../utils/nativeFile';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import { generateDopPhoto } from '../../utils/studentToolsPdf';
+import { TargetKbSelector } from '../TargetKbSelector';
 import { ToolPageShell } from './ToolPageShell';
 
 interface ExamDopPhotoViewProps {
@@ -28,6 +29,7 @@ export const ExamDopPhotoView: React.FC<ExamDopPhotoViewProps> = ({ onBack }) =>
   const [presetId, setPresetId] = useState('ssc');
   const [whitenBg, setWhitenBg] = useState(true);
   const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Awaited<ReturnType<typeof generateDopPhoto>> | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -88,8 +90,10 @@ export const ExamDopPhotoView: React.FC<ExamDopPhotoViewProps> = ({ onBack }) =>
       })
       .catch((err) => {
         if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : 'Failed to build DOP photo.');
+          const msg = err instanceof Error ? err.message : 'Failed to build DOP photo.';
+          setErrorMsg(msg);
           setBusy(false);
+          void reportSystemError('Exam Photo DOP Maker', msg, err instanceof Error ? err.stack : undefined);
         }
       });
     return () => {
@@ -99,18 +103,26 @@ export const ExamDopPhotoView: React.FC<ExamDopPhotoViewProps> = ({ onBack }) =>
 
   const handleDownloadJpg = async () => {
     if (!result) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(result.blob, `Exam-DOP-${candidateName.trim() || 'Photo'}-${result.kb}kb.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Exam Photo DOP Maker',
+      data: result.blob,
+      fileName: `Exam-DOP-${candidateName.trim() || 'Photo'}-${result.kb}kb.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadPdf = async () => {
     if (!result) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(result.pdfBytes, `Exam-DOP-${candidateName.trim() || 'Photo'}.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Exam Photo DOP Maker',
+      pdfBytes: result.pdfBytes,
+      fileName: `Exam-DOP-${candidateName.trim() || 'Photo'}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -262,6 +274,10 @@ export const ExamDopPhotoView: React.FC<ExamDopPhotoViewProps> = ({ onBack }) =>
                 Upload a passport photo to add your Name &amp; Date of Photo strip automatically.
               </p>
             )}
+          </div>
+
+          <div className="mt-4">
+            <TargetKbSelector compact label="Print PDF Target KB (Optional)" targetKb={targetKb} onChange={setTargetKb} />
           </div>
 
           <div className="mt-4 flex flex-wrap gap-2.5">

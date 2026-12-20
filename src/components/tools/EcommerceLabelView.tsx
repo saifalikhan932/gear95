@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FileUp, PackageCheck, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   cropEcommerceLabelsPdf,
   getEcommerceCropPreset,
@@ -21,6 +21,7 @@ export const EcommerceLabelView: React.FC<EcommerceLabelViewProps> = ({ onBack }
   const [files, setFiles] = useState<File[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof cropEcommerceLabelsPdf>> | null>(
     null
   );
@@ -49,8 +50,10 @@ export const EcommerceLabelView: React.FC<EcommerceLabelViewProps> = ({ onBack }
       })
       .catch((e) => {
         if (!cancelled) {
-          setErr(e instanceof Error ? e.message : 'Failed to crop shipping labels.');
+          const msg = e instanceof Error ? e.message : 'Failed to crop shipping labels.';
+          setErr(msg);
           setBusy(false);
+          void reportSystemError('E-Commerce Label Cropper', msg, e instanceof Error ? e.stack : undefined);
         }
       });
     return () => {
@@ -60,20 +63,28 @@ export const EcommerceLabelView: React.FC<EcommerceLabelViewProps> = ({ onBack }
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.pdfBytes, `${platform}-4x6-labels.pdf`, 'application/pdf');
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'E-Commerce Label Cropper',
+      pdfBytes: output.pdfBytes,
+      fileName: `${platform}-4x6-labels.pdf`,
+      targetKb,
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErr,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    if (!requireAuthForAction()) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(output.jpgBlob, `${platform}-4x6-label-page1.jpg`, 'image/jpeg');
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'E-Commerce Label Cropper',
+      data: output.jpgBlob,
+      fileName: `${platform}-4x6-label-page1.jpg`,
+      mimeType: 'image/jpeg',
+      requireAuthForAction,
+      consumeTrialOrRequirePro,
+      onError: setErr,
+    });
   };
 
   return (
@@ -225,6 +236,8 @@ export const EcommerceLabelView: React.FC<EcommerceLabelViewProps> = ({ onBack }
             onDownloadJpg={handleDownloadJpg}
             pdfLabel="Download 4×6 Labels PDF"
             jpgLabel="Download Page 1 JPG"
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>

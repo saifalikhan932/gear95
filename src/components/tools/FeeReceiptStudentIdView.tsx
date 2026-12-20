@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { IdCard, ImagePlus, Receipt } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
-import { downloadBytes } from '../../utils/pdfWorker';
-import { hapticNotify, hapticTap } from '../../utils/haptics';
+import { reportSystemError } from '../../utils/systemErrorTracker';
+import { exportToolBlobSafely, exportToolPdfSafely } from '../../utils/toolExportHelper';
 import {
   generateFeeReceiptPdf,
   generateStudentIdCardPdf,
@@ -47,6 +47,8 @@ export const FeeReceiptStudentIdView: React.FC<FeeReceiptStudentIdViewProps> = (
   const [themeColor, setThemeColor] = useState('#2563EB');
   const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
 
+  const [targetKb, setTargetKb] = useState<number | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof generateFeeReceiptPdf>> | null>(
     null
@@ -55,6 +57,7 @@ export const FeeReceiptStudentIdView: React.FC<FeeReceiptStudentIdViewProps> = (
 
   const rebuild = async () => {
     setBusy(true);
+    setErrorMsg(null);
     try {
       const res =
         tab === 'fee'
@@ -89,6 +92,14 @@ export const FeeReceiptStudentIdView: React.FC<FeeReceiptStudentIdViewProps> = (
               photoDataUrl,
             });
       setOutput(res);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to build receipt or ID card PDF.';
+      setErrorMsg(msg);
+      void reportSystemError(
+        'Fee Receipt & Student ID',
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setBusy(false);
     }
@@ -131,28 +142,29 @@ export const FeeReceiptStudentIdView: React.FC<FeeReceiptStudentIdViewProps> = (
 
   const handleDownloadPdf = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.pdfBytes,
-      tab === 'fee'
-        ? `Fee-Receipt-${studentName.slice(0, 15)}.pdf`
-        : `ID-Card-${fullName.slice(0, 15)}.pdf`,
-      'application/pdf'
-    );
-    hapticNotify('success');
+    await exportToolPdfSafely({
+      toolName: 'Fee Receipt & Student ID',
+      pdfBytes: output.pdfBytes,
+      fileName:
+        tab === 'fee'
+          ? `Fee-Receipt-${studentName.slice(0, 15)}.pdf`
+          : `ID-Card-${fullName.slice(0, 15)}.pdf`,
+      targetKb,
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   const handleDownloadJpg = async () => {
     if (!output) return;
-    hapticTap('medium');
-    if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(
-      output.jpgBlob,
-      tab === 'fee' ? 'Fee-Receipt.jpg' : `ID-Card-${fullName.slice(0, 15)}.jpg`,
-      'image/jpeg'
-    );
-    hapticNotify('success');
+    await exportToolBlobSafely({
+      toolName: 'Fee Receipt & Student ID',
+      data: output.jpgBlob,
+      fileName: tab === 'fee' ? 'Fee-Receipt.jpg' : `ID-Card-${fullName.slice(0, 15)}.jpg`,
+      mimeType: 'image/jpeg',
+      consumeTrialOrRequirePro,
+      onError: setErrorMsg,
+    });
   };
 
   return (
@@ -434,7 +446,12 @@ export const FeeReceiptStudentIdView: React.FC<FeeReceiptStudentIdViewProps> = (
           )}
         </div>
 
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 space-y-3">
+          {errorMsg && (
+            <div className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              {errorMsg}
+            </div>
+          )}
           <DocPreviewCard
             title={tab === 'fee' ? 'Dual-Copy A4 Fee Receipt Preview' : 'ID Card + 4-Up A4 Sheet Preview'}
             previewUrls={output?.previewDataUrls || []}
@@ -445,6 +462,8 @@ export const FeeReceiptStudentIdView: React.FC<FeeReceiptStudentIdViewProps> = (
             }}
             onDownloadPdf={handleDownloadPdf}
             onDownloadJpg={handleDownloadJpg}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
           />
         </div>
       </div>
