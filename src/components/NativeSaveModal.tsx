@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
-import { CheckCircle2, ExternalLink, FolderCheck, Share2, X } from 'lucide-react';
-import { openOrShareNativeFile, type NativeSavedFileInfo } from '../utils/nativeFile';
+import { CheckCircle2, ExternalLink, FolderCheck, Loader2, Share2, X } from 'lucide-react';
+import {
+  openNativeFile,
+  openOrShareNativeFile,
+  type NativeSavedFileInfo,
+} from '../utils/nativeFile';
 
 interface NativeSaveModalProps {
   fileInfo: NativeSavedFileInfo;
@@ -8,18 +12,38 @@ interface NativeSaveModalProps {
 }
 
 export const NativeSaveModal: React.FC<NativeSaveModalProps> = ({ fileInfo, onClose }) => {
-  const [shareError, setShareError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
   const [sharing, setSharing] = useState(false);
 
-  const handleOpenShare = async () => {
-    setShareError(null);
+  const handleOpen = async () => {
+    setActionError(null);
+    setOpening(true);
+    try {
+      await openNativeFile(fileInfo);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/no application|activity not found|no apps/i.test(msg)) {
+        setActionError('No PDF/document viewer app was found on this device. Use Share to send or open in another app.');
+      } else if (msg) {
+        setActionError(`Could not open directly (${msg}). File is saved in ${fileInfo.locationLabel}.`);
+      } else {
+        setActionError(`Could not open directly. File is safely saved in ${fileInfo.locationLabel}.`);
+      }
+    } finally {
+      setOpening(false);
+    }
+  };
+
+  const handleShare = async () => {
+    setActionError(null);
     setSharing(true);
     try {
       await openOrShareNativeFile(fileInfo);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (msg && !/cancel/i.test(msg)) {
-        setShareError('Could not launch system share sheet. File is safely saved on device.');
+        setActionError(`Could not launch share sheet. File is saved in ${fileInfo.locationLabel}.`);
       }
     } finally {
       setSharing(false);
@@ -42,10 +66,10 @@ export const NativeSaveModal: React.FC<NativeSaveModalProps> = ({ fileInfo, onCl
             </span>
             <div>
               <h3 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
-                Saved to Device Storage
+                Saved to Downloads
               </h3>
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Your file is ready on this device
+                Your file is ready in your phone Downloads folder
               </p>
             </div>
           </div>
@@ -70,27 +94,45 @@ export const NativeSaveModal: React.FC<NativeSaveModalProps> = ({ fileInfo, onCl
           </p>
         </div>
 
-        {shareError && (
+        {actionError && (
           <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
-            {shareError}
+            {actionError}
           </p>
         )}
 
-        <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+        <div className="mt-5 grid grid-cols-3 gap-2">
           <button
             type="button"
-            disabled={sharing}
-            onClick={handleOpenShare}
-            className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 py-3 text-sm font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-60"
+            disabled={opening || sharing}
+            onClick={handleOpen}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-3 text-sm font-extrabold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-60"
           >
-            <Share2 className="h-4 w-4" />
-            <span>Open / Share File</span>
-            <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+            {opening ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ExternalLink className="h-4 w-4" />
+            )}
+            <span>Open</span>
           </button>
+
+          <button
+            type="button"
+            disabled={opening || sharing}
+            onClick={handleShare}
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-3 text-sm font-bold text-[#2563EB] transition-all hover:bg-blue-100 active:scale-[0.98] disabled:opacity-60 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300"
+          >
+            {sharing ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Share2 className="h-4 w-4" />
+            )}
+            <span>Share</span>
+          </button>
+
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="rounded-xl border border-slate-200 px-3 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             Done
           </button>

@@ -1,12 +1,31 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
+import { FileOpener } from '@capacitor-community/file-opener';
 import { Share } from '@capacitor/share';
 import { addOrUpdateRecentFile } from './recentFiles';
 import { hapticNotify } from './haptics';
 
+interface Gear95DownloadsPlugin {
+  saveToDownloads(options: {
+    fileName: string;
+    base64Data: string;
+    mimeType: string;
+  }): Promise<{
+    uri: string;
+    contentUri?: string;
+    fileUri?: string;
+    fileName?: string;
+    locationLabel?: string;
+  }>;
+}
+
+const Gear95Downloads = registerPlugin<Gear95DownloadsPlugin>('Gear95Downloads');
+
 export interface NativeSavedFileInfo {
   fileName: string;
   uri: string;
+  contentUri?: string;
+  fileUri?: string;
   locationLabel: string;
   mimeType: string;
 }
@@ -85,42 +104,94 @@ export async function saveFileNatively(
     chosenName = promptResult;
   }
 
-  const safeName = sanitizeFileName(chosenName);
+  let safeName = sanitizeFileName(chosenName);
   const base64Data = await blobToBase64(blob);
 
-  try {
-    const perm = await Filesystem.checkPermissions();
-    if (perm.publicStorage !== 'granted') {
-      await Filesystem.requestPermissions().catch(() => undefined);
+  let savedUri = '';
+  let contentUri: string | undefined;
+  let fileUri: string | undefined;
+  let locationLabel = `Downloads/${safeName}`;
+  let storageDir: 'downloads' | 'external' | 'documents' | 'cache' = 'downloads';
+  let storagePath = `Download/${safeName}`;
+
+  if (isNativeAndroid()) {
+    try {
+      const dlRes = await Gear95Downloads.saveToDownloads({
+        fileName: safeName,
+        base64Data,
+        mimeType,
+      });
+      if (dlRes?.uri) {
+        savedUri = dlRes.uri;
+        contentUri = dlRes.contentUri || (dlRes.uri.startsWith('content://') ? dlRes.uri : undefined);
+        fileUri = dlRes.fileUri || (dlRes.uri.startsWith('file://') ? dlRes.uri : undefined);
+        if (dlRes.fileName) {
+          safeName = dlRes.fileName;
+          storagePath = `Download/${safeName}`;
+        }
+        locationLabel = dlRes.locationLabel || `Downloads/${safeName}`;
+        storageDir = 'downloads';
+      }
+    } catch {
+      // Fallback below to Capacitor Filesystem ExternalStorage / Documents
     }
-  } catch {
-    // Scoped storage on Android 10+ does not require legacy publicStorage permission for Documents
   }
 
-  let savedUri = '';
-  let locationLabel = `Documents/Gear95/${safeName}`;
-  let storageDir: 'documents' | 'cache' = 'documents';
-  let storagePath = `Gear95/${safeName}`;
+  if (!savedUri) {
+    try {
+      const perm = await Filesystem.checkPermissions();
+      if (perm.publicStorage !== 'granted') {
+        await Filesystem.requestPermissions().catch(() => undefined);
+      }
+    } catch {
+      // Scoped storage on Android 10+ handles public MediaStore without legacy permissions
+    }
 
-  try {
-    const res = await Filesystem.writeFile({
-      path: storagePath,
-      data: base64Data,
-      directory: Directory.Documents,
-      recursive: true,
-    });
-    savedUri = res.uri;
-  } catch {
-    storageDir = 'cache';
-    storagePath = safeName;
-    const fallbackRes = await Filesystem.writeFile({
-      path: storagePath,
-      data: base64Data,
-      directory: Directory.Cache,
-      recursive: true,
-    });
-    savedUri = fallbackRes.uri;
-    locationLabel = `App Storage/${safeName}`;
+    if (isNativeAndroid()) {
+      try {
+        storageDir = 'external';
+        storagePath = `Download/${safeName}`;
+        const extRes = await Filesystem.writeFile({
+          path: storagePath,
+          data: base64Data,
+          directory: Directory.ExternalStorage,
+          recursive: true,
+        });
+        savedUri = extRes.uri;
+        fileUri = extRes.uri.startsWith('file://') ? extRes.uri : undefined;
+        locationLabel = `Downloads/${safeName}`;
+      } catch {
+        // Fallback to root Documents below
+      }
+    }
+  }
+
+  if (!savedUri) {
+    try {
+      storageDir = 'documents';
+      storagePath = safeName;
+      const res = await Filesystem.writeFile({
+        path: storagePath,
+        data: base64Data,
+        directory: Directory.Documents,
+        recursive: true,
+      });
+      savedUri = res.uri;
+      fileUri = res.uri.startsWith('file://') ? res.uri : undefined;
+      locationLabel = `Documents/${safeName}`;
+    } catch {
+      storageDir = 'cache';
+      storagePath = safeName;
+      const fallbackRes = await Filesystem.writeFile({
+        path: storagePath,
+        data: base64Data,
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      savedUri = fallbackRes.uri;
+      fileUri = fallbackRes.uri.startsWith('file://') ? fallbackRes.uri : undefined;
+      locationLabel = `App Storage/${safeName}`;
+    }
   }
 
   addOrUpdateRecentFile({
@@ -129,6 +200,7 @@ export async function saveFileNatively(
     mimeType,
     locationLabel,
     uri: savedUri,
+    fileUri,
     storageDir,
     storagePath,
     source,
@@ -139,6 +211,8 @@ export async function saveFileNatively(
   const info: NativeSavedFileInfo = {
     fileName: safeName,
     uri: savedUri,
+    contentUri,
+    fileUri,
     locationLabel,
     mimeType,
   };
@@ -147,11 +221,79 @@ export async function saveFileNatively(
   return info;
 }
 
+export async function openNativeFile(info: NativeSavedFileInfo): Promise<void> {
+  const candidates = Array.from(
+    new Set([info.uri, info.contentUri, info.fileUri].filter((u): u is string => Boolean(u)))
+  );
+  if (candidates.length === 0) {
+    throw new Error('Missing saved file path.');
+  }
+
+  const contentType = info.mimeType || 'application/pdf';
+  let lastError: unknown = null;
+
+  for (const filePath of candidates) {
+    try {
+      await FileOpener.open({
+        filePath,
+        contentType,
+      });
+      return;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  // Fallback with explicit chooser if no default app handled the MIME directly
+  try {
+    await FileOpener.open({
+      filePath: candidates[0],
+      contentType,
+      openWithDefault: false,
+    });
+    return;
+  } catch (err) {
+    throw lastError || err;
+  }
+}
+
 export async function openOrShareNativeFile(info: NativeSavedFileInfo): Promise<void> {
+  let shareUrl =
+    (info.fileUri && info.fileUri.startsWith('file:') ? info.fileUri : '') ||
+    (info.uri.startsWith('file:') ? info.uri : '');
+
+  if (shareUrl) {
+    try {
+      await Share.share({
+        title: info.fileName,
+        text: `Share ${info.fileName} from Gear95`,
+        url: shareUrl,
+        dialogTitle: `Share ${info.fileName}`,
+      });
+      return;
+    } catch {
+      // Fallback below: copy into app Cache directory so FileProvider shares cleanly on strict Scoped Storage OEMs
+    }
+  }
+
+  const sourceUri = info.contentUri || info.uri || info.fileUri;
+  if (sourceUri) {
+    const readRes = await Filesystem.readFile({ path: sourceUri });
+    if (typeof readRes.data === 'string') {
+      const cacheRes = await Filesystem.writeFile({
+        path: `share-${info.fileName}`,
+        data: readRes.data,
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      shareUrl = cacheRes.uri;
+    }
+  }
+
   await Share.share({
     title: info.fileName,
-    text: `Open or share ${info.fileName} from Gear95`,
-    url: info.uri,
-    dialogTitle: `Open / Share ${info.fileName}`,
+    text: `Share ${info.fileName} from Gear95`,
+    url: shareUrl || info.uri,
+    dialogTitle: `Share ${info.fileName}`,
   });
 }

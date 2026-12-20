@@ -459,7 +459,7 @@ export const MobileAboutView: React.FC<MobileAboutViewProps> = ({
                   <strong>1. 100% On-Device Processing:</strong> Gear95 processes all PDF edits, photo replacements, camera scans, OCR text recognition, signatures, conversions, and AES-256 encryption locally on your device. No document contents or personal files are uploaded to external servers.
                 </p>
                 <p>
-                  <strong>2. Camera, Storage &amp; Biometric Permissions:</strong> Camera access is used exclusively when you capture document photos or OCR images. Storage access is used only to save exported PDFs/images into Documents/Gear95/ or open files you choose. Biometric authentication (Fingerprint / Face) is handled directly by your Android/iOS OS hardware prompt and biometric data never leaves your device.
+                  <strong>2. Camera, Storage &amp; Biometric Permissions:</strong> Camera access is used exclusively when you capture document photos or OCR images. Storage access is used only to save exported PDFs/images into your device Downloads folder or open files you choose. Biometric authentication (Fingerprint / Face) is handled directly by your Android/iOS OS hardware prompt and biometric data never leaves your device.
                 </p>
                 <p>
                   <strong>3. Local Preferences &amp; Support:</strong> Gear95 stores only local preferences (theme, pinned favorite tools, recent file metadata, and your Signatures Vault) on your device. For privacy or account support, email{' '}

@@ -70,7 +70,7 @@ export const APP_DOWNLOADS: Record<DownloadPlatformId, AppDownloadTarget> = {
     highlights: [
       'Camera Document Scanner + Recent Files dashboard',
       'Private on-device PDF processing with zero uploads',
-      'Saves directly to Documents/Gear95 with Share sheet',
+      'Saves directly to public Downloads with 1-tap Open & Share',
     ],
   },
   ios: {

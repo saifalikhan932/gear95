@@ -47,7 +47,7 @@ export const SaveAsModal: React.FC<SaveAsModalProps> = ({
                 Save As
               </h3>
               <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Save to Documents/Gear95/
+                Save to Downloads/
               </p>
             </div>
           </div>

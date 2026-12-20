@@ -10,7 +10,8 @@ export interface RecentFileEntry {
   mimeType: string;
   locationLabel: string;
   uri?: string;
-  storageDir?: 'documents' | 'cache';
+  fileUri?: string;
+  storageDir?: 'downloads' | 'external' | 'documents' | 'cache';
   storagePath?: string;
   source?: 'edited' | 'scanned' | 'converted';
 }
@@ -72,12 +73,34 @@ function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
+function resolveCapacitorDir(storageDir?: RecentFileEntry['storageDir']): Directory {
+  if (storageDir === 'cache') return Directory.Cache;
+  if (storageDir === 'downloads' || storageDir === 'external') return Directory.ExternalStorage;
+  return Directory.Documents;
+}
+
 export async function readRecentFileBytes(entry: RecentFileEntry): Promise<Uint8Array> {
   if (!isNativeApp()) {
     throw new Error('Opening saved device files is available in the Android app.');
   }
-  const dir = entry.storageDir === 'cache' ? Directory.Cache : Directory.Documents;
-  const path = entry.storagePath || `Gear95/${entry.fileName}`;
+  const dir = resolveCapacitorDir(entry.storageDir);
+  const path =
+    entry.storagePath ||
+    (entry.storageDir === 'downloads' || entry.storageDir === 'external'
+      ? `Download/${entry.fileName}`
+      : entry.fileName);
+
+  if (entry.uri && entry.uri.startsWith('content://')) {
+    try {
+      const res = await Filesystem.readFile({ path: entry.uri });
+      if (typeof res.data === 'string') {
+        return base64ToUint8Array(res.data);
+      }
+      return new Uint8Array(await res.data.arrayBuffer());
+    } catch {
+      // Fallback below to directory/path lookup
+    }
+  }
 
   try {
     const res = await Filesystem.readFile({ directory: dir, path });
@@ -86,8 +109,9 @@ export async function readRecentFileBytes(entry: RecentFileEntry): Promise<Uint8
     }
     return new Uint8Array(await res.data.arrayBuffer());
   } catch {
-    if (entry.uri) {
-      const res = await Filesystem.readFile({ path: entry.uri });
+    const fallbackUri = entry.fileUri || entry.uri;
+    if (fallbackUri) {
+      const res = await Filesystem.readFile({ path: fallbackUri });
       if (typeof res.data === 'string') {
         return base64ToUint8Array(res.data);
       }
@@ -98,18 +122,57 @@ export async function readRecentFileBytes(entry: RecentFileEntry): Promise<Uint8
 }
 
 export async function shareRecentFile(entry: RecentFileEntry): Promise<void> {
-  let shareUrl = entry.uri;
+  let shareUrl =
+    (entry.fileUri && entry.fileUri.startsWith('file:') ? entry.fileUri : '') ||
+    (entry.uri && entry.uri.startsWith('file:') ? entry.uri : '');
+
   if (!shareUrl && isNativeApp()) {
-    const dir = entry.storageDir === 'cache' ? Directory.Cache : Directory.Documents;
-    const path = entry.storagePath || `Gear95/${entry.fileName}`;
-    const uriRes = await Filesystem.getUri({ directory: dir, path });
-    shareUrl = uriRes.uri;
+    const dir = resolveCapacitorDir(entry.storageDir);
+    const path =
+      entry.storagePath ||
+      (entry.storageDir === 'downloads' || entry.storageDir === 'external'
+        ? `Download/${entry.fileName}`
+        : entry.fileName);
+    try {
+      const uriRes = await Filesystem.getUri({ directory: dir, path });
+      if (uriRes.uri.startsWith('file:')) shareUrl = uriRes.uri;
+    } catch {
+      // Try copying into cache below
+    }
   }
+
+  if (shareUrl) {
+    try {
+      await Share.share({
+        title: entry.fileName,
+        text: `Share ${entry.fileName} from Gear95`,
+        url: shareUrl,
+        dialogTitle: `Share ${entry.fileName}`,
+      });
+      return;
+    } catch {
+      // Fallback via app Cache
+    }
+  }
+
+  if (entry.uri && isNativeApp()) {
+    const readRes = await Filesystem.readFile({ path: entry.uri });
+    if (typeof readRes.data === 'string') {
+      const cacheRes = await Filesystem.writeFile({
+        path: `share-${entry.fileName}`,
+        data: readRes.data,
+        directory: Directory.Cache,
+        recursive: true,
+      });
+      shareUrl = cacheRes.uri;
+    }
+  }
+
   await Share.share({
     title: entry.fileName,
     text: `Share ${entry.fileName} from Gear95`,
-    url: shareUrl,
-    dialogTitle: `Open / Share ${entry.fileName}`,
+    url: shareUrl || entry.uri,
+    dialogTitle: `Share ${entry.fileName}`,
   });
 }
 
@@ -123,11 +186,13 @@ export async function renameRecentFile(
   const finalName = /\.[a-z0-9]+$/i.test(cleaned) ? cleaned : `${cleaned}${ext}`;
 
   let newUri = entry.uri;
+  let newFileUri = entry.fileUri;
   let newStoragePath = entry.storagePath;
 
-  if (isNativeApp() && entry.storagePath) {
-    const dir = entry.storageDir === 'cache' ? Directory.Cache : Directory.Documents;
-    const toPath = entry.storageDir === 'cache' ? finalName : `Gear95/${finalName}`;
+  if (isNativeApp() && entry.storagePath && entry.storageDir !== 'downloads') {
+    const dir = resolveCapacitorDir(entry.storageDir);
+    const toPath =
+      entry.storageDir === 'external' ? `Download/${finalName}` : finalName;
     try {
       await Filesystem.rename({
         from: entry.storagePath,
@@ -137,6 +202,7 @@ export async function renameRecentFile(
       });
       const uriRes = await Filesystem.getUri({ directory: dir, path: toPath });
       newUri = uriRes.uri;
+      newFileUri = uriRes.uri.startsWith('file:') ? uriRes.uri : entry.fileUri;
       newStoragePath = toPath;
     } catch {
       // If rename fails on scoped storage, fallback to metadata rename
@@ -147,9 +213,14 @@ export async function renameRecentFile(
     ...entry,
     fileName: finalName,
     uri: newUri,
+    fileUri: newFileUri,
     storagePath: newStoragePath,
     locationLabel:
-      entry.storageDir === 'cache' ? `App Storage/${finalName}` : `Documents/Gear95/${finalName}`,
+      entry.storageDir === 'cache'
+        ? `App Storage/${finalName}`
+        : entry.storageDir === 'downloads' || entry.storageDir === 'external'
+          ? `Downloads/${finalName}`
+          : `Documents/${finalName}`,
     updatedAt: Date.now(),
   };
 
@@ -159,12 +230,18 @@ export async function renameRecentFile(
 }
 
 export async function deleteRecentFile(entry: RecentFileEntry): Promise<void> {
-  if (isNativeApp() && entry.storagePath) {
-    const dir = entry.storageDir === 'cache' ? Directory.Cache : Directory.Documents;
+  if (isNativeApp() && entry.storagePath && entry.storageDir !== 'downloads') {
+    const dir = resolveCapacitorDir(entry.storageDir);
     try {
       await Filesystem.deleteFile({ directory: dir, path: entry.storagePath });
     } catch {
       // File may already have been deleted externally; still remove from list
+    }
+  } else if (isNativeApp() && entry.uri) {
+    try {
+      await Filesystem.deleteFile({ path: entry.uri });
+    } catch {
+      // ignore scoped-storage delete failures
     }
   }
   const next = getRecentFiles().filter((it) => it.id !== entry.id);
