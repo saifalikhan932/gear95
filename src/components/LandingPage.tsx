@@ -26,6 +26,7 @@ import { APP_DOWNLOADS, getDownloadAnchorProps, type DownloadPlatformId } from '
 import { useAuth } from '../contexts/AuthContext';
 import { getFavoriteToolIds, toggleFavoriteToolId } from '../utils/favorites';
 import { hapticTap } from '../utils/haptics';
+import { confirmLargeFileOnMobile } from '../utils/pdfCanvasCore';
 
 interface LandingPageProps {
   onOpenPdfInEditor: (file: File) => void;
@@ -105,13 +106,13 @@ const ToolGridCard: React.FC<ToolGridCardProps> = ({
     </div>
 
     <h3
-      className={`w-full font-display font-bold leading-snug text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400 ${
+      className={`line-clamp-2 w-full font-display font-bold leading-snug text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400 ${
         featured ? 'text-lg font-extrabold' : 'text-base'
       }`}
     >
       {tool.name}
     </h3>
-    <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+    <p className="mt-1.5 line-clamp-1 w-full text-xs text-slate-500 dark:text-slate-400">
       {tool.shortDesc}
     </p>
     {featured && (
@@ -146,6 +147,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     if (!requireAuthForAction()) return;
     const file = e.dataTransfer.files?.[0];
     if (file && (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'))) {
+      if (!confirmLargeFileOnMobile(file)) return;
       onOpenPdfInEditor(file);
     }
   };
@@ -153,7 +155,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
-      onOpenPdfInEditor(file);
+      if (confirmLargeFileOnMobile(file)) {
+        onOpenPdfInEditor(file);
+      }
       e.target.value = '';
     }
   };
@@ -573,7 +577,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 Preview free before download • 100% offline
               </span>
             </div>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {featuredTools.map((tool) => (
                 <ToolGridCard
                   key={`spotlight-${tool.id}`}
@@ -615,7 +619,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
                   {catTools.map((tool) => (
                     <ToolGridCard
                       key={tool.id}

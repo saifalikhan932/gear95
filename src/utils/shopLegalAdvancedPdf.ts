@@ -12,6 +12,7 @@ import {
   drawWrappedText,
   formatInr,
   loadImageElement,
+  releaseCanvasMemory,
   type GeneratedDocOutput,
 } from './pdfCanvasCore';
 import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
@@ -46,6 +47,7 @@ export async function convertPdfToThermalStrip(
     if (previewUrls.length < 4) previewUrls.push(previewUrl);
 
     const jpgBlob = await canvasToBlob(renderCanvas, 'image/jpeg', 0.92);
+    releaseCanvasMemory(renderCanvas);
     const emb = await outDoc.embedJpg(await jpgBlob.arrayBuffer());
     const heightPt = Math.max(120, Math.round((widthPt * vp.height) / Math.max(1, vp.width)));
     const outPg = outDoc.addPage([widthPt, heightPt]);
@@ -111,7 +113,9 @@ export async function splitPdfForManualDuplex(
     const pg = await d.getPage(1);
     const c = document.createElement('canvas');
     await renderPdfPageToCanvas(pg, c, 1.2);
-    return c.toDataURL('image/jpeg', 0.88);
+    const outUrl = c.toDataURL('image/jpeg', 0.88);
+    releaseCanvasMemory(c);
+    return outUrl;
   };
 
   return {
@@ -175,6 +179,7 @@ export async function cropEcommerceLabelsPdf(
       const dw = sw * s;
       const dh = sh * s;
       ctx.drawImage(fullCanvas, sx, sy, sw, sh, (1200 - dw) / 2, (1800 - dh) / 2, dw, dh);
+      releaseCanvasMemory(fullCanvas);
       labelCanvases.push(outCanvas);
     }
   }
@@ -369,6 +374,7 @@ export async function generateBulkPhotoA4GridPdf(
       const dw = itemCanvas.width * s;
       const dh = itemCanvas.height * s;
       ctx.drawImage(itemCanvas, x + (cellW - dw) / 2, y + (cellH - dh) / 2, dw, dh);
+      releaseCanvasMemory(itemCanvas);
 
       if (showCutBorders) {
         ctx.save();

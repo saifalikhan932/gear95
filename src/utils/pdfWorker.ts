@@ -76,7 +76,7 @@ export async function downloadBytes(
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   return true;
 }
 

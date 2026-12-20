@@ -11,6 +11,7 @@ import {
   type SubscriptionPlanId,
 } from '../utils/razorpay';
 import { hapticNotify, hapticTap } from '../utils/haptics';
+import { reportSystemError } from '../utils/systemErrorTracker';
 
 interface UpgradeProModalProps {
   onClose: () => void;
@@ -136,10 +137,15 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
             );
             hapticNotify('success');
           } catch (err) {
-            setErrorMsg(
+            const msg =
               err instanceof Error
                 ? err.message
-                : 'Payment verification failed. Please contact support.'
+                : 'Payment verification failed. Please contact support.';
+            setErrorMsg(msg);
+            void reportSystemError(
+              'Razorpay Checkout',
+              `Payment verify failed (${selectedPlan}): ${msg}`,
+              err instanceof Error ? err.stack : undefined
             );
           } finally {
             setStatusLabel(null);
@@ -156,14 +162,21 @@ export const UpgradeProModal: React.FC<UpgradeProModalProps> = ({ onClose }) => 
 
       const rzp = new window.Razorpay(options);
       rzp.on?.('payment.failed', (resp) => {
-        setErrorMsg(resp?.error?.description || 'Payment failed. Please try again.');
+        const failMsg = resp?.error?.description || 'Payment failed. Please try again.';
+        setErrorMsg(failMsg);
+        void reportSystemError('Razorpay Checkout', `Razorpay failed: ${failMsg}`);
         setStatusLabel(null);
         setBusy(false);
       });
       rzp.open();
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Unable to initialize Razorpay Checkout.'
+      const initMsg =
+        err instanceof Error ? err.message : 'Unable to initialize Razorpay Checkout.';
+      setErrorMsg(initMsg);
+      void reportSystemError(
+        'Razorpay Checkout',
+        initMsg,
+        err instanceof Error ? err.stack : undefined
       );
       setStatusLabel(null);
       setBusy(false);

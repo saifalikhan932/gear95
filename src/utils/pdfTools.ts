@@ -4,6 +4,7 @@ import { Document, Packer, Paragraph, TextRun, HeadingLevel, PageBreak } from 'd
 import mammoth from 'mammoth';
 import JSZip from 'jszip';
 import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
+import { releaseCanvasMemory } from './pdfCanvasCore';
 
 function sanitizeWinAnsi(text: string): string {
   return text
@@ -344,10 +345,12 @@ export async function pdfToImages(
       );
     });
     const dataUrl = canvas.toDataURL(mime, quality);
+    releaseCanvasMemory(canvas);
     const filename = `${baseName}-page-${p}.${ext}`;
     images.push({ pageNumber: p, dataUrl, blob, filename });
     zip.file(filename, blob);
   }
+  await pdf.cleanup?.();
 
   const zipBlob = await zip.generateAsync({ type: 'blob' });
   return { images, zipBlob };
@@ -379,19 +382,23 @@ export async function imagesToPdf(
     } catch {
       // Fallback: normalize via HTML5 canvas to PNG
       const url = URL.createObjectURL(file);
-      const htmlImg = new Image();
-      htmlImg.src = url;
-      await new Promise<void>((res, rej) => {
-        htmlImg.onload = () => res();
-        htmlImg.onerror = () => rej(new Error(`Could not decode image ${file.name}`));
-      });
       const canvas = document.createElement('canvas');
-      canvas.width = htmlImg.naturalWidth;
-      canvas.height = htmlImg.naturalHeight;
-      canvas.getContext('2d')?.drawImage(htmlImg, 0, 0);
-      URL.revokeObjectURL(url);
-      const pngBytes = await fetch(canvas.toDataURL('image/png')).then((r) => r.arrayBuffer());
-      img = await doc.embedPng(pngBytes);
+      try {
+        const htmlImg = new Image();
+        htmlImg.src = url;
+        await new Promise<void>((res, rej) => {
+          htmlImg.onload = () => res();
+          htmlImg.onerror = () => rej(new Error(`Could not decode image ${file.name}`));
+        });
+        canvas.width = htmlImg.naturalWidth;
+        canvas.height = htmlImg.naturalHeight;
+        canvas.getContext('2d')?.drawImage(htmlImg, 0, 0);
+        const pngBytes = await fetch(canvas.toDataURL('image/png')).then((r) => r.arrayBuffer());
+        img = await doc.embedPng(pngBytes);
+      } finally {
+        URL.revokeObjectURL(url);
+        releaseCanvasMemory(canvas);
+      }
     }
 
     if (pageMode === 'fit') {
@@ -714,7 +721,12 @@ export async function compressPdf(
       await renderPdfPageToCanvas(page, canvas, scale);
       rendered.push({ canvas, widthPts: vp.width, heightPts: vp.height });
     }
-    return await encodePdfFromRenderedPages(rendered, quality);
+    try {
+      return await encodePdfFromRenderedPages(rendered, quality);
+    } finally {
+      rendered.forEach((item) => releaseCanvasMemory(item.canvas));
+      await pdf.cleanup?.();
+    }
   }
 
   // First try lossless structure optimization in case PDF is already compact
@@ -753,25 +765,30 @@ export async function compressPdf(
     let high = 0.86;
     let bestFittingAtScale: Uint8Array | null = null;
 
-    for (let iter = 0; iter < 5; iter++) {
-      const mid = (low + high) / 2;
-      const candidate = await encodePdfFromRenderedPages(rendered, mid);
-      if (!smallestOverall || candidate.length < smallestOverall.length) {
-        smallestOverall = candidate;
+    try {
+      for (let iter = 0; iter < 5; iter++) {
+        const mid = (low + high) / 2;
+        const candidate = await encodePdfFromRenderedPages(rendered, mid);
+        if (!smallestOverall || candidate.length < smallestOverall.length) {
+          smallestOverall = candidate;
+        }
+        if (candidate.length <= targetBytes) {
+          bestFittingAtScale = candidate;
+          low = mid;
+        } else {
+          high = mid;
+        }
       }
-      if (candidate.length <= targetBytes) {
-        bestFittingAtScale = candidate;
-        low = mid;
-      } else {
-        high = mid;
-      }
-    }
 
-    if (bestFittingAtScale) {
-      return bestFittingAtScale;
+      if (bestFittingAtScale) {
+        return bestFittingAtScale;
+      }
+    } finally {
+      rendered.forEach((item) => releaseCanvasMemory(item.canvas));
     }
   }
 
+  await pdf.cleanup?.();
   return smallestOverall ?? bytes;
 }
 
@@ -823,6 +840,7 @@ export async function unlockPdfWithPassword(
       const canvas = document.createElement('canvas');
       await renderPdfPageToCanvas(page, canvas, 2);
       const pngBytes = await fetch(canvas.toDataURL('image/png')).then((r) => r.arrayBuffer());
+      releaseCanvasMemory(canvas);
       const img = await out.embedPng(pngBytes);
       const outPage = out.addPage([vp1.width, vp1.height]);
       outPage.drawImage(img, { x: 0, y: 0, width: vp1.width, height: vp1.height });

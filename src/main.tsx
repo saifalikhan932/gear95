@@ -4,10 +4,13 @@ import { registerSW } from 'virtual:pwa-register';
 import './index.css';
 import App from './App';
 import { NativeAuthBridgeView, isNativeAuthBridgeRequest } from './components/NativeAuthBridgeView';
+import { GlobalErrorBoundary } from './components/GlobalErrorBoundary';
 import { AuthProvider } from './contexts/AuthContext';
 import { isNativeApp } from './utils/nativeFile';
+import { installGlobalErrorHandlers } from './utils/systemErrorTracker';
 
 const isNativeAuthBridge = isNativeAuthBridgeRequest();
+installGlobalErrorHandlers();
 
 if (
   !isNativeApp() &&
@@ -20,12 +23,14 @@ if (
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    {isNativeAuthBridge ? (
-      <NativeAuthBridgeView />
-    ) : (
-      <AuthProvider>
-        <App />
-      </AuthProvider>
-    )}
+    <GlobalErrorBoundary activeToolName="Gear95 Root">
+      {isNativeAuthBridge ? (
+        <NativeAuthBridgeView />
+      ) : (
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      )}
+    </GlobalErrorBoundary>
   </StrictMode>
 );

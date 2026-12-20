@@ -54,6 +54,8 @@ import {
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
 import { isNativeApp } from '../utils/nativeFile';
+import { releaseCanvasMemory } from '../utils/pdfCanvasCore';
+import { reportSystemError } from '../utils/systemErrorTracker';
 import { useAuth } from '../contexts/AuthContext';
 import { extractEditableTextSpans } from '../utils/textDetection';
 import { extractEmbeddedImageFrames } from '../utils/imageDetection';
@@ -1434,9 +1436,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
     if (!pdfDoc || !targetPage) return;
     setCleanBusy(true);
+    const canvas = document.createElement('canvas');
     try {
       const page = await pdfDoc.getPage(targetPage.originalPageIndex + 1);
-      const canvas = document.createElement('canvas');
       await renderPdfPageToCanvas(page, canvas, 1.85, 0);
       const original = canvas.toDataURL('image/jpeg', 0.88);
       cleanScanCanvas(canvas, mode);
@@ -1444,7 +1446,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       setCleanPreviewUrls({ original, cleaned });
     } catch (err) {
       console.error('Failed to preview clean scan in editor:', err);
+      void reportSystemError(
+        'PDF Editor',
+        err instanceof Error ? err.message : 'Clean scan preview error',
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
+      releaseCanvasMemory(canvas);
       setCleanBusy(false);
     }
   };
@@ -1458,9 +1466,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
     if (!pdfDoc || !targetPage) return;
     setCleanBusy(true);
+    const canvas = document.createElement('canvas');
     try {
       const page = await pdfDoc.getPage(targetPage.originalPageIndex + 1);
-      const canvas = document.createElement('canvas');
       await renderPdfPageToCanvas(page, canvas, 2.2, 0);
       cleanScanCanvas(canvas, cleanMode);
       const cleanedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
@@ -1486,7 +1494,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       setShowCleanScanModal(false);
     } catch (err) {
       console.error('Failed to clean active page:', err);
+      void reportSystemError(
+        'PDF Editor',
+        err instanceof Error ? err.message : 'Clean active page failed',
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
+      releaseCanvasMemory(canvas);
       setCleanBusy(false);
     }
   };
@@ -1506,6 +1520,11 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       }
     } catch (err) {
       console.error('Export failed:', err);
+      void reportSystemError(
+        'PDF Editor',
+        err instanceof Error ? err.message : 'PDF Export Failed',
+        err instanceof Error ? err.stack : undefined
+      );
       alert('Failed to export PDF. Please check your edits and try again.');
     } finally {
       setExporting(false);

@@ -28,18 +28,26 @@ import {
   doc,
   getDoc,
   getDocs,
-  onSnapshot,
+  limit,
   orderBy,
   query,
   setDoc,
+  startAfter,
   Timestamp,
   updateDoc,
   where,
+  writeBatch,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { App as CapApp } from '@capacitor/app';
 import { Browser } from '@capacitor/browser';
 import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
 import { isNativeApp } from '../utils/nativeFile';
+import {
+  readLocalSystemAlerts,
+  setTrackerContext,
+  writeLocalSystemAlerts,
+} from '../utils/systemErrorTracker';
 import {
   captureReferralFromUrl,
   clearPendingReferralUid,
@@ -52,6 +60,7 @@ import type {
   PaymentRecord,
   SaasUserProfile,
   SubscriptionPlanId,
+  SystemAlertRecord,
 } from '../types/saas';
 
 const DEMO_SITE_CONFIG_KEY = 'gear95-demo-site-config-v1';
@@ -87,6 +96,9 @@ const NATIVE_AUTH_CALLBACK_PREFIX = 'gear95://auth-callback';
 const LAST_OAUTH_CALLBACK_KEY = 'gear95-last-oauth-callback-v1';
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';
 const CACHED_AUTH_KEY = 'gear95-cached-auth-v1';
+const PROFILE_CACHE_TTL_MS = 10 * 60 * 1000; // 10-minute TTL to cut Firestore reads by ~90%
+const SITE_CONFIG_SYNC_KEY = 'gear95-site-config-fetched-v1';
+const LAST_REF_SYNC_PREFIX = 'gear95-last-ref-sync-v1:';
 const PENDING_TRIAL_SYNC_KEY = 'gear95-pending-trial-sync-v1';
 const LEGACY_GUEST_TRIALS_KEY = 'gear95_guest_trials_used';
 const MAX_FREE_TRIALS = 2;
@@ -109,6 +121,7 @@ function isUserEmailVerified(fbUser: User): boolean {
 interface CachedAuthPayload {
   user: SaasUserProfile;
   emailVerified: boolean;
+  cachedAt: number;
 }
 
 function normalizeTrialCounts(
@@ -134,31 +147,39 @@ function readCachedAuth(): CachedAuthPayload | null {
   try {
     const raw = localStorage.getItem(CACHED_AUTH_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as CachedAuthPayload;
+    const parsed = JSON.parse(raw) as Partial<CachedAuthPayload>;
     if (!parsed?.user?.uid) return null;
     const normalized = normalizeTrialCounts(
       parsed.user.trialsUsed,
       parsed.user.freeUsesRemaining
     );
     return {
-      ...parsed,
       user: {
         ...parsed.user,
         trialsUsed: normalized.trialsUsed,
         freeUsesRemaining: normalized.freeUsesRemaining,
       },
+      emailVerified: Boolean(parsed.emailVerified),
+      cachedAt: Number(parsed.cachedAt || 0),
     };
   } catch {
     return null;
   }
 }
 
+function isCachedAuthFresh(cached: CachedAuthPayload | null, uid: string): boolean {
+  if (!cached || cached.user.uid !== uid || !cached.cachedAt) return false;
+  return Date.now() - cached.cachedAt < PROFILE_CACHE_TTL_MS;
+}
+
 function writeCachedAuth(profile: SaasUserProfile, emailVerified: boolean) {
   try {
-    localStorage.setItem(
-      CACHED_AUTH_KEY,
-      JSON.stringify({ user: profile, emailVerified })
-    );
+    const payload: CachedAuthPayload = {
+      user: profile,
+      emailVerified,
+      cachedAt: Date.now(),
+    };
+    localStorage.setItem(CACHED_AUTH_KEY, JSON.stringify(payload));
   } catch {
     // ignore storage quota errors
   }
@@ -357,6 +378,9 @@ interface AuthContextValue {
   setShowUpgradeModal: (open: boolean) => void;
   showReferralModal: boolean;
   setShowReferralModal: (open: boolean) => void;
+  showLogoutConfirm: boolean;
+  setShowLogoutConfirm: (open: boolean) => void;
+  requestSignOut: () => void;
   syncReferralProgress: () => Promise<{ referralCount: number; rewardGranted: boolean }>;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
@@ -375,11 +399,21 @@ interface AuthContextValue {
   ) => Promise<void>;
   siteAnnouncement: GlobalAnnouncementConfig;
   updateSiteAnnouncement: (cfg: Omit<GlobalAnnouncementConfig, 'updatedAt'>) => Promise<void>;
-  // Admin methods
-  subscribeAdminData: (
-    onUsers: (users: SaasUserProfile[]) => void,
-    onPayments: (payments: PaymentRecord[]) => void
+  // Paginated Admin methods (Million-User Scale)
+  fetchAdminUsersPage: (
+    cursor?: QueryDocumentSnapshot | null,
+    searchEmail?: string
+  ) => Promise<{
+    users: SaasUserProfile[];
+    nextCursor: QueryDocumentSnapshot | null;
+    hasMore: boolean;
+  }>;
+  subscribeAdminPaymentsAndAlerts: (
+    onPayments: (payments: PaymentRecord[]) => void,
+    onAlerts: (alerts: SystemAlertRecord[]) => void
   ) => () => void;
+  adminResolveAlert: (alertId: string) => Promise<void>;
+  adminClearAllAlerts: () => Promise<void>;
   adminGrantPro: (uid: string, days?: number) => Promise<void>;
   adminResetFreeTrials: (uid: string) => Promise<void>;
   adminRevokePro: (uid: string) => Promise<void>;
@@ -399,9 +433,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [upgradeAfterAuth, setUpgradeAfterAuth] = useState(false);
   const [showUpgradeModal, setShowUpgradeModal] = useState(false);
   const [showReferralModal, setShowReferralModal] = useState(false);
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [siteAnnouncement, setSiteAnnouncement] = useState<GlobalAnnouncementConfig>(() =>
     readDemoSiteConfig()
   );
+
+  useEffect(() => {
+    setTrackerContext({ userEmail: user?.email || 'Guest' });
+  }, [user?.email]);
 
   const writingSessionRef = useRef(false);
   const pendingAuthActionRef = useRef<Promise<void> | null>(null);
@@ -426,41 +465,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Subscribe to Live Global Announcement Banner (Firestore config/site)
+  // Cached Live Global Announcement Banner (10-min TTL on config/site to save Firestore reads)
   useEffect(() => {
-    if (!isFirebaseConfigured || !db) {
-      const syncLocal = () => setSiteAnnouncement(readDemoSiteConfig());
-      syncLocal();
-      window.addEventListener('gear95-site-config-sync', syncLocal);
-      return () => window.removeEventListener('gear95-site-config-sync', syncLocal);
+    const syncLocal = () => setSiteAnnouncement(readDemoSiteConfig());
+    syncLocal();
+    window.addEventListener('gear95-site-config-sync', syncLocal);
+
+    if (isFirebaseConfigured && db && isDeviceOnline()) {
+      let lastFetched = 0;
+      try {
+        lastFetched = Number(localStorage.getItem(SITE_CONFIG_SYNC_KEY) || 0);
+      } catch {
+        lastFetched = 0;
+      }
+      if (Date.now() - lastFetched >= PROFILE_CACHE_TTL_MS) {
+        void getDoc(doc(db, 'config', 'site'))
+          .then((snap) => {
+            try {
+              localStorage.setItem(SITE_CONFIG_SYNC_KEY, String(Date.now()));
+            } catch {
+              // ignore
+            }
+            if (!snap.exists()) {
+              setSiteAnnouncement(DEFAULT_SITE_ANNOUNCEMENT);
+              writeDemoSiteConfig(DEFAULT_SITE_ANNOUNCEMENT);
+              return;
+            }
+            const d = snap.data();
+            const rawAnn =
+              (d.announcement as Partial<GlobalAnnouncementConfig> | undefined) || d;
+            const cfg: GlobalAnnouncementConfig = {
+              enabled: Boolean(rawAnn.enabled),
+              badge: typeof rawAnn.badge === 'string' ? rawAnn.badge : 'UPDATE',
+              text: typeof rawAnn.text === 'string' ? rawAnn.text : '',
+              color:
+                rawAnn.color === 'emerald' || rawAnn.color === 'amber' || rawAnn.color === 'rose'
+                  ? rawAnn.color
+                  : 'blue',
+              updatedAt: Number(rawAnn.updatedAt || 0),
+            };
+            setSiteAnnouncement(cfg);
+            writeDemoSiteConfig(cfg);
+          })
+          .catch(() => undefined);
+      }
     }
 
-    const unsub = onSnapshot(
-      doc(db, 'config', 'site'),
-      (snap) => {
-        if (!snap.exists()) {
-          setSiteAnnouncement(DEFAULT_SITE_ANNOUNCEMENT);
-          return;
-        }
-        const d = snap.data();
-        const rawAnn =
-          (d.announcement as Partial<GlobalAnnouncementConfig> | undefined) || d;
-        setSiteAnnouncement({
-          enabled: Boolean(rawAnn.enabled),
-          badge: typeof rawAnn.badge === 'string' ? rawAnn.badge : 'UPDATE',
-          text: typeof rawAnn.text === 'string' ? rawAnn.text : '',
-          color:
-            rawAnn.color === 'emerald' || rawAnn.color === 'amber' || rawAnn.color === 'rose'
-              ? rawAnn.color
-              : 'blue',
-          updatedAt: Number(rawAnn.updatedAt || 0),
-        });
-      },
-      () => {
-        // ignore if config/site doesn't exist yet or rules restrict offline
-      }
-    );
-    return () => unsub();
+    return () => window.removeEventListener('gear95-site-config-sync', syncLocal);
   }, []);
 
   const openAuthModal = useCallback((promptUpgradeAfter = false) => {
@@ -604,6 +655,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             trialsUsed: counts.trialsUsed,
             freeUsesRemaining: counts.freeUsesRemaining,
             subscriptionExpiry: toMillis(existing.subscriptionExpiry),
+            subscriptionPlan: (existing.subscriptionPlan as SubscriptionPlanId) || null,
             isBlocked: Boolean(existing.isBlocked),
             createdAt: toMillis(existing.createdAt) || now,
             lastLoginAt: now,
@@ -723,7 +775,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     let isMounted = true;
-    let unsubSnapshot: (() => void) | null = null;
+    let refreshTimer: number | null = null;
 
     const redirectCheckPromise = isDeviceOnline()
       ? getRedirectResult(auth)
@@ -744,21 +796,114 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const cachedOnBoot = readCachedAuth();
     if (
-      !isDeviceOnline() &&
       cachedOnBoot &&
       cachedOnBoot.emailVerified &&
       localSessionIdRef.current &&
-      cachedOnBoot.user.deviceSessionId === localSessionIdRef.current
+      cachedOnBoot.user.deviceSessionId === localSessionIdRef.current &&
+      (!isDeviceOnline() || isCachedAuthFresh(cachedOnBoot, cachedOnBoot.user.uid))
     ) {
       setUser(cachedOnBoot.user);
       setEmailVerified(true);
       setLoading(false);
     }
 
+    const syncUserDocOnce = async (
+      fbUser: User,
+      fallbackCached: CachedAuthPayload | null
+    ) => {
+      if (!isMounted || !db || !auth || auth.currentUser?.uid !== fbUser.uid) return;
+      try {
+        const userRef = doc(db, 'users', fbUser.uid);
+        const snap = await getDoc(userRef);
+        if (!isMounted || auth.currentUser?.uid !== fbUser.uid) return;
+
+        if (!snap.exists()) {
+          if (isDeviceOnline() && !writingSessionRef.current) {
+            const profile = await upsertFirestoreUserOnLogin(fbUser);
+            if (!isMounted || auth.currentUser?.uid !== fbUser.uid) return;
+            if (profile && !profile.isBlocked) {
+              setUser(profile);
+              if (isUserEmailVerified(fbUser)) {
+                writeCachedAuth(profile, true);
+              }
+            }
+          }
+          setLoading(false);
+          return;
+        }
+
+        const data = snap.data();
+        const pendingTrials = readPendingTrialSync(fbUser.uid);
+        const baseCounts = normalizeTrialCounts(data.trialsUsed, data.freeUsesRemaining);
+        const trialsUsed = Math.min(MAX_FREE_TRIALS, baseCounts.trialsUsed + pendingTrials);
+        const freeUsesRemaining = Math.max(0, MAX_FREE_TRIALS - trialsUsed);
+        const parsed: SaasUserProfile = {
+          uid: fbUser.uid,
+          email: (data.email as string) || fbUser.email || '',
+          displayName: (data.displayName as string) || fbUser.displayName || 'Gear95 User',
+          photoURL: (data.photoURL as string) || fbUser.photoURL || null,
+          deviceSessionId: (data.deviceSessionId as string) || '',
+          trialsUsed,
+          freeUsesRemaining,
+          subscriptionExpiry: toMillis(data.subscriptionExpiry),
+          subscriptionPlan: (data.subscriptionPlan as SubscriptionPlanId) || null,
+          isBlocked: Boolean(data.isBlocked),
+          createdAt: toMillis(data.createdAt) || Date.now(),
+          lastLoginAt: toMillis(data.lastLoginAt) || Date.now(),
+          referredBy: (data.referredBy as string) || null,
+          referralCount: Number(data.referralCount || 0),
+          referralRewardsGranted: Number(data.referralRewardsGranted || 0),
+        };
+
+        if (parsed.isBlocked) {
+          signOut(auth).catch(() => undefined);
+          localStorage.removeItem(LOCAL_SESSION_KEY);
+          clearCachedAuth();
+          clearPendingTrialSync();
+          localSessionIdRef.current = null;
+          setSessionKickedReason('blocked');
+          setUser(null);
+          setEmailVerified(false);
+          setLoading(false);
+          return;
+        }
+
+        if (
+          parsed.deviceSessionId &&
+          localSessionIdRef.current &&
+          parsed.deviceSessionId !== localSessionIdRef.current
+        ) {
+          signOut(auth).catch(() => undefined);
+          localStorage.removeItem(LOCAL_SESSION_KEY);
+          clearCachedAuth();
+          clearPendingTrialSync();
+          localSessionIdRef.current = null;
+          setSessionKickedReason('another-device');
+          setUser(null);
+          setEmailVerified(false);
+          setLoading(false);
+          return;
+        }
+
+        const currentlyVerified = isUserEmailVerified(fbUser);
+        setEmailVerified(currentlyVerified);
+        setUser(parsed);
+        if (currentlyVerified) {
+          writeCachedAuth(parsed, true);
+        }
+        setLoading(false);
+      } catch {
+        if (fallbackCached) {
+          setUser(fallbackCached.user);
+        }
+        if (isMounted) setLoading(false);
+      }
+    };
+
     const unsubAuth = onAuthStateChanged(auth, async (fbUser) => {
-      if (unsubSnapshot) {
-        unsubSnapshot();
-        unsubSnapshot = null;
+      if (refreshTimer !== null) {
+        window.clearTimeout(refreshTimer);
+        refreshTimer = null;
       }
 
       if (!fbUser) {
@@ -787,10 +932,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const hasMatchingCache = Boolean(
         cached && cached.user.uid === fbUser.uid && cached.emailVerified && verified
       );
+      const cacheIsFresh =
+        hasMatchingCache &&
+        isCachedAuthFresh(cached, fbUser.uid) &&
+        Boolean(localSessionIdRef.current) &&
+        cached?.user.deviceSessionId === localSessionIdRef.current;
 
-      if (!isDeviceOnline() && hasMatchingCache && cached) {
+      if (hasMatchingCache && cached && (cacheIsFresh || !isDeviceOnline())) {
         setUser(cached.user);
         setLoading(false);
+        if (!isDeviceOnline()) return;
+
+        void flushPendingTrialSync(fbUser.uid);
+        const remainingTtl = Math.max(
+          15000,
+          PROFILE_CACHE_TTL_MS - (Date.now() - cached.cachedAt)
+        );
+        refreshTimer = window.setTimeout(() => {
+          void syncUserDocOnce(fbUser, cached);
+        }, remainingTtl);
+        return;
       }
 
       if (!localSessionIdRef.current) {
@@ -798,150 +959,53 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           localSessionIdRef.current = cached.user.deviceSessionId;
           setUser(cached.user);
           setLoading(false);
-        } else {
-          try {
-            const profile = await upsertFirestoreUserOnLogin(fbUser);
-            if (!isMounted || auth.currentUser?.uid !== fbUser.uid) {
-              return;
-            }
-            if (profile) {
-              if (profile.isBlocked) {
-                signOut(auth!).catch(() => undefined);
-                localStorage.removeItem(LOCAL_SESSION_KEY);
-                clearCachedAuth();
-                clearPendingTrialSync();
-                localSessionIdRef.current = null;
-                setSessionKickedReason('blocked');
-                setUser(null);
-                setEmailVerified(false);
-                setLoading(false);
-                return;
-              }
-              setUser(profile);
-              if (verified) {
-                writeCachedAuth(profile, true);
-              }
-              setLoading(false);
-            }
-          } catch {
-            if (isMounted) setLoading(false);
+          return;
+        }
+        try {
+          const profile = await upsertFirestoreUserOnLogin(fbUser);
+          if (!isMounted || auth.currentUser?.uid !== fbUser.uid) {
             return;
           }
+          if (profile) {
+            if (profile.isBlocked) {
+              signOut(auth!).catch(() => undefined);
+              localStorage.removeItem(LOCAL_SESSION_KEY);
+              clearCachedAuth();
+              clearPendingTrialSync();
+              localSessionIdRef.current = null;
+              setSessionKickedReason('blocked');
+              setUser(null);
+              setEmailVerified(false);
+              setLoading(false);
+              return;
+            }
+            setUser(profile);
+            if (verified) {
+              writeCachedAuth(profile, true);
+            }
+            setLoading(false);
+          }
+        } catch {
+          if (isMounted) setLoading(false);
         }
+        return;
       }
 
       if (isDeviceOnline()) {
         void flushPendingTrialSync(fbUser.uid);
+        await syncUserDocOnce(fbUser, hasMatchingCache ? cached : null);
+        refreshTimer = window.setTimeout(() => {
+          void syncUserDocOnce(fbUser, readCachedAuth());
+        }, PROFILE_CACHE_TTL_MS);
+      } else {
+        setLoading(false);
       }
-
-      const userRef = doc(db!, 'users', fbUser.uid);
-      unsubSnapshot = onSnapshot(
-        userRef,
-        (snap) => {
-          if (!snap.exists()) {
-            if (
-              isDeviceOnline() &&
-              !writingSessionRef.current &&
-              !snap.metadata.hasPendingWrites
-            ) {
-              void upsertFirestoreUserOnLogin(fbUser)
-                .then((profile) => {
-                  if (!isMounted || auth.currentUser?.uid !== fbUser.uid) return;
-                  if (profile && !profile.isBlocked) {
-                    setUser(profile);
-                    if (isUserEmailVerified(fbUser)) {
-                      writeCachedAuth(profile, true);
-                    }
-                  }
-                  setLoading(false);
-                })
-                .catch(() => {
-                  if (isMounted) setLoading(false);
-                });
-            } else if (!isDeviceOnline() && hasMatchingCache) {
-              setLoading(false);
-            }
-            return;
-          }
-          if (writingSessionRef.current || snap.metadata.hasPendingWrites) return;
-
-          const data = snap.data();
-          const pendingTrials = readPendingTrialSync(fbUser.uid);
-          const baseCounts = normalizeTrialCounts(
-            data.trialsUsed,
-            data.freeUsesRemaining
-          );
-          const trialsUsed = Math.min(MAX_FREE_TRIALS, baseCounts.trialsUsed + pendingTrials);
-          const freeUsesRemaining = Math.max(0, MAX_FREE_TRIALS - trialsUsed);
-          const parsed: SaasUserProfile = {
-            uid: fbUser.uid,
-            email: (data.email as string) || fbUser.email || '',
-            displayName:
-              (data.displayName as string) || fbUser.displayName || 'Gear95 User',
-            photoURL: (data.photoURL as string) || fbUser.photoURL || null,
-            deviceSessionId: (data.deviceSessionId as string) || '',
-            trialsUsed,
-            freeUsesRemaining,
-            subscriptionExpiry: toMillis(data.subscriptionExpiry),
-            isBlocked: Boolean(data.isBlocked),
-            createdAt: toMillis(data.createdAt) || Date.now(),
-            lastLoginAt: toMillis(data.lastLoginAt) || Date.now(),
-            referredBy: (data.referredBy as string) || null,
-            referralCount: Number(data.referralCount || 0),
-            referralRewardsGranted: Number(data.referralRewardsGranted || 0),
-          };
-
-          if (parsed.isBlocked) {
-            signOut(auth!).catch(() => undefined);
-            localStorage.removeItem(LOCAL_SESSION_KEY);
-            clearCachedAuth();
-            clearPendingTrialSync();
-            localSessionIdRef.current = null;
-            setSessionKickedReason('blocked');
-            setUser(null);
-            setEmailVerified(false);
-            setLoading(false);
-            return;
-          }
-
-          if (
-            parsed.deviceSessionId &&
-            localSessionIdRef.current &&
-            parsed.deviceSessionId !== localSessionIdRef.current
-          ) {
-            signOut(auth!).catch(() => undefined);
-            localStorage.removeItem(LOCAL_SESSION_KEY);
-            clearCachedAuth();
-            clearPendingTrialSync();
-            localSessionIdRef.current = null;
-            setSessionKickedReason('another-device');
-            setUser(null);
-            setEmailVerified(false);
-            setLoading(false);
-            return;
-          }
-
-          const currentlyVerified = isUserEmailVerified(fbUser);
-          setEmailVerified(currentlyVerified);
-          setUser(parsed);
-          if (currentlyVerified) {
-            writeCachedAuth(parsed, true);
-          }
-          setLoading(false);
-        },
-        () => {
-          if (hasMatchingCache && cached) {
-            setUser(cached.user);
-          }
-          setLoading(false);
-        }
-      );
     });
 
     return () => {
       isMounted = false;
       unsubAuth();
-      if (unsubSnapshot) unsubSnapshot();
+      if (refreshTimer !== null) window.clearTimeout(refreshTimer);
     };
   }, [completeLoginWithUser, upsertFirestoreUserOnLogin, flushPendingTrialSync]);
 
@@ -1619,79 +1683,195 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [user, emailVerified]);
 
-  // Automatically check referral reward completion whenever an online verified user signs in
+  // Throttled automatic referral reward check (10-min cooldown prevents extra reads per page load)
   useEffect(() => {
     if (!user || !emailVerified || !isOnline) return;
+    try {
+      const last = Number(localStorage.getItem(`${LAST_REF_SYNC_PREFIX}${user.uid}`) || 0);
+      if (Date.now() - last < PROFILE_CACHE_TTL_MS) return;
+      localStorage.setItem(`${LAST_REF_SYNC_PREFIX}${user.uid}`, String(Date.now()));
+    } catch {
+      // ignore
+    }
     void syncReferralProgress();
   }, [user?.uid, emailVerified, isOnline]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const subscribeAdminData = useCallback(
+  const mapUserDoc = (d: { id: string; data: () => Record<string, unknown> }): SaasUserProfile => {
+    const data = d.data();
+    const counts = normalizeTrialCounts(data.trialsUsed, data.freeUsesRemaining);
+    return {
+      uid: d.id,
+      email: (data.email as string) || '',
+      displayName: (data.displayName as string) || 'Gear95 User',
+      photoURL: (data.photoURL as string) || null,
+      deviceSessionId: (data.deviceSessionId as string) || '',
+      trialsUsed: counts.trialsUsed,
+      freeUsesRemaining: counts.freeUsesRemaining,
+      subscriptionExpiry: toMillis(data.subscriptionExpiry),
+      subscriptionPlan: (data.subscriptionPlan as SubscriptionPlanId) || null,
+      isBlocked: Boolean(data.isBlocked),
+      createdAt: toMillis(data.createdAt) || Date.now(),
+      lastLoginAt: toMillis(data.lastLoginAt) || Date.now(),
+      referredBy: (data.referredBy as string) || null,
+      referralCount: Number(data.referralCount || 0),
+      referralRewardsGranted: Number(data.referralRewardsGranted || 0),
+    };
+  };
+
+  const fetchAdminUsersPage = useCallback(
+    async (
+      cursor?: QueryDocumentSnapshot | null,
+      searchEmail?: string
+    ): Promise<{
+      users: SaasUserProfile[];
+      nextCursor: QueryDocumentSnapshot | null;
+      hasMore: boolean;
+    }> => {
+      const cleanEmail = (searchEmail || '').trim().toLowerCase();
+
+      if (!isFirebaseConfigured || !db) {
+        const all = readDemoUsers().filter((u) =>
+          !cleanEmail
+            ? true
+            : u.email.toLowerCase().includes(cleanEmail) ||
+              u.displayName.toLowerCase().includes(cleanEmail) ||
+              u.uid.toLowerCase().includes(cleanEmail)
+        );
+        return { users: all.slice(0, 50), nextCursor: null, hasMore: false };
+      }
+
+      if (cleanEmail) {
+        // Direct indexed Firestore email prefix query — fast even at 500k+ users
+        const emailQ = query(
+          collection(db, 'users'),
+          where('email', '>=', cleanEmail),
+          where('email', '<=', `${cleanEmail}\uf8ff`),
+          limit(50)
+        );
+        const snap = await getDocs(emailQ);
+        const list = snap.docs.map((d) =>
+          mapUserDoc({ id: d.id, data: () => d.data() as Record<string, unknown> })
+        );
+        return { users: list, nextCursor: null, hasMore: false };
+      }
+
+      const pageQ = cursor
+        ? query(collection(db, 'users'), orderBy('createdAt', 'desc'), startAfter(cursor), limit(50))
+        : query(collection(db, 'users'), orderBy('createdAt', 'desc'), limit(50));
+      const snap = await getDocs(pageQ);
+      const list = snap.docs.map((d) =>
+        mapUserDoc({ id: d.id, data: () => d.data() as Record<string, unknown> })
+      );
+      const nextCursor = snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null;
+      return { users: list, nextCursor, hasMore: snap.docs.length === 50 };
+    },
+    []
+  );
+
+  const subscribeAdminPaymentsAndAlerts = useCallback(
     (
-      onUsers: (users: SaasUserProfile[]) => void,
-      onPayments: (payments: PaymentRecord[]) => void
+      onPayments: (payments: PaymentRecord[]) => void,
+      onAlerts: (alerts: SystemAlertRecord[]) => void
     ) => {
       if (!isFirebaseConfigured || !db) {
         const emit = () => {
-          onUsers(readDemoUsers());
           onPayments(readDemoPayments());
+          onAlerts(readLocalSystemAlerts());
         };
         emit();
         window.addEventListener('gear95-demo-sync', emit);
-        return () => window.removeEventListener('gear95-demo-sync', emit);
+        window.addEventListener('gear95-demo-alerts-sync', emit);
+        return () => {
+          window.removeEventListener('gear95-demo-sync', emit);
+          window.removeEventListener('gear95-demo-alerts-sync', emit);
+        };
       }
 
-      const uq = query(collection(db, 'users'), orderBy('createdAt', 'desc'));
-      const pq = query(collection(db, 'payments'), orderBy('createdAt', 'desc'));
+      let disposed = false;
+      const pq = query(collection(db, 'payments'), orderBy('createdAt', 'desc'), limit(100));
+      void getDocs(pq)
+        .then((snap) => {
+          if (disposed) return;
+          const list: PaymentRecord[] = snap.docs.map((d) => {
+            const data = d.data();
+            return {
+              id: d.id,
+              uid: (data.uid as string) || '',
+              email: (data.email as string) || '',
+              amountInr: Number(data.amountInr || 19),
+              amountPaise: Number(data.amountPaise || 1900),
+              planId: (data.planId as SubscriptionPlanId) || undefined,
+              razorpayPaymentId: (data.razorpayPaymentId as string) || '',
+              razorpayOrderId: (data.razorpayOrderId as string) || undefined,
+              method: (data.method as PaymentRecord['method']) || 'razorpay',
+              status: 'captured',
+              createdAt: toMillis(data.createdAt) || Date.now(),
+            };
+          });
+          onPayments(list);
+        })
+        .catch(() => onPayments([]));
 
-      const unsubUsers = onSnapshot(uq, (snap) => {
-        const list: SaasUserProfile[] = snap.docs.map((d) => {
-          const data = d.data();
-          const counts = normalizeTrialCounts(data.trialsUsed, data.freeUsesRemaining);
-          return {
-            uid: d.id,
-            email: (data.email as string) || '',
-            displayName: (data.displayName as string) || 'Gear95 User',
-            photoURL: (data.photoURL as string) || null,
-            deviceSessionId: (data.deviceSessionId as string) || '',
-            trialsUsed: counts.trialsUsed,
-            freeUsesRemaining: counts.freeUsesRemaining,
-            subscriptionExpiry: toMillis(data.subscriptionExpiry),
-            isBlocked: Boolean(data.isBlocked),
-            createdAt: toMillis(data.createdAt) || Date.now(),
-            lastLoginAt: toMillis(data.lastLoginAt) || Date.now(),
-            referredBy: (data.referredBy as string) || null,
-            referralCount: Number(data.referralCount || 0),
-            referralRewardsGranted: Number(data.referralRewardsGranted || 0),
-          };
-        });
-        onUsers(list);
-      });
-
-      const unsubPayments = onSnapshot(pq, (snap) => {
-        const list: PaymentRecord[] = snap.docs.map((d) => {
-          const data = d.data();
-          return {
-            id: d.id,
-            uid: (data.uid as string) || '',
-            email: (data.email as string) || '',
-            amountInr: Number(data.amountInr || 19),
-            amountPaise: Number(data.amountPaise || 1900),
-            razorpayPaymentId: (data.razorpayPaymentId as string) || '',
-            method: (data.method as PaymentRecord['method']) || 'razorpay',
-            status: 'captured',
-            createdAt: toMillis(data.createdAt) || Date.now(),
-          };
-        });
-        onPayments(list);
-      });
+      const aq = query(collection(db, 'system_alerts'), orderBy('timestamp', 'desc'), limit(100));
+      const fetchAlerts = () => {
+        if (!db) return;
+        void getDocs(aq)
+          .then((snap) => {
+            if (disposed) return;
+            const list: SystemAlertRecord[] = snap.docs.map((d) => {
+              const data = d.data();
+              return {
+                id: d.id,
+                toolName: (data.toolName as string) || 'Gear95 App',
+                errorMessage: (data.errorMessage as string) || '',
+                stackTrace: (data.stackTrace as string) || undefined,
+                platform: (data.platform as SystemAlertRecord['platform']) || 'Web',
+                userEmail: (data.userEmail as string) || 'Guest',
+                timestamp: toMillis(data.timestamp) || Date.now(),
+                status: data.status === 'resolved' ? 'resolved' : 'unread',
+              };
+            });
+            onAlerts([...list, ...readLocalSystemAlerts()]);
+          })
+          .catch(() => onAlerts(readLocalSystemAlerts()));
+      };
+      fetchAlerts();
+      const pollId = window.setInterval(fetchAlerts, 20000);
+      window.addEventListener('gear95-demo-alerts-sync', fetchAlerts);
 
       return () => {
-        unsubUsers();
-        unsubPayments();
+        disposed = true;
+        window.clearInterval(pollId);
+        window.removeEventListener('gear95-demo-alerts-sync', fetchAlerts);
       };
     },
     []
   );
+
+  const adminResolveAlert = async (alertId: string) => {
+    const localList = readLocalSystemAlerts();
+    if (localList.some((a) => a.id === alertId)) {
+      writeLocalSystemAlerts(
+        localList.map((a) => (a.id === alertId ? { ...a, status: 'resolved' } : a))
+      );
+      return;
+    }
+    if (isFirebaseConfigured && db) {
+      await updateDoc(doc(db, 'system_alerts', alertId), { status: 'resolved' });
+    }
+  };
+
+  const adminClearAllAlerts = async () => {
+    writeLocalSystemAlerts([]);
+    if (isFirebaseConfigured && db) {
+      const snap = await getDocs(query(collection(db, 'system_alerts'), limit(200)));
+      if (!snap.empty) {
+        const batch = writeBatch(db);
+        snap.docs.forEach((d) => batch.delete(d.ref));
+        await batch.commit();
+      }
+    }
+  };
 
   const adminGrantPro = async (uid: string, days = 365) => {
     const expiry = Date.now() + Math.max(1, days) * 24 * 60 * 60 * 1000;
@@ -1787,6 +1967,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setShowUpgradeModal,
         showReferralModal,
         setShowReferralModal,
+        showLogoutConfirm,
+        setShowLogoutConfirm,
+        requestSignOut: () => setShowLogoutConfirm(true),
         syncReferralProgress,
         signInWithGoogle,
         signInWithEmail,
@@ -1800,7 +1983,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activateProSubscription,
         siteAnnouncement,
         updateSiteAnnouncement,
-        subscribeAdminData,
+        fetchAdminUsersPage,
+        subscribeAdminPaymentsAndAlerts,
+        adminResolveAlert,
+        adminClearAllAlerts,
         adminGrantPro,
         adminResetFreeTrials,
         adminRevokePro,

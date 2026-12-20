@@ -1,5 +1,6 @@
 import { PDFDocument, PageSizes } from 'pdf-lib';
 import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
+import { releaseCanvasMemory } from './pdfCanvasCore';
 
 export interface NormalizedCrop {
   left: number; // 0..0.45
@@ -328,6 +329,7 @@ export async function cleanImageDataUrl(
   cleanCanvas.width = cw;
   cleanCanvas.height = ch;
   cleanCanvas.getContext('2d', { willReadFrequently: true })?.drawImage(origCanvas, 0, 0);
+  releaseCanvasMemory(origCanvas);
   cleanScanCanvas(cleanCanvas, mode);
 
   const cleanedDataUrl = cleanCanvas.toDataURL('image/jpeg', 0.92);
@@ -338,6 +340,7 @@ export async function cleanImageDataUrl(
       0.92
     );
   });
+  releaseCanvasMemory(cleanCanvas);
 
   const pdfDoc = await PDFDocument.create();
   const [pw, ph] = PageSizes.A4;
@@ -376,6 +379,7 @@ export async function cleanPdfAllPages(
     const originalDataUrl = canvas.toDataURL('image/jpeg', 0.85);
     cleanScanCanvas(canvas, mode);
     const cleanedDataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    releaseCanvasMemory(canvas);
     const jpgBytes = dataUrlToUint8Array(cleanedDataUrl);
     const embedded = await outDoc.embedJpg(jpgBytes);
 
@@ -433,6 +437,7 @@ async function renderCroppedCardCanvas(
   oCtx.imageSmoothingEnabled = true;
   oCtx.imageSmoothingQuality = 'high';
   oCtx.drawImage(rotCanvas, sx, sy, sw, sh, 0, 0, outCanvas.width, outCanvas.height);
+  releaseCanvasMemory(rotCanvas);
 
   if (cleanBg) {
     cleanScanCanvas(outCanvas, 'clean-color');
@@ -509,6 +514,9 @@ export async function generateIdCardA4Sheet(
       0.94
     );
   });
+  releaseCanvasMemory(frontCanvas);
+  releaseCanvasMemory(backCanvas);
+  releaseCanvasMemory(sheet);
 
   const pdfDoc = await PDFDocument.create();
   const a4Page = pdfDoc.addPage(PageSizes.A4);
@@ -692,13 +700,19 @@ export async function resizeImageToExactKb(
   const blob = new Blob([copyBuffer.buffer], { type: 'image/jpeg' });
   const byteSize = blob.size;
 
+  const outW = outCanvas.width;
+  const outH = outCanvas.height;
+  releaseCanvasMemory(working !== rotCanvas ? working : null);
+  releaseCanvasMemory(rotCanvas);
+  releaseCanvasMemory(outCanvas);
+
   return {
     dataUrl: finalDataUrl,
     blob,
     byteSize,
     kb: Number((byteSize / 1024).toFixed(1)),
-    width: outCanvas.width,
-    height: outCanvas.height,
+    width: outW,
+    height: outH,
     inRange: byteSize >= minBytes && byteSize <= maxBytes,
   };
 }

@@ -152,6 +152,38 @@ export function drawRoundedRectPath(
   ctx.closePath();
 }
 
+export const MOBILE_LARGE_FILE_BYTES = 100 * 1024 * 1024; // 100 MB
+
+export function releaseCanvasMemory(canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    // ignore cleanup failures on detached canvas
+  }
+}
+
+export function isLikelyMobileDevice(): boolean {
+  if (isNativeApp()) return true;
+  if (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)) {
+    return true;
+  }
+  return typeof window !== 'undefined' && window.innerWidth <= 900;
+}
+
+export function confirmLargeFileOnMobile(files: File | File[] | FileList): boolean {
+  if (!isLikelyMobileDevice()) return true;
+  const arr = files instanceof File ? [files] : Array.from(files);
+  const largest = arr.reduce<File | null>((max, f) => (!max || f.size > max.size ? f : max), null);
+  if (!largest || largest.size <= MOBILE_LARGE_FILE_BYTES) return true;
+  const sizeMb = (largest.size / (1024 * 1024)).toFixed(1);
+  if (typeof window === 'undefined' || typeof window.confirm !== 'function') return true;
+  return window.confirm(
+    `Large File Notice (${sizeMb} MB): Files larger than 100 MB may cause memory pressure or slowdowns on mobile devices. Do you want to continue processing "${largest.name}"?`
+  );
+}
+
 export async function canvasesToPdfOutput(
   canvases: HTMLCanvasElement[],
   orientation: 'portrait' | 'landscape' | '4x6-landscape' | '4x6-portrait' = 'portrait'
@@ -170,11 +202,16 @@ export async function canvasesToPdfOutput(
           : PageSizes.A4;
 
   const previewDataUrls: string[] = [];
+  let firstJpgBlob: Blob | null = null;
 
-  for (const canvas of canvases) {
+  for (let i = 0; i < canvases.length; i++) {
+    const canvas = canvases[i];
     const previewUrl = canvas.toDataURL('image/jpeg', 0.93);
     previewDataUrls.push(previewUrl);
-    const jpgBlobPage = await canvasToBlob(canvas, 'image/jpeg', 0.93);
+    const jpgBlobPage = await canvasToBlob(canvas, 'image/jpeg', i === 0 ? 0.94 : 0.93);
+    if (i === 0) {
+      firstJpgBlob = jpgBlobPage;
+    }
     const embedded = await pdfDoc.embedJpg(await jpgBlobPage.arrayBuffer());
     const page = pdfDoc.addPage(pageSize);
     page.drawImage(embedded, {
@@ -183,19 +220,20 @@ export async function canvasesToPdfOutput(
       width: pageSize[0],
       height: pageSize[1],
     });
+    // Explicitly release offscreen bitmap RAM immediately after embedding
+    releaseCanvasMemory(canvas);
   }
 
   const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
   const copy = new Uint8Array(pdfBytes.length);
   copy.set(pdfBytes);
   const blob = new Blob([copy.buffer], { type: 'application/pdf' });
-  const jpgBlob = await canvasToBlob(canvases[0], 'image/jpeg', 0.94);
 
   return {
     pdfBytes,
     blob,
     previewDataUrls,
-    jpgBlob,
+    jpgBlob: firstJpgBlob || blob,
   };
 }
 

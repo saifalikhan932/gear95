@@ -51,7 +51,7 @@ export const Navbar: React.FC<NavbarProps> = ({
     openAuthModal,
     setShowUpgradeModal,
     setShowReferralModal,
-    signOutUser,
+    requestSignOut,
   } = useAuth();
   const [openMenu, setOpenMenu] = useState<MenuKey>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -114,10 +114,20 @@ export const Navbar: React.FC<NavbarProps> = ({
   };
 
   return (
-    <header
-      ref={navRef}
-      className="sticky top-0 z-40 border-b border-slate-200/80 bg-white/95 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-[#0F172A]/95"
-    >
+    <>
+      {!isNative && openMenu && (
+        <div
+          aria-hidden="true"
+          onClick={() => setOpenMenu(null)}
+          className="fixed inset-0 z-[55] bg-slate-950/15 backdrop-blur-[1px]"
+        />
+      )}
+      <header
+        ref={navRef}
+        className={`sticky top-0 border-b border-slate-200/80 bg-white/95 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-[#0F172A]/95 ${
+          openMenu || mobileOpen ? 'z-[60]' : 'z-40'
+        }`}
+      >
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
         {/* Left: Custom SVG Logo */}
         <button
@@ -149,7 +159,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'edit' && (
-              <div className="absolute left-0 mt-2 max-h-[75vh] w-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="absolute left-0 z-[70] mt-2 max-h-[75vh] w-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                 {editTools.map((tool) => (
                   <button
                     key={tool.id}
@@ -193,7 +203,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'convert' && (
-              <div className="absolute left-0 mt-2 grid max-h-[75vh] w-[480px] grid-cols-2 gap-1 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="absolute left-0 z-[70] mt-2 grid max-h-[75vh] w-[480px] grid-cols-2 gap-1 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                 <div>
                   <div className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     Convert from PDF
@@ -263,7 +273,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'organize' && (
-              <div className="absolute left-0 mt-2 grid w-[440px] grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="absolute left-0 z-[70] mt-2 grid w-[440px] grid-cols-2 gap-1 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                 {organizeTools.map((tool) => (
                   <button
                     key={tool.id}
@@ -302,8 +312,8 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'all' && (
-              <div className="fixed inset-x-4 top-[68px] mx-auto max-h-[82vh] max-w-7xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5 dark:border-slate-800">
+              <div className="fixed inset-x-4 top-[68px] z-[70] mx-auto max-h-[82vh] max-w-7xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+                <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -344,75 +354,44 @@ export const Navbar: React.FC<NavbarProps> = ({
                   </div>
                 </div>
 
-                <div
-                  className={`grid grid-cols-1 gap-3.5 ${
-                    visibleMenuCategories.length === 1
-                      ? 'md:grid-cols-3 lg:grid-cols-4'
-                      : 'sm:grid-cols-2 lg:grid-cols-5'
-                  }`}
-                >
-                  {visibleMenuCategories.map((cat) => {
-                    const filtered = TOOLS.filter(
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                  {visibleMenuCategories.flatMap((cat) =>
+                    TOOLS.filter(
                       (t) =>
                         t.category === cat.id &&
                         (!normalizedMenuQuery ||
                           t.name.toLowerCase().includes(normalizedMenuQuery) ||
                           t.shortDesc.toLowerCase().includes(normalizedMenuQuery))
-                    );
-                    if (filtered.length === 0) return null;
-                    if (visibleMenuCategories.length === 1) {
-                      return filtered.map((tool) => (
-                        <button
-                          key={tool.id}
-                          type="button"
-                          onClick={() => handlePick(tool.id)}
-                          className="flex items-start gap-2.5 rounded-xl border border-slate-100 bg-slate-50/70 p-2.5 text-left transition-colors hover:border-blue-200 hover:bg-blue-50/60 dark:border-slate-800 dark:bg-slate-800/60"
-                        >
-                          <span className={`mt-0.5 shrink-0 ${tool.accentText}`}>
-                            <ToolIcon name={tool.iconName} className="h-4 w-4" />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-xs font-bold text-slate-900 dark:text-white">
-                              {tool.name}
-                            </span>
-                            <span className="mt-0.5 line-clamp-1 block text-[11px] text-slate-500">
-                              {tool.shortDesc}
-                            </span>
-                          </span>
-                        </button>
-                      ));
-                    }
-                    return (
-                      <div
-                        key={cat.id}
-                        className="rounded-xl border border-slate-100 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/30"
+                    ).map((tool) => (
+                      <button
+                        key={tool.id}
+                        type="button"
+                        onClick={() => handlePick(tool.id)}
+                        className="group flex items-start gap-3 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-3.5 text-left transition-all hover:border-blue-300 hover:bg-white hover:shadow-sm dark:border-slate-800 dark:bg-slate-800/60 dark:hover:border-blue-500/60 dark:hover:bg-slate-800"
                       >
-                        <h4 className="mb-2.5 border-b border-slate-200/80 pb-1.5 text-xs font-extrabold uppercase tracking-wider text-[#2563EB] dark:border-slate-700 dark:text-blue-400">
-                          {cat.title}
-                        </h4>
-                        <div className="space-y-1">
-                          {filtered.map((tool) => (
-                            <button
-                              key={tool.id}
-                              type="button"
-                              onClick={() => handlePick(tool.id)}
-                              className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold text-slate-700 transition-colors hover:bg-white hover:text-[#2563EB] dark:text-slate-200 dark:hover:bg-slate-800 dark:hover:text-blue-400"
-                            >
-                              <span className={`mt-0.5 shrink-0 ${tool.accentText}`}>
-                                <ToolIcon name={tool.iconName} className="h-4 w-4" />
+                        <span
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+                        >
+                          <ToolIcon name={tool.iconName} className="h-5 w-5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="line-clamp-2 text-sm font-bold leading-snug text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400">
+                            {tool.name}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-md bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-500 ring-1 ring-slate-200/80 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700">
+                              {cat.title}
+                            </span>
+                            {tool.badge && (
+                              <span className="rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-bold text-[#2563EB] dark:bg-blue-950 dark:text-blue-300">
+                                {tool.badge}
                               </span>
-                              <span className="min-w-0 flex-1 leading-snug">{tool.name}</span>
-                              {tool.badge && (
-                                <span className="mt-0.5 shrink-0 rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-[#2563EB] dark:bg-blue-950 dark:text-blue-300">
-                                  {tool.badge}
-                                </span>
-                              )}
-                            </button>
-                          ))}
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      </button>
+                    ))
+                  )}
                 </div>
               </div>
             )}
@@ -436,7 +415,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'download' && (
-              <div className="absolute right-0 mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="absolute right-0 z-[70] mt-2 w-80 rounded-2xl border border-slate-200 bg-white p-2.5 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                 <a
                   {...getDownloadAnchorProps(APP_DOWNLOADS.windows)}
                   onClick={() => setOpenMenu(null)}
@@ -637,7 +616,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {!isNative && user && (
             <button
               type="button"
-              onClick={() => signOutUser()}
+              onClick={() => requestSignOut()}
               title={`Sign out (${user.email})`}
               aria-label="Sign out"
               className="hidden h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
@@ -773,7 +752,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     type="button"
                     onClick={() => {
                       setMobileOpen(false);
-                      signOutUser();
+                      requestSignOut();
                     }}
                     className="ml-2 inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   >
@@ -814,6 +793,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
         </div>
       )}
-    </header>
+      </header>
+    </>
   );
 };

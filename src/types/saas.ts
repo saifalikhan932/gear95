@@ -26,6 +26,19 @@ export interface SaasUserProfile {
   referralRewardsGranted?: number;
 }
 
+export type SystemPlatform = 'Web' | 'Android' | 'Windows' | 'macOS' | 'iOS';
+
+export interface SystemAlertRecord {
+  id: string;
+  toolName: string;
+  errorMessage: string;
+  stackTrace?: string;
+  platform: SystemPlatform;
+  userEmail: string;
+  timestamp: number;
+  status: 'unread' | 'resolved';
+}
+
 export interface PaymentRecord {
   id: string;
   uid: string;

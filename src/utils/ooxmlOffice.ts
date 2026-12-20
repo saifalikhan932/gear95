@@ -21,6 +21,7 @@ import {
   createCanvas,
   drawRoundedRectPath,
   drawWrappedText,
+  releaseCanvasMemory,
   type GeneratedDocOutput,
 } from './pdfCanvasCore';
 
@@ -855,13 +856,12 @@ export async function renderSlidesToPdfOutput(
   const h = 900; // 16:9 slide ratio
   const pdfDoc = await PDFDocument.create();
   const previewDataUrls: string[] = [];
-  let firstCanvas: HTMLCanvasElement | null = null;
+  let firstJpgBlob: Blob | null = null;
 
   for (let i = 0; i < slides.length; i++) {
     const s = slides[i];
     const pal = SLIDE_THEME_COLORS[s.theme] || SLIDE_THEME_COLORS.royal;
     const { canvas, ctx } = createCanvas(w, h, `#${pal.bgHex}`);
-    if (!firstCanvas) firstCanvas = canvas;
 
     ctx.fillStyle = `#${pal.headerHex}`;
     ctx.fillRect(0, 0, w, 190);
@@ -893,19 +893,20 @@ export async function renderSlidesToPdfOutput(
 
     const previewUrl = canvas.toDataURL('image/jpeg', 0.92);
     previewDataUrls.push(previewUrl);
-    const jpgBlob = await canvasToBlob(canvas, 'image/jpeg', 0.92);
-    const emb = await pdfDoc.embedJpg(await jpgBlob.arrayBuffer());
+    const jpgBlobPage = await canvasToBlob(canvas, 'image/jpeg', 0.92);
+    if (i === 0) firstJpgBlob = jpgBlobPage;
+    const emb = await pdfDoc.embedJpg(await jpgBlobPage.arrayBuffer());
     const pg = pdfDoc.addPage([PageSizes.A4[1], PageSizes.A4[0]]);
     const pw = pg.getWidth();
     const ph = pg.getHeight();
     const drawH = (pw * h) / w;
     pg.drawImage(emb, { x: 0, y: (ph - drawH) / 2, width: pw, height: drawH });
+    releaseCanvasMemory(canvas);
   }
 
   const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
   const copy = new Uint8Array(pdfBytes.length);
   copy.set(pdfBytes);
   const blob = new Blob([copy.buffer], { type: 'application/pdf' });
-  const jpgBlob = firstCanvas ? await canvasToBlob(firstCanvas, 'image/jpeg', 0.92) : blob;
-  return { pdfBytes, blob, previewDataUrls, jpgBlob };
+  return { pdfBytes, blob, previewDataUrls, jpgBlob: firstJpgBlob || blob };
 }

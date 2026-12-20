@@ -126,6 +126,8 @@ async function drawImageObjectOnPage(
     const tctx = tmp.getContext('2d');
     tctx?.drawImage(img, 0, 0);
     const pngUrl = tmp.toDataURL('image/png');
+    tmp.width = 0;
+    tmp.height = 0;
     const pngBytes = await fetch(pngUrl).then((r) => r.arrayBuffer());
     const embedded = await outDoc.embedPng(pngBytes);
     page.drawImage(embedded, {

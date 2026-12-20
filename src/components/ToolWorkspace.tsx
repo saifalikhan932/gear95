@@ -30,6 +30,11 @@ import {
   loadPdfJsDocument,
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
+import {
+  confirmLargeFileOnMobile,
+  releaseCanvasMemory,
+} from '../utils/pdfCanvasCore';
+import { reportSystemError } from '../utils/systemErrorTracker';
 import { isNativeApp } from '../utils/nativeFile';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -326,6 +331,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     setStatusMsg(null);
     const list = Array.from(incoming);
     if (list.length === 0) return;
+    if (!confirmLargeFileOnMobile(list)) return;
 
     const loaded: LoadedFileItem[] = [];
     for (const f of list) {
@@ -386,14 +392,18 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   const primaryFile = files[0];
 
   const renderFirstPagePreview = async (bytes: Uint8Array): Promise<string | null> => {
+    const canvas = document.createElement('canvas');
     try {
       const pdf = await loadPdfJsDocument(bytes);
       const page = await pdf.getPage(1);
-      const canvas = document.createElement('canvas');
       await renderPdfPageToCanvas(page, canvas, 1.35);
-      return canvas.toDataURL('image/jpeg', 0.88);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      await pdf.cleanup?.();
+      return dataUrl;
     } catch {
       return null;
+    } finally {
+      releaseCanvasMemory(canvas);
     }
   };
 
@@ -648,6 +658,11 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'An unexpected error occurred.';
       setErrorMsg(msg);
+      void reportSystemError(
+        tool.name,
+        msg,
+        err instanceof Error ? err.stack : undefined
+      );
     } finally {
       setProcessing(false);
     }

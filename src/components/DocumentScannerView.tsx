@@ -102,7 +102,10 @@ async function processScannedImage(
     ctx.putImageData(imgData, 0, 0);
   }
 
-  return canvas.toDataURL('image/jpeg', 0.88);
+  const outUrl = canvas.toDataURL('image/jpeg', 0.88);
+  canvas.width = 0;
+  canvas.height = 0;
+  return outUrl;
 }
 
 export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({

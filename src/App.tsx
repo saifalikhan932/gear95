@@ -172,7 +172,11 @@ import { ToolIcon } from './components/ToolIcon';
 import { AdSlot } from './components/AdSlot';
 import { getToolById } from './data/tools';
 import { createSamplePdf } from './utils/pdfWorker';
+import { confirmLargeFileOnMobile } from './utils/pdfCanvasCore';
+import { setTrackerContext } from './utils/systemErrorTracker';
 import { hapticTap } from './utils/haptics';
+import { GlobalErrorBoundary } from './components/GlobalErrorBoundary';
+import { LogoutConfirmModal } from './components/LogoutConfirmModal';
 import { isBiometricLockEnabled } from './utils/biometricLock';
 import {
   isNativeAndroid,
@@ -262,6 +266,9 @@ export function App() {
     setShowUpgradeModal,
     showReferralModal,
     setShowReferralModal,
+    showLogoutConfirm,
+    setShowLogoutConfirm,
+    signOutUser,
     siteAnnouncement,
     requireAuthForAction,
   } = useAuth();
@@ -441,6 +448,7 @@ export function App() {
     initialMode: EditorToolMode = 'edit-text'
   ) => {
     if (!requireAuthForAction()) return;
+    if (!confirmLargeFileOnMobile(file)) return;
     const bytes = new Uint8Array(await file.arrayBuffer());
     setRoute({
       view: 'editor',
@@ -609,6 +617,25 @@ export function App() {
     mobileTab,
   ]);
 
+  // Update automated error tracker context whenever the active route/tool changes
+  useEffect(() => {
+    const label =
+      isAdminRoute || showAdminDashboard
+        ? 'Admin Dashboard'
+        : route.view === 'editor'
+          ? 'PDF Editor'
+          : route.view === 'scanner'
+            ? 'Document Scanner'
+            : route.view === 'ocr'
+              ? 'OCR Tool'
+              : route.view === 'custom-tool' || route.view === 'tool'
+                ? getToolById(route.toolId).name
+                : route.view === 'editor-picker'
+                  ? getToolById(route.toolId).name
+                  : 'Gear95 Home';
+    setTrackerContext({ toolName: label });
+  }, [route, isAdminRoute, showAdminDashboard]);
+
   // Android hardware back button handling via @capacitor/app
   useEffect(() => {
     if (!isNative) return;
@@ -678,23 +705,28 @@ export function App() {
           />
         )
       ) : route.view === 'editor' ? (
-        <Suspense fallback={<LazyFallback />}>
-          <PdfEditorWorkspace
-            pdfBytes={route.pdfBytes}
-            fileName={route.fileName}
-            initialTab={route.initialTab}
-            initialMode={route.initialMode}
-            darkMode={darkMode}
-            onToggleDarkMode={() => setDarkMode((d) => !d)}
-            onExit={() => {
-              setRoute({ view: 'home' });
-              if (isNative && mobileTab === 'editor') setMobileTab('home');
-            }}
-            registerBackHandler={(fn) => {
-              editorBackHandlerRef.current = fn;
-            }}
-          />
-        </Suspense>
+        <GlobalErrorBoundary
+          activeToolName="PDF Editor"
+          onReturnHome={() => setRoute({ view: 'home' })}
+        >
+          <Suspense fallback={<LazyFallback />}>
+            <PdfEditorWorkspace
+              pdfBytes={route.pdfBytes}
+              fileName={route.fileName}
+              initialTab={route.initialTab}
+              initialMode={route.initialMode}
+              darkMode={darkMode}
+              onToggleDarkMode={() => setDarkMode((d) => !d)}
+              onExit={() => {
+                setRoute({ view: 'home' });
+                if (isNative && mobileTab === 'editor') setMobileTab('home');
+              }}
+              registerBackHandler={(fn) => {
+                editorBackHandlerRef.current = fn;
+              }}
+            />
+          </Suspense>
+        </GlobalErrorBoundary>
       ) : (
         <div className="flex min-h-screen flex-col bg-white text-slate-900 transition-colors dark:bg-[#0F172A] dark:text-slate-100">
           {siteAnnouncement.enabled && siteAnnouncement.text.trim() && (
@@ -889,20 +921,32 @@ export function App() {
                     return null;
                 }
               };
-              return <Suspense fallback={<LazyFallback />}>{renderCustom()}</Suspense>;
+              return (
+                <GlobalErrorBoundary
+                  activeToolName={getToolById(route.toolId).name}
+                  onReturnHome={() => setRoute({ view: 'home' })}
+                >
+                  <Suspense fallback={<LazyFallback />}>{renderCustom()}</Suspense>
+                </GlobalErrorBoundary>
+              );
             })()}
 
             {route.view === 'tool' && (
-              <Suspense fallback={<LazyFallback />}>
-                <ToolWorkspace
-                  tool={getToolById(route.toolId)}
-                  onBack={() => {
-                    setRoute({ view: 'home' });
-                    if (isNative) setMobileTab('tools');
-                  }}
-                  onOpenInEditor={openBytesInEditor}
-                />
-              </Suspense>
+              <GlobalErrorBoundary
+                activeToolName={getToolById(route.toolId).name}
+                onReturnHome={() => setRoute({ view: 'home' })}
+              >
+                <Suspense fallback={<LazyFallback />}>
+                  <ToolWorkspace
+                    tool={getToolById(route.toolId)}
+                    onBack={() => {
+                      setRoute({ view: 'home' });
+                      if (isNative) setMobileTab('tools');
+                    }}
+                    onOpenInEditor={openBytesInEditor}
+                  />
+                </Suspense>
+              </GlobalErrorBoundary>
             )}
 
             {route.view === 'editor-picker' && (() => {
@@ -1100,6 +1144,17 @@ export function App() {
       {showUpgradeModal && <UpgradeProModal onClose={() => setShowUpgradeModal(false)} />}
 
       {showReferralModal && <ReferralModal onClose={() => setShowReferralModal(false)} />}
+
+      {showLogoutConfirm && (
+        <LogoutConfirmModal
+          userEmail={user?.email}
+          onCancel={() => setShowLogoutConfirm(false)}
+          onConfirm={async () => {
+            setShowLogoutConfirm(false);
+            await signOutUser();
+          }}
+        />
+      )}
 
       {sessionKickedReason && (
         <SessionKickedModal
