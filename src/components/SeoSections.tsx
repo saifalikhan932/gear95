@@ -11,6 +11,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
+import type { ToolId } from '../types/pdf';
 import {
   LEGAL_POLICY_LINKS,
   LegalPoliciesModal,
@@ -210,10 +211,22 @@ export const SeoSections: React.FC = () => {
   );
 };
 
-export const Footer: React.FC<{ onGoHome: () => void; onOpenAdmin?: () => void }> = ({
-  onGoHome,
-  onOpenAdmin,
-}) => {
+const FOOTER_QUICK_TOOLS: Array<{ id: ToolId; label: string }> = [
+  { id: 'edit-pdf', label: 'Edit PDF Text & Sign' },
+  { id: 'merge-pdf', label: 'Merge PDFs' },
+  { id: 'compress-pdf', label: 'Compress PDF (Target KB)' },
+  { id: 'jpg-to-pdf', label: 'JPG / Photo to PDF' },
+  { id: 'gov-card-a4-print', label: 'ID Card A4 Print Saver' },
+  { id: 'exam-resizer', label: 'Exam Photo & Sign Resizer' },
+  { id: 'word-docx-editor', label: 'Live Word (.docx) Editor' },
+  { id: 'excel-xlsx-editor', label: 'Live Excel (.xlsx) Editor' },
+];
+
+export const Footer: React.FC<{
+  onGoHome: () => void;
+  onOpenAdmin?: () => void;
+  onSelectTool?: (toolId: ToolId) => void;
+}> = ({ onGoHome, onOpenAdmin, onSelectTool }) => {
   const [legalModal, setLegalModal] = useState<LegalPolicyPage | null>(null);
   const [versionTaps, setVersionTaps] = useState(0);
 
@@ -231,46 +244,101 @@ export const Footer: React.FC<{ onGoHome: () => void; onOpenAdmin?: () => void }
 
   return (
     <>
-      <footer className="border-t border-slate-200 bg-white py-12 transition-colors dark:border-slate-800 dark:bg-[#0B1120]">
-        <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-6 px-4 sm:flex-row sm:px-6 lg:px-8">
-          <div className="flex flex-col items-center gap-2 sm:items-start">
-            <button type="button" onClick={onGoHome} className="focus:outline-none">
-              <BrandLogo size="sm" showTagline />
-            </button>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              100% Client-Side PDF Processing • Zero Server Uploads • Support:{' '}
-              <a
-                href="mailto:computersaif932@gmail.com"
-                className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
-              >
-                computersaif932@gmail.com
-              </a>{' '}
-              • © {new Date().getFullYear()} Gear95
-            </p>
+      <footer className="border-t border-slate-200 bg-slate-50/70 pt-14 pb-10 transition-colors dark:border-slate-800 dark:bg-[#0B1120]">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
+            {/* Left Column: Brand & 100% Offline Privacy Promise */}
+            <div className="space-y-4 md:col-span-5">
+              <button type="button" onClick={onGoHome} className="focus:outline-none">
+                <BrandLogo size="sm" showTagline />
+              </button>
+              <p className="max-w-md text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+                Fast, print-accurate PDF editor, document scanner, CSC/Student utilities, and live Office editors engineered for Web, Android, Windows, macOS &amp; iOS.
+              </p>
+              <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2 text-xs font-bold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                <span>100% Offline Privacy Promise • Files Stay on Your Device</span>
+              </div>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Official Support:{' '}
+                <a
+                  href="mailto:computersaif932@gmail.com"
+                  className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
+                >
+                  computersaif932@gmail.com
+                </a>
+              </p>
+            </div>
+
+            {/* Middle Column: Quick Tool Links */}
+            <div className="md:col-span-4">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">
+                Quick Tool Links
+              </h3>
+              <ul className="mt-4 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
+                {FOOTER_QUICK_TOOLS.map((item) => (
+                  <li key={item.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (onSelectTool) {
+                          onSelectTool(item.id);
+                        } else {
+                          onGoHome();
+                        }
+                      }}
+                      className="text-left font-medium text-slate-600 transition-colors hover:text-[#2563EB] dark:text-slate-400 dark:hover:text-blue-400"
+                    >
+                      {item.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Right Column: Legal & Company Pages */}
+            <div className="md:col-span-3">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">
+                Company &amp; Legal
+              </h3>
+              <ul className="mt-4 space-y-2.5 text-sm font-medium text-slate-600 dark:text-slate-400">
+                {LEGAL_POLICY_LINKS.map((link) => (
+                  <li key={link.id}>
+                    <a
+                      href={link.path}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        setLegalModal(link.id);
+                      }}
+                      className="transition-colors hover:text-[#2563EB] dark:hover:text-blue-400"
+                    >
+                      {link.label}
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm font-medium text-slate-600 dark:text-slate-400">
-            {LEGAL_POLICY_LINKS.map((link) => (
+          {/* Bottom Copyright Bar */}
+          <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-200/80 pt-6 text-xs text-slate-500 sm:flex-row dark:border-slate-800 dark:text-slate-400">
+            <div>© {new Date().getFullYear()} Gear95. All rights reserved. Zero Server File Uploads.</div>
+            <div className="flex items-center gap-3">
               <a
-                key={link.id}
-                href={link.path}
-                onClick={(e) => {
-                  e.preventDefault();
-                  setLegalModal(link.id);
-                }}
-                className="transition-colors hover:text-blue-600 dark:hover:text-blue-400"
+                href="mailto:computersaif932@gmail.com"
+                className="font-semibold text-slate-600 hover:text-[#2563EB] dark:text-slate-300"
               >
-                {link.label}
+                computersaif932@gmail.com
               </a>
-            ))}
-            <button
-              type="button"
-              onClick={handleVersionTap}
-              className="rounded-md px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
-              title="Gear95 v1.0.0"
-            >
-              v1.0.0
-            </button>
+              <button
+                type="button"
+                onClick={handleVersionTap}
+                className="rounded-md px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                title="Gear95 Offline Edition"
+              >
+                v1.0.0
+              </button>
+            </div>
           </div>
         </div>
       </footer>

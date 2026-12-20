@@ -12,21 +12,30 @@ import {
 } from 'lucide-react';
 import { BrandLogo } from './BrandLogo';
 
-export type LegalPolicyPage = 'privacy' | 'terms' | 'refund' | 'contact';
+export type LegalPolicyPage =
+  | 'about'
+  | 'privacy'
+  | 'terms'
+  | 'refund'
+  | 'disclaimer'
+  | 'contact';
 
 export const LEGAL_POLICY_LINKS: Array<{
   id: LegalPolicyPage;
   label: string;
   path: string;
 }> = [
+  { id: 'about', label: 'About Us', path: '/about-us' },
   { id: 'privacy', label: 'Privacy Policy', path: '/privacy-policy' },
   { id: 'terms', label: 'Terms & Conditions', path: '/terms-and-conditions' },
   { id: 'refund', label: 'Cancellation & Refund Policy', path: '/refund-policy' },
+  { id: 'disclaimer', label: 'Disclaimer', path: '/disclaimer' },
   { id: 'contact', label: 'Contact Us', path: '/contact-us' },
 ];
 
 export function resolveLegalPath(pathname: string): LegalPolicyPage | null {
   const clean = pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  if (clean === '/about' || clean === '/about-us') return 'about';
   if (clean === '/privacy' || clean === '/privacy-policy') return 'privacy';
   if (clean === '/terms' || clean === '/terms-and-conditions' || clean === '/terms-of-service') {
     return 'terms';
@@ -39,6 +48,7 @@ export function resolveLegalPath(pathname: string): LegalPolicyPage | null {
   ) {
     return 'refund';
   }
+  if (clean === '/disclaimer') return 'disclaimer';
   if (clean === '/contact' || clean === '/contact-us') return 'contact';
   return null;
 }
@@ -128,6 +138,30 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
 
       {/* Policy Body */}
       <div className="flex-1 overflow-y-auto px-5 py-6 text-sm leading-relaxed text-slate-600 sm:px-8 dark:text-slate-300">
+        {activePage === 'about' && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-400">
+                <ShieldCheck className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
+                  About Gear95
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  100% Client-Side PDF, Document &amp; Utility Suite • Gwalior, MP, India
+                </p>
+              </div>
+            </div>
+            <p>
+              Gear95 is built to give students, CSC / MP Online operators, small businesses, and office professionals fast, private document tools across Web, Android, Windows, macOS, and iOS—without uploading sensitive Aadhaar cards, certificates, invoices, or agreements to any third-party file server.
+            </p>
+            <p>
+              Every PDF merge, compression, inline text edit, passport photo sheet, ID card print layout, Word/Excel/PowerPoint conversion, and OCR scan runs directly on your own hardware using open standards and modern web technology.
+            </p>
+          </div>
+        )}
+
         {activePage === 'privacy' && (
           <div className="space-y-4">
             <div className="flex items-center gap-2.5">
@@ -345,6 +379,30 @@ export const LegalPoliciesModal: React.FC<LegalPoliciesModalProps> = ({
                 with your registered Gear95 account email and Razorpay Payment ID. Approved refunds are processed back to your original payment method (UPI, Card, NetBanking, or Wallet) within <strong>5–7 business days</strong>.
               </p>
             </div>
+          </div>
+        )}
+
+        {activePage === 'disclaimer' && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+                <FileText className="h-5 w-5" />
+              </span>
+              <div>
+                <h2 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
+                  Disclaimer
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Last Updated: {effectiveDate} • Informational &amp; Productivity Use
+                </p>
+              </div>
+            </div>
+            <p>
+              <strong>1. Legal &amp; Application Drafts:</strong> Affidavit, Landlord NOC, Municipal Application, Vehicle Sale Agreement, Bank Application, and declaration generators inside Gear95 are provided strictly for typing convenience and informational formatting. They do not constitute legal counsel. Always verify stamp duty, notarization rules, and official portal specifications before submission.
+            </p>
+            <p>
+              <strong>2. Independent Platform:</strong> Gear95 is an independent document software suite and is not affiliated with UIDAI, Income Tax Department, MPESB, Lok Seva Kendra, or any government department or bank. Always keep backup copies of original files before printing or submitting.
+            </p>
           </div>
         )}
 

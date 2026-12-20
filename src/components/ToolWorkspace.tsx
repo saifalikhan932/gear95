@@ -22,7 +22,7 @@ import {
 import * as pdfjsLib from 'pdfjs-dist';
 import type { ToolDefinition } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
-import { AdSlot } from './AdSlot';
+import { TargetKbSelector } from './TargetKbSelector';
 import {
   createSamplePdf,
   downloadBytes,
@@ -38,6 +38,7 @@ import { reportSystemError } from '../utils/systemErrorTracker';
 import { isNativeApp } from '../utils/nativeFile';
 import { useAuth } from '../contexts/AuthContext';
 import {
+  applyTargetKbToPdf,
   compressPdf,
   docxToPdf,
   htmlOrTextToPdf,
@@ -251,8 +252,9 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     zipBlob: Blob;
   } | null>(null);
 
-  const [compressLevel, setCompressLevel] = useState<CompressLevel>('under-100kb');
+  const [compressLevel, setCompressLevel] = useState<CompressLevel>('under-250kb');
   const [customTargetKb, setCustomTargetKb] = useState<number>(150);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [compressedResult, setCompressedResult] = useState<{
     bytes: Uint8Array;
     origSize: number;
@@ -308,6 +310,7 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     setGeneratedDocx(null);
     setPassword('');
     setOwnerPassword('');
+    setTargetKb(null);
     setSecurityAction(tool.id === 'unlock-pdf' ? 'unlock' : 'protect');
   }, [tool.id]);
 
@@ -412,8 +415,9 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     name: string,
     isEncrypted = false
   ) => {
-    const previewUrl = isEncrypted ? null : await renderFirstPagePreview(bytes);
-    setGeneratedPdf({ bytes, name, previewUrl, isEncrypted });
+    const finalBytes = isEncrypted ? bytes : await applyTargetKbToPdf(bytes, targetKb);
+    const previewUrl = isEncrypted ? null : await renderFirstPagePreview(finalBytes);
+    setGeneratedPdf({ bytes: finalBytes, name, previewUrl, isEncrypted });
   };
 
   const handleRunAction = async () => {
@@ -488,8 +492,11 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
             primaryFile.file.type === 'application/pdf';
           if (isPdf) {
             const res = await cleanPdfAllPages(primaryFile.bytes, scanCleanMode);
-            setCleanedScanResult({ pdfBytes: res.pdfBytes, pages: res.pages });
-            setStatusMsg(`Cleaned & whitened ${res.pages.length} scanned page(s). Preview ready!`);
+            const sizedPdf = await applyTargetKbToPdf(res.pdfBytes, targetKb);
+            setCleanedScanResult({ pdfBytes: sizedPdf, pages: res.pages });
+            setStatusMsg(
+              `Cleaned & whitened ${res.pages.length} scanned page(s) (${formatFileSize(sizedPdf.length)}). Preview ready!`
+            );
           } else {
             const dataUrl = await new Promise<string>((resolve, reject) => {
               const r = new FileReader();
@@ -498,8 +505,9 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
               r.readAsDataURL(primaryFile.file);
             });
             const res = await cleanImageDataUrl(dataUrl, scanCleanMode);
+            const sizedPdf = await applyTargetKbToPdf(res.pdfBytes, targetKb);
             setCleanedScanResult({
-              pdfBytes: res.pdfBytes,
+              pdfBytes: sizedPdf,
               jpgBlob: res.jpgBlob,
               pages: [
                 {
@@ -1052,6 +1060,11 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
                   desc: 'Crisp readable multi-page documents under 200 KB.',
                 },
                 {
+                  id: 'under-250kb' as const,
+                  title: 'Under 250 KB (Target)',
+                  desc: 'Ideal for portal forms, job applications & e-District docs.',
+                },
+                {
                   id: 'under-500kb' as const,
                   title: 'Under 500 KB (Target)',
                   desc: 'High-clarity marksheets & forms under 500 KB.',
@@ -1062,14 +1075,9 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
                   desc: 'Enter your exact portal maximum KB size limit.',
                 },
                 {
-                  id: 'balanced' as const,
-                  title: 'Balanced (150 DPI)',
-                  desc: 'General compression preserving clean visuals.',
-                },
-                {
                   id: 'lossless' as const,
-                  title: 'Lossless Structure',
-                  desc: 'Optimizes PDF object streams with zero image re-encoding.',
+                  title: 'Original (Lossless Optimize)',
+                  desc: 'Optimizes PDF object streams without changing image quality.',
                 },
               ].map((lvl) => (
                 <button
@@ -1271,6 +1279,25 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
             )}
           </div>
         )}
+
+        {/* Universal Target File Size (KB) Option across PDF & Conversion Tools */}
+        {canRun &&
+          [
+            'jpg-to-pdf',
+            'png-to-pdf',
+            'merge-pdf',
+            'word-to-pdf',
+            'html-to-pdf',
+            'clean-scan',
+            'delete-pages',
+            'extract-pages',
+            'rotate-pdf',
+            'rearrange-pages',
+          ].includes(tool.id) && (
+            <div className="mt-5">
+              <TargetKbSelector targetKb={targetKb} onChange={setTargetKb} />
+            </div>
+          )}
 
         {/* Primary Action Button */}
         <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
@@ -1684,9 +1711,6 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           </div>
         )}
       </div>
-
-      {/* Tool Bottom Ad Banner (web only) */}
-      {!isNative && <AdSlot variant="bottom" className="mt-10" />}
     </main>
   );
 };

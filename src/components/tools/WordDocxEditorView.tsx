@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileText, FileUp, Plus, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadBytes } from '../../utils/pdfWorker';
+import { applyTargetKbToPdf } from '../../utils/pdfTools';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
 import {
   exportEditableWordToDocxBlob,
@@ -30,6 +31,7 @@ const DEFAULT_DOC: EditableWordDoc = {
 export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }) => {
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
   const [docData, setDocData] = useState<EditableWordDoc>(DEFAULT_DOC);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [pdfOutput, setPdfOutput] = useState<Awaited<ReturnType<typeof renderWordDocToPdf>> | null>(
@@ -102,8 +104,9 @@ export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
+    const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
     const cleanName = (docData.title || 'document').replace(/[^a-z0-9-_]+/gi, '-').slice(0, 40);
-    await downloadBytes(pdfOutput.pdfBytes, `${cleanName}.pdf`, 'application/pdf');
+    await downloadBytes(finalPdf, `${cleanName}.pdf`, 'application/pdf');
     hapticNotify('success');
   };
 
@@ -235,6 +238,8 @@ export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }
             title="Live Document Print Preview"
             previewUrls={pdfOutput?.previewDataUrls || []}
             busy={busy}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
             onDownloadPdf={handleDownloadPdf}
             pdfLabel="Export .PDF"
           />

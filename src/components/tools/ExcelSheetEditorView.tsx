@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Download, FileSpreadsheet, FileUp, Plus } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadBytes } from '../../utils/pdfWorker';
+import { applyTargetKbToPdf } from '../../utils/pdfTools';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
 import {
   colIndexToLetter,
@@ -41,6 +42,7 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
   const [sheets, setSheets] = useState<SpreadsheetSheet[]>(STARTER_SHEETS);
   const [activeIdx, setActiveIdx] = useState(0);
   const [focusedCell, setFocusedCell] = useState<{ r: number; c: number } | null>({ r: 1, c: 3 });
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [pdfOutput, setPdfOutput] = useState<
@@ -148,7 +150,8 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(pdfOutput.pdfBytes, `${activeSheet.name || 'sheet'}.pdf`, 'application/pdf');
+    const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
+    await downloadBytes(finalPdf, `${activeSheet.name || 'sheet'}.pdf`, 'application/pdf');
     hapticNotify('success');
   };
 
@@ -332,6 +335,8 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
             title="Print-Ready Landscape Sheet Preview"
             previewUrls={pdfOutput?.previewDataUrls || []}
             busy={busy}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
             onDownloadPdf={handleDownloadPdf}
             pdfLabel="Export .PDF"
           />

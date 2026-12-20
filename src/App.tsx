@@ -169,7 +169,6 @@ import {
 import { useAuth } from './contexts/AuthContext';
 import { ADMIN_OWNER_EMAIL, auth } from './lib/firebase';
 import { ToolIcon } from './components/ToolIcon';
-import { AdSlot } from './components/AdSlot';
 import { getToolById } from './data/tools';
 import { createSamplePdf } from './utils/pdfWorker';
 import { confirmLargeFileOnMobile } from './utils/pdfCanvasCore';
@@ -1045,8 +1044,6 @@ export function App() {
                     <ShieldCheck className="h-4 w-4" />
                     <span>100% Client-Side • Zero Uploads</span>
                   </div>
-
-                  {!isNative && <AdSlot variant="bottom" className="mt-10" />}
                 </main>
               );
             })()}
@@ -1059,6 +1056,7 @@ export function App() {
                 setRoute({ view: 'home' });
               }}
               onOpenAdmin={openAdminIfOwner}
+              onSelectTool={handleSelectTool}
             />
           )}
 

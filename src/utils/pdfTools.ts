@@ -663,6 +663,7 @@ export type CompressLevel =
   | 'maximum'
   | 'under-100kb'
   | 'under-200kb'
+  | 'under-250kb'
   | 'under-500kb'
   | 'custom-kb';
 
@@ -703,6 +704,7 @@ export async function compressPdf(
   const targetKbMap: Partial<Record<CompressLevel, number>> = {
     'under-100kb': 96,
     'under-200kb': 194,
+    'under-250kb': 244,
     'under-500kb': 490,
     'custom-kb': Math.max(25, Math.round(customTargetKb)),
   };
@@ -718,7 +720,7 @@ export async function compressPdf(
       const page = await pdf.getPage(p);
       const vp = page.getViewport({ scale: 1 });
       const canvas = document.createElement('canvas');
-      await renderPdfPageToCanvas(page, canvas, scale);
+      await renderPdfPageToCanvas(page, canvas, scale, 0, 1);
       rendered.push({ canvas, widthPts: vp.width, heightPts: vp.height });
     }
     try {
@@ -729,8 +731,8 @@ export async function compressPdf(
     }
   }
 
-  // First try lossless structure optimization in case PDF is already compact
-  const targetBytes = targetKb * 1024;
+  // Leave a tiny metadata safety headroom so compressed PDF stays cleanly <= user's selected KB
+  const targetBytes = Math.max(18 * 1024, Math.floor((targetKb - Math.min(4, targetKb * 0.02)) * 1024));
   try {
     const doc = await PDFDocument.load(bytes, { ignoreEncryption: true });
     const lossless = await doc.save({ useObjectStreams: true, addDefaultPage: false });
@@ -741,13 +743,13 @@ export async function compressPdf(
     // continue with raster re-compression
   }
 
-  // Target-KB compression: iterate scale tiers + binary-search JPEG quality
+  // Iterative adaptive compression: step down DPI scale tiers & binary search JPEG quality cleanly
   const scaleTiers =
     targetKb <= 120
-      ? [1.05, 0.78, 0.56]
-      : targetKb <= 250
-        ? [1.3, 0.95, 0.72]
-        : [1.55, 1.15, 0.85];
+      ? [1.15, 0.82, 0.56, 0.38, 0.28]
+      : targetKb <= 260
+        ? [1.45, 1.05, 0.74, 0.5, 0.34]
+        : [1.75, 1.25, 0.88, 0.58];
 
   let smallestOverall: Uint8Array | null = null;
 
@@ -757,16 +759,16 @@ export async function compressPdf(
       const page = await pdf.getPage(p);
       const vp = page.getViewport({ scale: 1 });
       const canvas = document.createElement('canvas');
-      await renderPdfPageToCanvas(page, canvas, scale);
+      await renderPdfPageToCanvas(page, canvas, scale, 0, 1);
       rendered.push({ canvas, widthPts: vp.width, heightPts: vp.height });
     }
 
-    let low = 0.16;
-    let high = 0.86;
+    let low = 0.08;
+    let high = 0.9;
     let bestFittingAtScale: Uint8Array | null = null;
 
     try {
-      for (let iter = 0; iter < 5; iter++) {
+      for (let iter = 0; iter < 6; iter++) {
         const mid = (low + high) / 2;
         const candidate = await encodePdfFromRenderedPages(rendered, mid);
         if (!smallestOverall || candidate.length < smallestOverall.length) {
@@ -781,6 +783,7 @@ export async function compressPdf(
       }
 
       if (bestFittingAtScale) {
+        await pdf.cleanup?.();
         return bestFittingAtScale;
       }
     } finally {
@@ -790,6 +793,19 @@ export async function compressPdf(
 
   await pdf.cleanup?.();
   return smallestOverall ?? bytes;
+}
+
+export async function applyTargetKbToPdf(
+  pdfBytes: Uint8Array,
+  targetKb: number | null
+): Promise<Uint8Array> {
+  if (!targetKb || !Number.isFinite(targetKb) || targetKb <= 0) {
+    return pdfBytes;
+  }
+  if (pdfBytes.length <= targetKb * 1024) {
+    return pdfBytes;
+  }
+  return await compressPdf(pdfBytes, 'custom-kb', targetKb);
 }
 
 /* -------------------------------------------------------------------------- */

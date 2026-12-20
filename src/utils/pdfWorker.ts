@@ -21,12 +21,16 @@ export async function renderPdfPageToCanvas(
   page: pdfjsLib.PDFPageProxy,
   canvas: HTMLCanvasElement,
   scale: number,
-  extraRotation = 0
+  extraRotation = 0,
+  renderDpr?: number
 ): Promise<pdfjsLib.PageViewport> {
   const baseRotation = page.rotate || 0;
   const totalRotation = (baseRotation + extraRotation) % 360;
   const viewport = page.getViewport({ scale, rotation: totalRotation });
-  const dpr = Math.max(2.5, Math.min(window.devicePixelRatio || 1, 3));
+  const dpr =
+    typeof renderDpr === 'number' && renderDpr > 0
+      ? renderDpr
+      : Math.max(2.5, Math.min(window.devicePixelRatio || 1, 3));
 
   canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
   canvas.height = Math.max(1, Math.floor(viewport.height * dpr));

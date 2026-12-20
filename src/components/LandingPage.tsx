@@ -19,7 +19,6 @@ import {
 import { FEATURED_UTILITY_IDS, TOOL_CATEGORIES, TOOLS, getToolById } from '../data/tools';
 import type { ToolCategory, ToolDefinition, ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
-import { AdSlot } from './AdSlot';
 import { SeoSections } from './SeoSections';
 import { RecentFilesPanel } from './RecentFilesPanel';
 import { APP_DOWNLOADS, getDownloadAnchorProps, type DownloadPlatformId } from '../config/downloads';
@@ -187,13 +186,6 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   return (
     <main className={isNative ? 'pb-24' : ''}>
-      {/* Non-intrusive Header Ad Banner (Web only) */}
-      {!isNative && (
-        <div className="bg-white pt-4 dark:bg-[#0F172A]">
-          <AdSlot variant="header" />
-        </div>
-      )}
-
       {/* Hero Section */}
       {showHero && (
       <section className="relative overflow-hidden bg-white pb-8 pt-10 transition-colors dark:bg-[#0F172A]">
@@ -820,15 +812,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
       )}
 
-      {/* SEO Sections & Bottom Ad Slot (Web only) */}
-      {!isNative && (
-        <>
-          <SeoSections />
-          <div className="pb-12">
-            <AdSlot variant="bottom" />
-          </div>
-        </>
-      )}
+      {/* SEO Sections (Web only) */}
+      {!isNative && <SeoSections />}
     </main>
   );
 };

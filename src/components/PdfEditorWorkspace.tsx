@@ -47,12 +47,15 @@ import { Gear95Mark } from './BrandLogo';
 import { SignatureModal } from './SignatureModal';
 import { PhotoReplaceModal } from './PhotoReplaceModal';
 import { StampGeneratorModal } from './StampGeneratorModal';
+import { TargetKbSelector } from './TargetKbSelector';
 import { cleanScanCanvas, type ScanCleanMode } from '../utils/indianPdfTools';
 import {
   downloadBytes,
+  formatFileSize,
   loadPdfJsDocument,
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
+import { applyTargetKbToPdf } from '../utils/pdfTools';
 import { isNativeApp } from '../utils/nativeFile';
 import { releaseCanvasMemory } from '../utils/pdfCanvasCore';
 import { reportSystemError } from '../utils/systemErrorTracker';
@@ -1180,7 +1183,9 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   } | null>(null);
 
   const [exporting, setExporting] = useState(false);
-  const [downloadToast, setDownloadToast] = useState(false);
+  const [showExportModal, setShowExportModal] = useState(false);
+  const [exportTargetKb, setExportTargetKb] = useState<number | null>(null);
+  const [downloadToast, setDownloadToast] = useState<string | null>(null);
 
   // Undo/Redo Snapshot History
   const [history, setHistory] = useState<EditorSnapshot[]>([DEFAULT_SNAPSHOT]);
@@ -1505,18 +1510,22 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     }
   };
 
-  const handleDownloadPdf = async () => {
+  const executeDownloadPdf = async (selectedTargetKb: number | null) => {
     if (!(await consumeTrialOrRequirePro())) return;
     setExporting(true);
     try {
-      const outBytes = await exportEditedPdf(pdfBytes, snapshot);
+      const rawOutBytes = await exportEditedPdf(pdfBytes, snapshot);
+      const outBytes = await applyTargetKbToPdf(rawOutBytes, selectedTargetKb);
       const outName = fileName.toLowerCase().endsWith('.pdf')
         ? fileName.replace(/\.pdf$/i, '-gear95-edited.pdf')
         : `${fileName}-gear95-edited.pdf`;
       await downloadBytes(outBytes, outName);
+      setShowExportModal(false);
       if (!isNativeApp()) {
-        setDownloadToast(true);
-        setTimeout(() => setDownloadToast(false), 3200);
+        setDownloadToast(
+          `PDF exported cleanly (${formatFileSize(outBytes.length)}, zero watermarks)!`
+        );
+        setTimeout(() => setDownloadToast(null), 3500);
       }
     } catch (err) {
       console.error('Export failed:', err);
@@ -1708,7 +1717,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
           <button
             type="button"
-            onClick={handleDownloadPdf}
+            onClick={() => setShowExportModal(true)}
             disabled={exporting || loadingDoc}
             className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-50 sm:px-4 sm:py-2 sm:text-sm"
           >
@@ -2956,10 +2965,78 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         />
       )}
 
+      {showExportModal && (
+        <div
+          className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-sm"
+          onClick={() => {
+            if (!exporting) setShowExportModal(false);
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+                  Export &amp; Download PDF
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  File: <span className="font-semibold text-slate-700 dark:text-slate-200">{fileName}</span>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => setShowExportModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <CleanCloseIcon className="h-4 w-4" />
+              </button>
+            </div>
+
+            <TargetKbSelector
+              targetKb={exportTargetKb}
+              onChange={setExportTargetKb}
+              label="Target File Size (KB) Before Download"
+            />
+
+            <div className="mt-5 flex items-center gap-2.5">
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => setShowExportModal(false)}
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={exporting}
+                onClick={() => void executeDownloadPdf(exportTargetKb)}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white shadow-md hover:bg-[#1D4ED8] disabled:opacity-60"
+              >
+                {exporting ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>{exportTargetKb ? 'Optimizing KB...' : 'Exporting PDF...'}</span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="h-4 w-4" />
+                    <span>Download PDF</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {downloadToast && (
         <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-xl">
           <Check className="h-4 w-4" />
-          <span>PDF exported cleanly with zero watermarks!</span>
+          <span>{downloadToast}</span>
         </div>
       )}
     </div>

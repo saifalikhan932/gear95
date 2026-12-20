@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { isNativeApp } from '../../utils/nativeFile';
 import { hapticTap } from '../../utils/haptics';
+import { TargetKbSelector } from '../TargetKbSelector';
 
 interface ToolPageShellProps {
   title: string;
@@ -80,6 +81,8 @@ interface DocPreviewCardProps {
   onShareWhatsApp?: () => void;
   pdfLabel?: string;
   jpgLabel?: string;
+  targetKb?: number | null;
+  onTargetKbChange?: (kb: number | null) => void;
 }
 
 export const DocPreviewCard: React.FC<DocPreviewCardProps> = ({
@@ -93,6 +96,8 @@ export const DocPreviewCard: React.FC<DocPreviewCardProps> = ({
   onShareWhatsApp,
   pdfLabel = 'Download Print PDF',
   jpgLabel = 'Download JPG Image',
+  targetKb,
+  onTargetKbChange,
 }) => {
   const [pageIdx, setPageIdx] = React.useState(0);
   React.useEffect(() => {
@@ -161,6 +166,16 @@ export const DocPreviewCard: React.FC<DocPreviewCardProps> = ({
           <p className="max-w-xs text-center text-xs font-semibold text-slate-500">{emptyText}</p>
         )}
       </div>
+
+      {onTargetKbChange && (
+        <div className="mt-4">
+          <TargetKbSelector
+            compact
+            targetKb={targetKb ?? null}
+            onChange={onTargetKbChange}
+          />
+        </div>
+      )}
 
       {(onDownloadPdf || onDownloadJpg || onShareWhatsApp) && (
         <div className="mt-4 flex flex-wrap gap-2.5">

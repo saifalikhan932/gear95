@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Download, FileUp, Plus, Presentation, Trash2 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadBytes } from '../../utils/pdfWorker';
+import { applyTargetKbToPdf } from '../../utils/pdfTools';
 import { hapticNotify, hapticTap } from '../../utils/haptics';
 import {
   exportSlidesToPptxBlob,
@@ -42,6 +43,7 @@ export const PptxSlideEditorView: React.FC<PptxSlideEditorViewProps> = ({ onBack
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
   const [slides, setSlides] = useState<EditablePptSlide[]>(STARTER_SLIDES);
   const [selectedIdx, setSelectedIdx] = useState(0);
+  const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [pdfOutput, setPdfOutput] = useState<
@@ -131,7 +133,8 @@ export const PptxSlideEditorView: React.FC<PptxSlideEditorViewProps> = ({ onBack
     if (!requireAuthForAction()) return;
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
-    await downloadBytes(pdfOutput.pdfBytes, 'Gear95-Presentation-Slides.pdf', 'application/pdf');
+    const finalPdf = await applyTargetKbToPdf(pdfOutput.pdfBytes, targetKb);
+    await downloadBytes(finalPdf, 'Gear95-Presentation-Slides.pdf', 'application/pdf');
     hapticNotify('success');
   };
 
@@ -304,6 +307,8 @@ export const PptxSlideEditorView: React.FC<PptxSlideEditorViewProps> = ({ onBack
             title="Live 16:9 Slide Deck Preview"
             previewUrls={pdfOutput?.previewDataUrls || []}
             busy={busy}
+            targetKb={targetKb}
+            onTargetKbChange={setTargetKb}
             onDownloadPdf={handleDownloadPdf}
             pdfLabel="Export Slides .PDF"
           />
