@@ -2,6 +2,7 @@ export type SubscriptionPlanId = 'monthly_19' | 'yearly_149';
 
 export interface GlobalAnnouncementConfig {
   enabled: boolean;
+  visible?: boolean;
   badge: string;
   text: string;
   color: 'blue' | 'emerald' | 'amber' | 'rose';

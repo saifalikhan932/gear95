@@ -1,0 +1,65 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == 'computersaif932@gmail.com';
+    }
+
+    // Global Site Config & Live Announcement Banner
+    match /config/{docId} {
+      allow read: if true;
+      allow write: if isOwner();
+    }
+
+    // User Profiles & Subscription State
+    match /users/{userId} {
+      allow read: if isOwner() || (
+        isSignedIn() && (
+          request.auth.uid == userId ||
+          resource.data.referredBy == request.auth.uid
+        )
+      );
+      allow create, update: if isOwner() || (isSignedIn() && request.auth.uid == userId);
+      allow delete: if isOwner();
+    }
+
+    // Razorpay & Payment Records
+    match /payments/{paymentId} {
+      allow read: if isOwner() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isOwner() || (isSignedIn() && request.resource.data.uid == request.auth.uid);
+      allow update, delete: if isOwner();
+    }
+
+    // Referral Tracking
+    match /referrals/{referralId} {
+      allow read: if isOwner() || (
+        isSignedIn() && (
+          request.auth.uid == referralId ||
+          resource.data.referrerUid == request.auth.uid ||
+          resource.data.referredUid == request.auth.uid
+        )
+      );
+      allow create: if isOwner() || (isSignedIn() && request.auth.uid == referralId);
+      allow update, delete: if isOwner();
+    }
+
+    // Automated System & Tool Crash Reports
+    match /system_alerts/{alertId} {
+      allow create: if request.resource.data.toolName is string
+        && request.resource.data.errorMessage is string;
+      allow read, update, delete: if isOwner();
+    }
+
+    // Device Fingerprint Backup Records
+    match /device_trials/{deviceHash} {
+      allow read, write: if isSignedIn() || isOwner();
+    }
+  }
+}

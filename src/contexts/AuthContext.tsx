@@ -27,6 +27,7 @@ import {
   collection,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   limit,
   orderBy,
@@ -64,31 +65,69 @@ import type {
 } from '../types/saas';
 
 const DEMO_SITE_CONFIG_KEY = 'gear95-demo-site-config-v1';
+const SITE_CONFIG_CHANNEL = 'gear95-site-config';
 const DEFAULT_SITE_ANNOUNCEMENT: GlobalAnnouncementConfig = {
   enabled: false,
+  visible: false,
   badge: 'NEW',
   text: '',
   color: 'blue',
   updatedAt: 0,
 };
 
+function normalizeSiteAnnouncement(raw: Record<string, unknown> | undefined): GlobalAnnouncementConfig {
+  if (!raw) return DEFAULT_SITE_ANNOUNCEMENT;
+  const nested =
+    raw.announcement && typeof raw.announcement === 'object'
+      ? (raw.announcement as Record<string, unknown>)
+      : null;
+  const isVisible = Boolean(
+    nested?.visible ?? nested?.enabled ?? raw.visible ?? raw.enabled ?? false
+  );
+  const badgeRaw = nested?.badge ?? raw.badge;
+  const textRaw = nested?.text ?? nested?.message ?? raw.text ?? raw.message;
+  const colorRaw = nested?.color ?? raw.color;
+  const updatedRaw = nested?.updatedAt ?? raw.updatedAt;
+
+  return {
+    enabled: isVisible,
+    visible: isVisible,
+    badge: typeof badgeRaw === 'string' ? badgeRaw : 'UPDATE',
+    text: typeof textRaw === 'string' ? textRaw : '',
+    color:
+      colorRaw === 'emerald' || colorRaw === 'amber' || colorRaw === 'rose'
+        ? colorRaw
+        : 'blue',
+    updatedAt: Number(updatedRaw || 0),
+  };
+}
+
 function readDemoSiteConfig(): GlobalAnnouncementConfig {
   try {
     const raw = localStorage.getItem(DEMO_SITE_CONFIG_KEY);
     if (!raw) return DEFAULT_SITE_ANNOUNCEMENT;
-    return { ...DEFAULT_SITE_ANNOUNCEMENT, ...(JSON.parse(raw) as Partial<GlobalAnnouncementConfig>) };
+    return normalizeSiteAnnouncement(JSON.parse(raw) as Record<string, unknown>);
   } catch {
     return DEFAULT_SITE_ANNOUNCEMENT;
   }
 }
 
-function writeDemoSiteConfig(cfg: GlobalAnnouncementConfig) {
+function writeDemoSiteConfig(cfg: GlobalAnnouncementConfig, broadcast = true) {
   try {
     localStorage.setItem(DEMO_SITE_CONFIG_KEY, JSON.stringify(cfg));
   } catch {
     // ignore
   }
   window.dispatchEvent(new Event('gear95-site-config-sync'));
+  if (broadcast && typeof BroadcastChannel !== 'undefined') {
+    try {
+      const bc = new BroadcastChannel(SITE_CONFIG_CHANNEL);
+      bc.postMessage(cfg);
+      bc.close();
+    } catch {
+      // ignore
+    }
+  }
 }
 
 const NATIVE_AUTH_URL = 'https://gear95.vercel.app/?native_auth=1';
@@ -97,7 +136,6 @@ const LAST_OAUTH_CALLBACK_KEY = 'gear95-last-oauth-callback-v1';
 const LOCAL_SESSION_KEY = 'gear95-device-session-id-v1';
 const CACHED_AUTH_KEY = 'gear95-cached-auth-v1';
 const PROFILE_CACHE_TTL_MS = 10 * 60 * 1000; // 10-minute TTL to cut Firestore reads by ~90%
-const SITE_CONFIG_SYNC_KEY = 'gear95-site-config-fetched-v1';
 const LAST_REF_SYNC_PREFIX = 'gear95-last-ref-sync-v1:';
 const PENDING_TRIAL_SYNC_KEY = 'gear95-pending-trial-sync-v1';
 const LEGACY_GUEST_TRIALS_KEY = 'gear95_guest_trials_used';
@@ -465,53 +503,62 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Cached Live Global Announcement Banner (10-min TTL on config/site to save Firestore reads)
+  // Global Announcement Banner: bypasses 10-min cache on hard refresh, reload, or immediate publish
   useEffect(() => {
     const syncLocal = () => setSiteAnnouncement(readDemoSiteConfig());
     syncLocal();
     window.addEventListener('gear95-site-config-sync', syncLocal);
+    window.addEventListener('storage', syncLocal);
 
-    if (isFirebaseConfigured && db && isDeviceOnline()) {
-      let lastFetched = 0;
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
       try {
-        lastFetched = Number(localStorage.getItem(SITE_CONFIG_SYNC_KEY) || 0);
+        bc = new BroadcastChannel(SITE_CONFIG_CHANNEL);
+        bc.onmessage = (ev) => {
+          if (ev.data && typeof ev.data === 'object') {
+            setSiteAnnouncement(normalizeSiteAnnouncement(ev.data as Record<string, unknown>));
+          }
+        };
       } catch {
-        lastFetched = 0;
-      }
-      if (Date.now() - lastFetched >= PROFILE_CACHE_TTL_MS) {
-        void getDoc(doc(db, 'config', 'site'))
-          .then((snap) => {
-            try {
-              localStorage.setItem(SITE_CONFIG_SYNC_KEY, String(Date.now()));
-            } catch {
-              // ignore
-            }
-            if (!snap.exists()) {
-              setSiteAnnouncement(DEFAULT_SITE_ANNOUNCEMENT);
-              writeDemoSiteConfig(DEFAULT_SITE_ANNOUNCEMENT);
-              return;
-            }
-            const d = snap.data();
-            const rawAnn =
-              (d.announcement as Partial<GlobalAnnouncementConfig> | undefined) || d;
-            const cfg: GlobalAnnouncementConfig = {
-              enabled: Boolean(rawAnn.enabled),
-              badge: typeof rawAnn.badge === 'string' ? rawAnn.badge : 'UPDATE',
-              text: typeof rawAnn.text === 'string' ? rawAnn.text : '',
-              color:
-                rawAnn.color === 'emerald' || rawAnn.color === 'amber' || rawAnn.color === 'rose'
-                  ? rawAnn.color
-                  : 'blue',
-              updatedAt: Number(rawAnn.updatedAt || 0),
-            };
-            setSiteAnnouncement(cfg);
-            writeDemoSiteConfig(cfg);
-          })
-          .catch(() => undefined);
+        bc = null;
       }
     }
 
-    return () => window.removeEventListener('gear95-site-config-sync', syncLocal);
+    const fetchLatestSiteBanner = async () => {
+      if (!isFirebaseConfigured || !db || !isDeviceOnline()) return;
+      try {
+        const siteRef = doc(db, 'config', 'site');
+        const snap = await getDocFromServer(siteRef).catch(() => getDoc(siteRef));
+        if (!snap.exists()) {
+          setSiteAnnouncement(DEFAULT_SITE_ANNOUNCEMENT);
+          writeDemoSiteConfig(DEFAULT_SITE_ANNOUNCEMENT, false);
+          return;
+        }
+        const cfg = normalizeSiteAnnouncement(snap.data() as Record<string, unknown>);
+        setSiteAnnouncement(cfg);
+        writeDemoSiteConfig(cfg, false);
+      } catch {
+        // ignore if config/site doesn't exist yet or offline
+      }
+    };
+
+    void fetchLatestSiteBanner();
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchLatestSiteBanner();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    return () => {
+      window.removeEventListener('gear95-site-config-sync', syncLocal);
+      window.removeEventListener('storage', syncLocal);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      bc?.close();
+    };
   }, []);
 
   const openAuthModal = useCallback((promptUpgradeAfter = false) => {
@@ -1908,18 +1955,26 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const updateSiteAnnouncement = async (
     cfg: Omit<GlobalAnnouncementConfig, 'updatedAt'>
   ) => {
+    const isVisible = Boolean(cfg.visible ?? cfg.enabled);
     const payload: GlobalAnnouncementConfig = {
       ...cfg,
+      enabled: isVisible,
+      visible: isVisible,
       updatedAt: Date.now(),
     };
     setSiteAnnouncement(payload);
-    writeDemoSiteConfig(payload);
+    writeDemoSiteConfig(payload, true);
     if (isFirebaseConfigured && db) {
       await setDoc(
         doc(db, 'config', 'site'),
         {
           announcement: payload,
-          ...payload,
+          enabled: isVisible,
+          visible: isVisible,
+          badge: payload.badge,
+          text: payload.text,
+          color: payload.color,
+          updatedAt: payload.updatedAt,
         },
         { merge: true }
       );

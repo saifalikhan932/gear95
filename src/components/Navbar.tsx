@@ -124,7 +124,7 @@ export const Navbar: React.FC<NavbarProps> = ({
       )}
       <header
         ref={navRef}
-        className={`sticky top-0 border-b border-slate-200/80 bg-white/95 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-[#0F172A]/95 ${
+        className={`sticky top-0 relative border-b border-slate-200/80 bg-white/95 backdrop-blur-md transition-colors dark:border-slate-800 dark:bg-[#0F172A]/95 ${
           openMenu || mobileOpen ? 'z-[60]' : 'z-40'
         }`}
       >
@@ -296,7 +296,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* All Tools Mega Dropdown */}
-          <div className="relative">
+          <div>
             <button
               type="button"
               onClick={() => setOpenMenu(openMenu === 'all' ? null : 'all')}
@@ -312,7 +312,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               />
             </button>
             {openMenu === 'all' && (
-              <div className="fixed inset-x-4 top-[68px] z-[70] mx-auto max-h-[82vh] max-w-7xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+              <div className="absolute inset-x-4 top-full z-[70] mx-auto mt-2 max-h-[80vh] max-w-7xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
                 <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <button

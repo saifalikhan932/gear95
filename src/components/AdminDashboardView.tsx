@@ -123,9 +123,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     siteAnnouncement.color || 'blue'
   );
   const [bannerSavedMsg, setBannerSavedMsg] = useState('');
+  const [bannerErrorMsg, setBannerErrorMsg] = useState('');
 
   useEffect(() => {
-    setBannerEnabled(siteAnnouncement.enabled);
+    setBannerEnabled(Boolean(siteAnnouncement.visible ?? siteAnnouncement.enabled));
     setBannerBadge(siteAnnouncement.badge || 'LIVE UPDATE');
     setBannerText(siteAnnouncement.text || '');
     setBannerColor(siteAnnouncement.color || 'blue');
@@ -438,15 +439,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     e.preventDefault();
     setExportBusy('banner');
     setBannerSavedMsg('');
+    setBannerErrorMsg('');
     try {
       await updateSiteAnnouncement({
         enabled: bannerEnabled,
+        visible: bannerEnabled,
         badge: bannerBadge.trim() || 'UPDATE',
         text: bannerText.trim(),
         color: bannerColor,
       });
-      setBannerSavedMsg('Global announcement updated live for all users.');
+      setBannerSavedMsg('Global announcement published immediately to config/site.');
       setTimeout(() => setBannerSavedMsg(''), 3500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to save config/site banner.';
+      setBannerErrorMsg(
+        msg.toLowerCase().includes('permission')
+          ? `Firestore permission denied updating config/site. Deploy firestore.rules allowing owner (${ADMIN_OWNER_EMAIL}) write access.`
+          : msg
+      );
     } finally {
       setExportBusy(null);
     }
@@ -725,7 +735,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       Live Global Announcement Banner (Website + All Native Apps)
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Stored in Firestore <code className="rounded bg-slate-100 px-1">config/site</code> (cached 10 mins per client to minimize Firestore reads).
+                      Stored in Firestore <code className="rounded bg-slate-100 px-1">config/site</code> (<code className="rounded bg-slate-100 px-1">visible: true</code>) — refreshes immediately on publish and hard refresh.
                     </p>
                   </div>
                 </div>
@@ -793,6 +803,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 <div className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700">
                   <CheckCircle2 className="h-4 w-4" />
                   <span>{bannerSavedMsg}</span>
+                </div>
+              )}
+              {bannerErrorMsg && (
+                <div className="mt-2.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700">
+                  {bannerErrorMsg}
                 </div>
               )}
             </form>

@@ -729,26 +729,31 @@ export function App() {
         </GlobalErrorBoundary>
       ) : (
         <div className="flex min-h-screen flex-col bg-white text-slate-900 transition-colors dark:bg-[#0F172A] dark:text-slate-100">
-          {siteAnnouncement.enabled && siteAnnouncement.text.trim() && (
-            <div
-              className={`px-4 py-2 text-center text-xs font-semibold text-white ${
-                siteAnnouncement.color === 'emerald'
-                  ? 'bg-emerald-600'
-                  : siteAnnouncement.color === 'amber'
-                    ? 'bg-amber-600'
-                    : siteAnnouncement.color === 'rose'
-                      ? 'bg-rose-600'
-                      : 'bg-[#2563EB]'
-              }`}
-            >
-              {siteAnnouncement.badge && (
-                <span className="mr-2 rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
-                  {siteAnnouncement.badge}
-                </span>
-              )}
-              <span>{siteAnnouncement.text}</span>
-            </div>
-          )}
+          {Boolean(siteAnnouncement.visible ?? siteAnnouncement.enabled) &&
+            siteAnnouncement.text.trim().length > 0 && (
+              <div
+                role="region"
+                aria-label="Global Announcement"
+                className={`relative z-50 w-full px-4 py-2 text-center text-xs font-semibold text-white shadow-xs ${
+                  siteAnnouncement.color === 'emerald'
+                    ? 'bg-emerald-600'
+                    : siteAnnouncement.color === 'amber'
+                      ? 'bg-amber-600'
+                      : siteAnnouncement.color === 'rose'
+                        ? 'bg-rose-600'
+                        : 'bg-[#2563EB]'
+                }`}
+              >
+                <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-2">
+                  {siteAnnouncement.badge && (
+                    <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+                      {siteAnnouncement.badge}
+                    </span>
+                  )}
+                  <span className="leading-snug">{siteAnnouncement.text}</span>
+                </div>
+              </div>
+            )}
 
           <Navbar
             darkMode={darkMode}
