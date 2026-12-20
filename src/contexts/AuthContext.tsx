@@ -437,6 +437,7 @@ interface AuthContextValue {
   ) => Promise<void>;
   siteAnnouncement: GlobalAnnouncementConfig;
   updateSiteAnnouncement: (cfg: Omit<GlobalAnnouncementConfig, 'updatedAt'>) => Promise<void>;
+  deleteSiteAnnouncement: () => Promise<void>;
   // Paginated Admin methods (Million-User Scale)
   fetchAdminUsersPage: (
     cursor?: QueryDocumentSnapshot | null,
@@ -524,8 +525,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
-    const fetchLatestSiteBanner = async () => {
+    let lastBannerSyncAt = 0;
+    const fetchLatestSiteBanner = async (force = false) => {
       if (!isFirebaseConfigured || !db || !isDeviceOnline()) return;
+      const now = Date.now();
+      if (!force && now - lastBannerSyncAt < 30_000) return;
+      lastBannerSyncAt = now;
       try {
         const siteRef = doc(db, 'config', 'site');
         const snap = await getDocFromServer(siteRef).catch(() => getDoc(siteRef));
@@ -542,11 +547,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     };
 
-    void fetchLatestSiteBanner();
+    void fetchLatestSiteBanner(true);
 
     const onFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
-        void fetchLatestSiteBanner();
+        void fetchLatestSiteBanner(false);
       }
     };
     window.addEventListener('focus', onFocusOrVisible);
@@ -1981,6 +1986,30 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const deleteSiteAnnouncement = async () => {
+    const cleared: GlobalAnnouncementConfig = {
+      enabled: false,
+      visible: false,
+      badge: '',
+      text: '',
+      color: 'blue',
+      updatedAt: Date.now(),
+    };
+    setSiteAnnouncement(cleared);
+    writeDemoSiteConfig(cleared, true);
+    if (isFirebaseConfigured && db) {
+      await setDoc(doc(db, 'config', 'site'), {
+        announcement: null,
+        enabled: false,
+        visible: false,
+        badge: '',
+        text: '',
+        color: 'blue',
+        updatedAt: cleared.updatedAt,
+      });
+    }
+  };
+
   const adminRevokePro = async (uid: string) => {
     if (isFirebaseConfigured && db) {
       await updateDoc(doc(db, 'users', uid), { subscriptionExpiry: null });
@@ -2038,6 +2067,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         activateProSubscription,
         siteAnnouncement,
         updateSiteAnnouncement,
+        deleteSiteAnnouncement,
         fetchAdminUsersPage,
         subscribeAdminPaymentsAndAlerts,
         adminResolveAlert,

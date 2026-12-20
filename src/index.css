@@ -11,11 +11,19 @@
   html {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: contain;
   }
 
   body {
-    @apply bg-white text-slate-900 antialiased transition-colors duration-200 dark:bg-[#0F172A] dark:text-slate-100;
+    @apply bg-white text-slate-900 antialiased dark:bg-[#0F172A] dark:text-slate-100;
+    touch-action: manipulation;
   }
+}
+
+.gpu-card {
+  transform: translateZ(0);
+  will-change: transform;
 }
 
 /* Custom sleek scrollbars */

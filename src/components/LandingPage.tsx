@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   FileUp,
   Search,
@@ -15,17 +15,24 @@ import {
   Star,
   Gift,
   Share2,
+  FileText,
+  FolderOpen,
 } from 'lucide-react';
 import { FEATURED_UTILITY_IDS, TOOL_CATEGORIES, TOOLS, getToolById } from '../data/tools';
 import type { ToolCategory, ToolDefinition, ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { SeoSections } from './SeoSections';
-import { RecentFilesPanel } from './RecentFilesPanel';
 import { APP_DOWNLOADS, getDownloadAnchorProps, type DownloadPlatformId } from '../config/downloads';
 import { useAuth } from '../contexts/AuthContext';
 import { getFavoriteToolIds, toggleFavoriteToolId } from '../utils/favorites';
 import { hapticTap } from '../utils/haptics';
 import { confirmLargeFileOnMobile } from '../utils/pdfCanvasCore';
+import {
+  formatRelativeDate,
+  getRecentFiles,
+  readRecentFileBytes,
+} from '../utils/recentFiles';
+import { formatFileSize } from '../utils/pdfWorker';
 
 interface LandingPageProps {
   onOpenPdfInEditor: (file: File) => void;
@@ -36,7 +43,137 @@ interface LandingPageProps {
   isNative?: boolean;
   mobileTab?: 'home' | 'tools';
   onGoToToolsTab?: () => void;
+  onGoToFilesTab?: () => void;
 }
+
+interface PdfGearThemeStyle {
+  iconBoxClass: string;
+  pastelCardClass: string;
+  badgeClass: string;
+}
+
+function getPdfGearTheme(tool: ToolDefinition): PdfGearThemeStyle {
+  if (
+    tool.id === 'photo-bg-remover' ||
+    tool.id === 'jpg-to-pdf' ||
+    tool.id === 'png-to-pdf' ||
+    tool.id === 'pdf-to-jpg' ||
+    tool.id === 'pdf-to-png' ||
+    tool.id === 'clean-scan' ||
+    tool.id === 'passport-photo-sheet' ||
+    tool.id === 'exam-dop-photo' ||
+    tool.id === 'exam-resizer' ||
+    tool.id === 'bulk-photo-grid-a4'
+  ) {
+    return {
+      iconBoxClass: 'bg-gradient-to-br from-purple-500 to-violet-600 text-white shadow-xs',
+      pastelCardClass: 'border-purple-200/80 bg-gradient-to-br from-white to-purple-50/45',
+      badgeClass: 'bg-purple-100/90 text-purple-700',
+    };
+  }
+
+  if (
+    tool.id === 'edit-pdf' ||
+    tool.id === 'sign-pdf' ||
+    tool.id === 'annotate-pdf' ||
+    tool.id === 'watermark-pdf' ||
+    tool.id === 'page-numbers' ||
+    tool.id === 'crop-pdf' ||
+    tool.id === 'delete-pages' ||
+    tool.id === 'extract-pages' ||
+    tool.id === 'redact-pdf' ||
+    tool.id === 'scan-pdf'
+  ) {
+    return {
+      iconBoxClass: 'bg-gradient-to-br from-rose-500 to-red-500 text-white shadow-xs',
+      pastelCardClass: 'border-rose-200/80 bg-gradient-to-br from-white to-rose-50/45',
+      badgeClass: 'bg-rose-100/90 text-rose-700',
+    };
+  }
+
+  if (
+    tool.id === 'excel-xlsx-editor' ||
+    tool.id === 'pdf-to-excel' ||
+    tool.category === 'shop-business'
+  ) {
+    return {
+      iconBoxClass: 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white shadow-xs',
+      pastelCardClass: 'border-emerald-200/80 bg-gradient-to-br from-white to-emerald-50/45',
+      badgeClass: 'bg-emerald-100/90 text-emerald-700',
+    };
+  }
+
+  if (
+    tool.id === 'compress-pdf' ||
+    tool.id === 'merge-pdf' ||
+    tool.id === 'split-pdf' ||
+    tool.id === 'rotate-pdf' ||
+    tool.id === 'rearrange-pages' ||
+    tool.id === 'pptx-slide-editor' ||
+    tool.id === 'html-to-pdf' ||
+    tool.id === 'pdf-to-text' ||
+    tool.id === 'ocr-pdf' ||
+    tool.id === 'protect-pdf' ||
+    tool.id === 'unlock-pdf'
+  ) {
+    return {
+      iconBoxClass: 'bg-gradient-to-br from-amber-500 to-orange-500 text-white shadow-xs',
+      pastelCardClass: 'border-amber-200/80 bg-gradient-to-br from-white to-amber-50/45',
+      badgeClass: 'bg-amber-100/90 text-amber-800',
+    };
+  }
+
+  return {
+    iconBoxClass: 'bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white shadow-xs',
+    pastelCardClass: 'border-blue-200/80 bg-gradient-to-br from-white to-blue-50/45',
+    badgeClass: 'bg-blue-100/90 text-[#2563EB]',
+  };
+}
+
+const CATEGORY_CHIP_COLORS: Record<ToolCategory, string> = {
+  'student-exam': 'bg-purple-500',
+  'mp-online-csc': 'bg-[#2563EB]',
+  'shop-business': 'bg-emerald-500',
+  'forms-legal': 'bg-amber-500',
+  'office-pdf-core': 'bg-rose-500',
+};
+
+interface MobileToolCardProps {
+  tool: ToolDefinition;
+  onSelect: (id: ToolId) => void;
+}
+
+const MobileToolCard = React.memo<MobileToolCardProps>(({ tool, onSelect }) => {
+  const theme = getPdfGearTheme(tool);
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        hapticTap('light');
+        onSelect(tool.id);
+      }}
+      className={`gpu-card flex flex-col items-start rounded-2xl border p-3.5 text-left shadow-xs transition-transform active:scale-[0.97] dark:border-slate-800 dark:bg-slate-900 ${theme.pastelCardClass}`}
+    >
+      <div className="mb-2.5 flex w-full items-center justify-between gap-1">
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${theme.iconBoxClass}`}>
+          <ToolIcon name={tool.iconName} className="h-5 w-5" />
+        </span>
+        {tool.badge && (
+          <span className={`rounded-full px-2 py-0.5 text-[9.5px] font-extrabold ${theme.badgeClass}`}>
+            {tool.badge}
+          </span>
+        )}
+      </div>
+      <div className="line-clamp-2 font-display text-xs font-extrabold leading-snug text-slate-900 dark:text-white">
+        {tool.name}
+      </div>
+      <div className="mt-1 truncate text-[10.5px] font-semibold text-slate-500">
+        {tool.categoryLabel}
+      </div>
+    </button>
+  );
+});
+MobileToolCard.displayName = 'MobileToolCard';
 
 interface ToolGridCardProps {
   tool: ToolDefinition;
@@ -46,7 +183,7 @@ interface ToolGridCardProps {
   onToggleFavorite: (e: React.MouseEvent, id: ToolId) => void;
 }
 
-const ToolGridCard: React.FC<ToolGridCardProps> = ({
+const ToolGridCard = React.memo<ToolGridCardProps>(({
   tool,
   isFav,
   featured = false,
@@ -66,7 +203,7 @@ const ToolGridCard: React.FC<ToolGridCardProps> = ({
         onSelect(tool.id);
       }
     }}
-    className={`group relative flex cursor-pointer flex-col items-start rounded-2xl border text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-600/5 ${
+    className={`gpu-card group relative flex cursor-pointer flex-col items-start rounded-2xl border text-left shadow-xs transition-transform hover:-translate-y-0.5 hover:border-blue-400 active:scale-[0.98] ${
       featured
         ? 'border-blue-200/90 bg-gradient-to-br from-white via-white to-blue-50/70 p-4 sm:p-6 dark:border-blue-900/70 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/30 dark:hover:border-blue-500'
         : 'border-slate-200/90 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70'
@@ -124,7 +261,8 @@ const ToolGridCard: React.FC<ToolGridCardProps> = ({
       </span>
     )}
   </div>
-);
+));
+ToolGridCard.displayName = 'ToolGridCard';
 
 export const LandingPage: React.FC<LandingPageProps> = ({
   onOpenPdfInEditor,
@@ -135,6 +273,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   isNative = false,
   mobileTab = 'home',
   onGoToToolsTab,
+  onGoToFilesTab,
 }) => {
   const { user, requireAuthForAction, setShowReferralModal, openAuthModal } = useAuth();
   const [dragging, setDragging] = useState(false);
@@ -142,6 +281,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const [activeCategory, setActiveCategory] = useState<'all' | ToolCategory>('all');
   const [favoriteIds, setFavoriteIds] = useState<ToolId[]>(() => getFavoriteToolIds());
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const recentFiles = useMemo(() => (isNative ? getRecentFiles().slice(0, 6) : []), [isNative]);
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -189,7 +329,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   return (
     <main className={isNative ? 'pb-24' : ''}>
-      {/* Hero Section (Compact Mobile App Header Card on Mobile/Native, Full SaaS Hero on Desktop) */}
+      {/* Hero Section (Compact PDFgear-Style Multi-Color Studio on Mobile/Native, Full SaaS Hero on Desktop) */}
       {showHero && isNative && (
         <section className="mx-auto max-w-4xl px-4 pb-2 pt-3">
           <input
@@ -199,20 +339,68 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             onChange={handleFileChange}
             className="hidden"
           />
-          <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-[#1D4ED8] via-[#2563EB] to-indigo-600 p-4 text-white shadow-lg shadow-blue-600/20">
+          <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-blue-50 backdrop-blur-xs">
-                <ShieldCheck className="h-3 w-3" />
-                <span>100% Offline • Instant PDF Studio</span>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
+                <Sparkles className="h-3 w-3" />
+                <span>Offline PDF &amp; Photo Studio</span>
               </span>
-              <span className="text-[10px] font-bold text-blue-100">300 DPI Pro</span>
+              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                300 DPI Pro
+              </span>
             </div>
-            <h1 className="font-display mt-2.5 text-lg font-extrabold leading-snug text-white">
-              Edit, Scan &amp; Create Print-Grade PDFs
-            </h1>
-            <p className="mt-0.5 text-[11px] font-medium text-blue-100/90">
-              Open any PDF to edit exact matching text, signatures &amp; ID cards offline.
-            </p>
+
+            {/* 4 PDFgear-Style Multi-Color Quick Action Launchers */}
+            <div className="mt-3.5 grid grid-cols-4 gap-2">
+              {[
+                {
+                  id: 'edit-pdf' as ToolId,
+                  label: 'Edit PDF',
+                  icon: 'FileEdit',
+                  bg: 'bg-gradient-to-br from-rose-500 to-red-500 text-white',
+                  tile: 'bg-rose-50/70 border-rose-100',
+                },
+                {
+                  id: 'photo-bg-remover' as ToolId,
+                  label: 'BG Remover',
+                  icon: 'Wand2',
+                  bg: 'bg-gradient-to-br from-purple-500 to-violet-600 text-white',
+                  tile: 'bg-purple-50/70 border-purple-100',
+                },
+                {
+                  id: 'scan-pdf' as ToolId,
+                  label: 'Scan PDF',
+                  icon: 'ScanLine',
+                  bg: 'bg-gradient-to-br from-amber-500 to-orange-500 text-white',
+                  tile: 'bg-amber-50/70 border-amber-100',
+                },
+                {
+                  id: 'compress-pdf' as ToolId,
+                  label: 'Compress',
+                  icon: 'Minimize2',
+                  bg: 'bg-gradient-to-br from-emerald-500 to-teal-600 text-white',
+                  tile: 'bg-emerald-50/70 border-emerald-100',
+                },
+              ].map((qa) => (
+                <button
+                  key={qa.id}
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    onSelectTool(qa.id);
+                  }}
+                  className={`gpu-card flex flex-col items-center gap-1.5 rounded-2xl border px-1.5 py-2.5 text-center active:scale-95 ${qa.tile}`}
+                >
+                  <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${qa.bg}`}>
+                    <ToolIcon name={qa.icon} className="h-5 w-5" />
+                  </span>
+                  <span className="line-clamp-1 text-[10.5px] font-extrabold text-slate-800">
+                    {qa.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+
             <div className="mt-3.5 flex items-center gap-2">
               <button
                 type="button"
@@ -221,10 +409,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   if (!requireAuthForAction()) return;
                   fileInputRef.current?.click();
                 }}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white px-4 py-2.5 text-xs font-extrabold text-[#1D4ED8] shadow-sm active:scale-[0.98]"
+                className="gpu-card inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-2.5 text-xs font-extrabold text-white shadow-xs active:scale-[0.98]"
               >
                 <FileUp className="h-4 w-4" />
-                <span>Open PDF to Edit</span>
+                <span>Open PDF from Device</span>
               </button>
               <button
                 type="button"
@@ -233,9 +421,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   if (!requireAuthForAction()) return;
                   onTrySamplePdf();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-white/30 bg-white/10 px-3.5 py-2.5 text-xs font-bold text-white backdrop-blur-xs active:scale-[0.98]"
+                className="gpu-card inline-flex items-center gap-1.5 rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs font-bold text-slate-700 active:scale-[0.98]"
               >
-                <Wand2 className="h-3.5 w-3.5" />
+                <Wand2 className="h-3.5 w-3.5 text-purple-600" />
                 <span>Sample</span>
               </button>
             </div>
@@ -347,18 +535,97 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
       )}
 
-      {/* Dedicated Native Mobile App Home Layout (Distinct App Experience) */}
+      {/* Dedicated PDFgear-Style Multi-Color Mobile App Home Layout */}
       {isNative && mobileTab === 'home' && (
         <>
-          {/* Quick Search + Horizontal Scrollable Category Chips */}
-          <section className="mx-auto max-w-4xl px-4 pb-4 pt-3">
+          {/* Recent Files Quick Strip */}
+          <section className="mx-auto max-w-4xl px-4 pb-2 pt-2">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-800 dark:text-slate-200">
+                <Clock className="h-3.5 w-3.5 text-emerald-600" />
+                <span>Recent Files</span>
+              </span>
+              {onGoToFilesTab && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    onGoToFilesTab();
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold text-[#2563EB]"
+                >
+                  <span>All Files</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            {recentFiles.length > 0 ? (
+              <div className="no-scrollbar flex items-center gap-2.5 overflow-x-auto pb-1">
+                {recentFiles.map((item) => {
+                  const isPdf = item.fileName.toLowerCase().endsWith('.pdf');
+                  return (
+                    <button
+                      key={`strip-${item.id}`}
+                      type="button"
+                      onClick={async () => {
+                        hapticTap('light');
+                        if (isPdf && onOpenPdfBytesInEditor) {
+                          try {
+                            const bytes = await readRecentFileBytes(item);
+                            onOpenPdfBytesInEditor(bytes, item.fileName);
+                            return;
+                          } catch {
+                            // fall through to Files tab
+                          }
+                        }
+                        onGoToFilesTab?.();
+                      }}
+                      className="gpu-card flex w-44 shrink-0 items-center gap-2.5 rounded-2xl border border-slate-200 bg-white p-2.5 text-left shadow-xs active:scale-95"
+                    >
+                      <span
+                        className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[10px] font-extrabold text-white ${
+                          isPdf ? 'bg-rose-500' : 'bg-purple-500'
+                        }`}
+                      >
+                        <FileText className="h-4 w-4" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-[11px] font-extrabold text-slate-900">
+                          {item.fileName}
+                        </p>
+                        <p className="truncate text-[10px] text-slate-500">
+                          {formatFileSize(item.sizeBytes)} • {formatRelativeDate(item.updatedAt)}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onGoToFilesTab?.()}
+                className="flex w-full items-center justify-between rounded-2xl border border-dashed border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-left"
+              >
+                <span className="inline-flex items-center gap-2 text-[11px] font-semibold text-slate-500">
+                  <FolderOpen className="h-4 w-4 text-emerald-600" />
+                  <span>Saved PDFs &amp; BG-removed photos appear here</span>
+                </span>
+                <span className="text-[11px] font-bold text-[#2563EB]">Files →</span>
+              </button>
+            )}
+          </section>
+
+          {/* Quick Search + Multi-Color Category Chips */}
+          <section className="mx-auto max-w-4xl px-4 pb-4 pt-2">
             <div className="relative mb-3">
               <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search tools (Train Card, DP Fit, PDF Edit...)"
+                placeholder="Search tools (BG Remover, Edit PDF, Invoice, DOP...)"
                 className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-xs font-semibold text-slate-900 outline-none focus:border-[#2563EB] focus:bg-white dark:border-slate-800 dark:bg-slate-900 dark:text-white"
               />
             </div>
@@ -367,9 +634,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <button
                 type="button"
                 onClick={() => setActiveCategory('all')}
-                className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-extrabold transition-all ${
+                className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-extrabold ${
                   activeCategory === 'all'
-                    ? 'bg-gradient-to-r from-[#2563EB] to-indigo-600 text-white shadow-xs'
+                    ? 'bg-slate-900 text-white shadow-xs'
                     : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
                 }`}
               >
@@ -380,13 +647,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   key={`mobile-chip-${cat.id}`}
                   type="button"
                   onClick={() => setActiveCategory(cat.id)}
-                  className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-bold transition-all ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-bold ${
                     activeCategory === cat.id
-                      ? 'bg-gradient-to-r from-[#2563EB] to-indigo-600 text-white shadow-xs'
+                      ? 'bg-slate-900 text-white shadow-xs'
                       : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
                   }`}
                 >
-                  {cat.title}
+                  <span className={`h-2 w-2 rounded-full ${CATEGORY_CHIP_COLORS[cat.id]}`} />
+                  <span>{cat.title}</span>
                 </button>
               ))}
             </div>
@@ -420,36 +688,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                       t.name.toLowerCase().includes(normalizedQuery) ||
                       t.shortDesc.toLowerCase().includes(normalizedQuery))
                 ).map((tool) => (
-                  <button
-                    key={`mob-cat-card-${tool.id}`}
-                    type="button"
-                    onClick={() => {
-                      hapticTap('light');
-                      onSelectTool(tool.id);
-                    }}
-                    className="flex flex-col items-start rounded-2xl border border-slate-200/90 bg-white p-3.5 text-left shadow-xs transition-transform active:scale-[0.97] dark:border-slate-800 dark:bg-slate-900"
-                  >
-                    <span
-                      className={`mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
-                    >
-                      <ToolIcon name={tool.iconName} className="h-5 w-5" />
-                    </span>
-                    <div className="line-clamp-2 font-display text-xs font-extrabold leading-snug text-slate-900 dark:text-white">
-                      {tool.name}
-                    </div>
-                    <div className="mt-1 truncate text-[10.5px] font-semibold text-slate-500">
-                      {tool.categoryLabel}
-                    </div>
-                  </button>
+                  <MobileToolCard key={`mob-cat-card-${tool.id}`} tool={tool} onSelect={onSelectTool} />
                 ))}
               </div>
             </section>
           ) : (
             <>
               <section className="mx-auto max-w-4xl px-4 pb-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-blue-50 p-4 shadow-xs">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-amber-50/70 p-4 shadow-xs">
                   <div className="flex items-center gap-3">
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
                       <Gift className="h-5 w-5" />
                     </span>
                     <div>
@@ -484,8 +732,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <section className="mx-auto max-w-4xl px-4 pb-6">
                 <div className="mb-3 flex items-center justify-between">
                   <h2 className="inline-flex items-center gap-1.5 font-display text-base font-extrabold text-slate-900 dark:text-white">
-                    <Sparkles className="h-4 w-4 text-[#2563EB]" />
-                    <span>Life Hacks &amp; Popular Tools</span>
+                    <Sparkles className="h-4 w-4 text-purple-600" />
+                    <span>Popular Studio &amp; Student Tools</span>
                   </h2>
                   {onGoToToolsTab && (
                     <button
@@ -503,34 +751,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   {featuredTools.map((tool) => (
-                    <button
-                      key={`native-featured-${tool.id}`}
-                      type="button"
-                      onClick={() => {
-                        hapticTap('light');
-                        onSelectTool(tool.id);
-                      }}
-                      className="flex flex-col items-start rounded-2xl border border-blue-200/80 bg-gradient-to-br from-white to-blue-50/40 p-3.5 text-left shadow-xs transition-transform active:scale-[0.97] dark:border-blue-900/60 dark:from-slate-900 dark:to-blue-950/30"
-                    >
-                      <div className="mb-2.5 flex w-full items-center justify-between gap-1">
-                        <span
-                          className={`flex h-10 w-10 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
-                        >
-                          <ToolIcon name={tool.iconName} className="h-5 w-5" />
-                        </span>
-                        {tool.badge && (
-                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[9.5px] font-bold text-[#2563EB]">
-                            {tool.badge}
-                          </span>
-                        )}
-                      </div>
-                      <div className="line-clamp-2 font-display text-xs font-extrabold leading-snug text-slate-900 dark:text-white">
-                        {tool.name}
-                      </div>
-                      <div className="mt-1 truncate text-[10.5px] font-semibold text-slate-500">
-                        {tool.categoryLabel}
-                      </div>
-                    </button>
+                    <MobileToolCard key={`native-featured-${tool.id}`} tool={tool} onSelect={onSelectTool} />
                   ))}
                 </div>
               </section>
@@ -608,36 +829,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
             <div className="grid grid-cols-2 gap-3">
               {quickMobileTools.map((tool) => (
-                <button
-                  key={tool.id}
-                  type="button"
-                  onClick={() => {
-                    hapticTap('light');
-                    onSelectTool(tool.id);
-                  }}
-                  className="flex items-start gap-3 rounded-2xl border border-slate-200 bg-white p-3.5 text-left shadow-xs active:scale-[0.98] dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <span
-                    className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
-                  >
-                    <ToolIcon name={tool.iconName} className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="line-clamp-2 font-display text-sm font-bold leading-snug text-slate-900 dark:text-white">
-                      {tool.name}
-                    </div>
-                    <div className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                      {tool.categoryLabel}
-                    </div>
-                  </div>
-                </button>
+                <MobileToolCard key={tool.id} tool={tool} onSelect={onSelectTool} />
               ))}
             </div>
           </section>
-
-          {onOpenPdfBytesInEditor && (
-            <RecentFilesPanel onOpenPdfBytes={onOpenPdfBytesInEditor} />
-          )}
         </>
       )}
 
@@ -786,15 +981,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
-                  {catTools.map((tool) => (
-                    <ToolGridCard
-                      key={tool.id}
-                      tool={tool}
-                      isFav={favoriteIds.includes(tool.id)}
-                      onSelect={onSelectTool}
-                      onToggleFavorite={handleToggleFavorite}
-                    />
-                  ))}
+                  {catTools.map((tool) =>
+                    isNative ? (
+                      <MobileToolCard key={tool.id} tool={tool} onSelect={onSelectTool} />
+                    ) : (
+                      <ToolGridCard
+                        key={tool.id}
+                        tool={tool}
+                        isFav={favoriteIds.includes(tool.id)}
+                        onSelect={onSelectTool}
+                        onToggleFavorite={handleToggleFavorite}
+                      />
+                    )
+                  )}
                 </div>
               </div>
             );

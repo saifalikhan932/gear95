@@ -151,14 +151,10 @@ export const Navbar: React.FC<NavbarProps> = ({
     <>
       <header
         ref={navRef}
-        className={`sticky top-0 relative border-b border-indigo-100/90 bg-gradient-to-b from-white via-white to-blue-50/35 shadow-sm backdrop-blur-xl transition-colors dark:border-slate-800 dark:from-[#0F172A] dark:via-[#0F172A] dark:to-slate-900/95 ${
+        className={`sticky top-0 relative border-b border-indigo-100/90 bg-white shadow-xs dark:border-slate-800 dark:bg-[#0F172A] ${
           openMenu || mobileOpen ? 'z-[60]' : 'z-40'
         }`}
       >
-      <div
-        aria-hidden="true"
-        className="h-[3px] w-full bg-gradient-to-r from-[#2563EB] via-indigo-500 to-cyan-500"
-      />
       <div
         className={`mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 ${
           isNative ? 'h-14' : 'h-16'

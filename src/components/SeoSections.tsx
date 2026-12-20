@@ -216,8 +216,8 @@ const FOOTER_QUICK_TOOLS: Array<{ id: ToolId; label: string }> = [
   { id: 'merge-pdf', label: 'Merge PDFs' },
   { id: 'compress-pdf', label: 'Compress PDF (Target KB)' },
   { id: 'jpg-to-pdf', label: 'JPG / Photo to PDF' },
-  { id: 'train-journey-card', label: 'Train Journey Card' },
-  { id: 'whatsapp-dp-fit', label: 'WhatsApp Full-DP Fit' },
+  { id: 'photo-bg-remover', label: 'Photo BG Remover & HD' },
+  { id: 'clean-scan', label: 'Clean & Whiten Scan' },
   { id: 'gov-card-a4-print', label: 'ID Card A4 Print Saver' },
   { id: 'exam-resizer', label: 'Exam Photo & Sign Resizer' },
   { id: 'word-docx-editor', label: 'Live Word (.docx) Editor' },
@@ -261,7 +261,7 @@ export const Footer: React.FC<{
               <p className="max-w-md text-sm leading-relaxed text-slate-300/90">
                 Fast, 300-DPI print-accurate PDF editor, document scanner, everyday Indian utility makers, and live Office editors engineered for Web, Android, Windows, macOS &amp; iOS.
               </p>
-              <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-300 backdrop-blur-xs">
+              <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-300">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span>100% Offline Privacy Promise • Files Stay on Your Device</span>
               </div>

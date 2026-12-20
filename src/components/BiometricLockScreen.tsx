@@ -32,7 +32,7 @@ export const BiometricLockScreen: React.FC<BiometricLockScreenProps> = ({ onUnlo
 
   return (
     <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-gradient-to-br from-[#2563EB] via-[#1D4ED8] to-[#1E40AF] p-6 text-white">
-      <div className="flex w-full max-w-sm flex-col items-center rounded-3xl border border-white/20 bg-white/10 p-8 text-center shadow-2xl backdrop-blur-xl">
+      <div className="flex w-full max-w-sm flex-col items-center rounded-3xl border border-white/25 bg-[#1E3A8A]/95 p-8 text-center shadow-2xl">
         <Gear95Mark className="h-20 w-20 drop-shadow-xl" />
 
         <h1 className="font-display mt-5 text-2xl font-extrabold tracking-tight">

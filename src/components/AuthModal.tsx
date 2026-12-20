@@ -208,7 +208,7 @@ export const AuthModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[82] flex items-end justify-center overflow-y-auto bg-slate-950/70 p-4 backdrop-blur-sm sm:items-center"
+      className="fixed inset-0 z-[82] flex items-end justify-center overflow-y-auto bg-slate-950/75 p-4 sm:items-center"
       onClick={handleClose}
     >
       <div

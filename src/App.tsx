@@ -6,6 +6,7 @@ import { StatusBar, Style } from '@capacitor/status-bar';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { Footer } from './components/SeoSections';
+import { RecentFilesPanel } from './components/RecentFilesPanel';
 
 const PdfEditorWorkspace = lazy(() =>
   import('./components/PdfEditorWorkspace').then((m) => ({ default: m.PdfEditorWorkspace }))
@@ -129,22 +130,9 @@ const MunicipalVitalView = lazy(() =>
 const FamilyDocCardView = lazy(() =>
   import('./components/tools/FamilyDocCardView').then((m) => ({ default: m.FamilyDocCardView }))
 );
-const TrainJourneyCardView = lazy(() =>
-  import('./components/tools/TrainJourneyCardView').then((m) => ({
-    default: m.TrainJourneyCardView,
-  }))
-);
-const WhatsappDpFitView = lazy(() =>
-  import('./components/tools/WhatsappDpFitView').then((m) => ({ default: m.WhatsappDpFitView }))
-);
-const SeniorMedicineChartView = lazy(() =>
-  import('./components/tools/SeniorMedicineChartView').then((m) => ({
-    default: m.SeniorMedicineChartView,
-  }))
-);
-const TransparentSignLogoView = lazy(() =>
-  import('./components/tools/TransparentSignLogoView').then((m) => ({
-    default: m.TransparentSignLogoView,
+const PhotoBgRemoverView = lazy(() =>
+  import('./components/tools/PhotoBgRemoverView').then((m) => ({
+    default: m.PhotoBgRemoverView,
   }))
 );
 const WordDocxEditorView = lazy(() =>
@@ -265,10 +253,7 @@ const CUSTOM_TOOL_IDS = new Set<ToolId>([
   'landlord-noc-pack',
   'municipal-vital-pack',
   'family-doc-card',
-  'train-journey-card',
-  'whatsapp-dp-fit',
-  'senior-medicine-chart',
-  'transparent-sign-logo',
+  'photo-bg-remover',
   'word-docx-editor',
   'excel-xlsx-editor',
   'pptx-slide-editor',
@@ -550,12 +535,7 @@ export function App() {
     hapticTap('light');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setMobileTab(tab);
-    if (tab === 'scanner') {
-      lastEditorReturnTabRef.current = 'home';
-      setRoute({ view: 'scanner' });
-    } else {
-      setRoute({ view: 'home' });
-    }
+    setRoute({ view: 'home' });
   };
 
   const handleGoBack = useCallback(() => {
@@ -749,9 +729,8 @@ export function App() {
           </Suspense>
         </GlobalErrorBoundary>
       ) : (
-        <div className="flex min-h-screen flex-col bg-white text-slate-900 transition-colors dark:bg-[#0F172A] dark:text-slate-100">
-          {Boolean(siteAnnouncement.visible ?? siteAnnouncement.enabled) &&
-            siteAnnouncement.text.trim().length > 0 && (
+        <div className="flex min-h-screen flex-col bg-white text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
+          {siteAnnouncement.visible === true && siteAnnouncement.text.trim().length > 0 && (
               <div
                 role="region"
                 aria-label="Global Announcement"
@@ -794,7 +773,7 @@ export function App() {
           />
 
           <div className="flex-1">
-            {route.view === 'home' && isMobileUi && mobileTab === 'about' && (
+            {route.view === 'home' && isMobileUi && mobileTab === 'account' && (
               <MobileAboutView
                 darkMode={darkMode}
                 onToggleDarkMode={() => {
@@ -804,6 +783,30 @@ export function App() {
                 onReplayOnboarding={() => setShowOnboarding(true)}
                 onOpenAdmin={openAdminIfOwner}
               />
+            )}
+
+            {route.view === 'home' && isMobileUi && mobileTab === 'files' && (
+              <section className="mx-auto max-w-4xl space-y-4 px-4 pb-24 pt-4">
+                <div className="flex items-center justify-between rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4">
+                  <div>
+                    <h1 className="font-display text-lg font-extrabold text-slate-900">
+                      Saved Device Files
+                    </h1>
+                    <p className="text-xs font-medium text-slate-600">
+                      All exported PDFs, photos &amp; scans saved in your Downloads folder
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTool('scan-pdf')}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white shadow-xs"
+                  >
+                    <Camera className="h-3.5 w-3.5" />
+                    <span>Scan New</span>
+                  </button>
+                </div>
+                <RecentFilesPanel onOpenPdfBytes={openBytesInEditor} />
+              </section>
             )}
 
             {route.view === 'home' && (!isMobileUi || mobileTab === 'home' || mobileTab === 'tools') && (
@@ -816,6 +819,7 @@ export function App() {
                 isNative={isMobileUi}
                 mobileTab={mobileTab === 'tools' ? 'tools' : 'home'}
                 onGoToToolsTab={() => handleMobileTabChange('tools')}
+                onGoToFilesTab={() => handleMobileTabChange('files')}
               />
             )}
 
@@ -925,14 +929,8 @@ export function App() {
                     return <MunicipalVitalView onBack={handleCustomBack} />;
                   case 'family-doc-card':
                     return <FamilyDocCardView onBack={handleCustomBack} />;
-                  case 'train-journey-card':
-                    return <TrainJourneyCardView onBack={handleCustomBack} />;
-                  case 'whatsapp-dp-fit':
-                    return <WhatsappDpFitView onBack={handleCustomBack} />;
-                  case 'senior-medicine-chart':
-                    return <SeniorMedicineChartView onBack={handleCustomBack} />;
-                  case 'transparent-sign-logo':
-                    return <TransparentSignLogoView onBack={handleCustomBack} />;
+                  case 'photo-bg-remover':
+                    return <PhotoBgRemoverView onBack={handleCustomBack} />;
                   case 'word-docx-editor':
                     return <WordDocxEditorView onBack={handleCustomBack} />;
                   case 'excel-xlsx-editor':
@@ -1087,21 +1085,22 @@ export function App() {
                 handleSelectTool('scan-pdf');
               }}
               aria-label="Scan Document"
-              className="fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#2563EB] to-indigo-600 px-5 py-3.5 text-sm font-bold text-white shadow-xl shadow-blue-600/35 transition-transform active:scale-95"
+              className="gpu-card fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 px-4 py-3 text-xs font-extrabold text-white shadow-lg shadow-rose-500/30 transition-transform active:scale-95"
             >
-              <Camera className="h-5 w-5" />
-              <span>Scan Document</span>
+              <Camera className="h-4 w-4" />
+              <span>Scan PDF</span>
             </button>
           )}
 
           {isMobileUi && (
             <MobileBottomNav
               activeTab={
-                route.view === 'scanner'
-                  ? 'scanner'
-                  : route.view === 'tool' || route.view === 'ocr' || route.view === 'custom-tool'
-                    ? 'tools'
-                    : mobileTab
+                route.view === 'scanner' ||
+                route.view === 'tool' ||
+                route.view === 'ocr' ||
+                route.view === 'custom-tool'
+                  ? 'tools'
+                  : mobileTab
               }
               onSelectTab={handleMobileTabChange}
             />

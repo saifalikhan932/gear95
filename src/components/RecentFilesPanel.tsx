@@ -216,7 +216,7 @@ export const RecentFilesPanel: React.FC<RecentFilesPanelProps> = ({ onOpenPdfByt
       {/* Rename Modal */}
       {renamingItem && (
         <div
-          className="fixed inset-0 z-[75] flex items-end justify-center bg-slate-950/60 p-4 backdrop-blur-sm sm:items-center"
+          className="fixed inset-0 z-[75] flex items-end justify-center bg-slate-950/65 p-4 sm:items-center"
           onClick={() => setRenamingItem(null)}
         >
           <form

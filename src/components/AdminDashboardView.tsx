@@ -89,11 +89,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     adminToggleBlock,
     siteAnnouncement,
     updateSiteAnnouncement,
+    deleteSiteAnnouncement,
     signOutUser,
     isDemoMode,
   } = useAuth();
 
   const [showAdminLogoutConfirm, setShowAdminLogoutConfirm] = useState(false);
+  const [showExitWorkspaceConfirm, setShowExitWorkspaceConfirm] = useState(false);
 
   const isAdminAuthorized = Boolean(
     user &&
@@ -467,6 +469,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
+  const handleDeleteBanner = async () => {
+    setExportBusy('banner-delete');
+    setBannerSavedMsg('');
+    setBannerErrorMsg('');
+    try {
+      await deleteSiteAnnouncement();
+      setBannerEnabled(false);
+      setBannerBadge('');
+      setBannerText('');
+      setBannerSavedMsg('Announcement banner deleted completely.');
+      setTimeout(() => setBannerSavedMsg(''), 3500);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete banner from config/site.';
+      setBannerErrorMsg(
+        msg.toLowerCase().includes('permission')
+          ? `Firestore permission denied updating config/site. Deploy firestore.rules allowing owner (${ADMIN_OWNER_EMAIL}) write access.`
+          : msg
+      );
+    } finally {
+      setExportBusy(null);
+    }
+  };
+
   if (!isAdminAuthorized) {
     return null;
   }
@@ -486,16 +511,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
       {/* Top Bar */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={onBack}
+              onClick={() => setShowExitWorkspaceConfirm(true)}
+              title="Exit Admin Workspace"
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
             >
               <ArrowLeft className="h-4 w-4" />
-              <span>Workspace</span>
+              <span>Back to Website</span>
             </button>
             <BrandLogo size="sm" />
             <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-extrabold text-indigo-700">
@@ -801,13 +827,26 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </select>
                 </div>
 
-                <div className="flex items-end sm:col-span-2">
+                <div className="flex flex-wrap items-end gap-2 sm:col-span-12">
                   <button
                     type="submit"
-                    disabled={exportBusy === 'banner'}
-                    className="w-full rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#1D4ED8] disabled:opacity-60"
+                    disabled={exportBusy === 'banner' || exportBusy === 'banner-delete'}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-[#1D4ED8] disabled:opacity-60"
                   >
-                    {exportBusy === 'banner' ? 'Saving...' : 'Publish Banner'}
+                    <span>{exportBusy === 'banner' ? 'Publishing...' : 'Publish Banner'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportBusy === 'banner' || exportBusy === 'banner-delete'}
+                    onClick={() => void handleDeleteBanner()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-60"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>
+                      {exportBusy === 'banner-delete'
+                        ? 'Removing...'
+                        : 'Delete / Remove Banner Completely'}
+                    </span>
                   </button>
                 </div>
               </div>
@@ -1084,6 +1123,49 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </>
         )}
       </main>
+
+      {showExitWorkspaceConfirm && (
+        <div
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-slate-950/65 p-4"
+          onClick={() => setShowExitWorkspaceConfirm(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-[#2563EB]">
+              <ArrowLeft className="h-5 w-5" />
+            </div>
+            <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+              Leave Admin Workspace and return to main site?
+            </h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Your account remains signed in cleanly. You can open the Admin Console again anytime.
+            </p>
+            <div className="mt-5 flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowExitWorkspaceConfirm(false)}
+                className="flex-1 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowExitWorkspaceConfirm(false);
+                  onBack();
+                }}
+                className="flex-1 rounded-xl bg-[#2563EB] px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-[#1D4ED8]"
+              >
+                Yes, Go to Main Site
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {showAdminLogoutConfirm && (
         <LogoutConfirmModal
