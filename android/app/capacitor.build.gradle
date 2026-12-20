@@ -8,7 +8,6 @@ android {
 }
 
 dependencies {
-    implementation project(':capacitor-community-file-opener')
     implementation project(':capacitor-app')
     implementation project(':capacitor-browser')
     implementation project(':capacitor-camera')
@@ -18,6 +17,7 @@ dependencies {
     implementation project(':capacitor-share')
     implementation project(':capacitor-splash-screen')
     implementation project(':capacitor-status-bar')
+    implementation project(':capawesome-team-capacitor-file-opener')
     implementation project(':capgo-capacitor-native-biometric')
 
 }

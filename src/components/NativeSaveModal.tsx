@@ -23,7 +23,7 @@ export const NativeSaveModal: React.FC<NativeSaveModalProps> = ({ fileInfo, onCl
       await openNativeFile(fileInfo);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
-      if (/no application|activity not found|no apps/i.test(msg)) {
+      if (/no application|activity not found|no apps|cannot be opened|open_failed/i.test(msg)) {
         setActionError('No PDF/document viewer app was found on this device. Use Share to send or open in another app.');
       } else if (msg) {
         setActionError(`Could not open directly (${msg}). File is saved in ${fileInfo.locationLabel}.`);

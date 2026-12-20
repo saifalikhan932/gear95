@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
-import { FileOpener } from '@capacitor-community/file-opener';
+import { FileOpener } from '@capawesome-team/capacitor-file-opener';
 import { Share } from '@capacitor/share';
 import { addOrUpdateRecentFile } from './recentFiles';
 import { hapticNotify } from './haptics';
@@ -229,14 +229,14 @@ export async function openNativeFile(info: NativeSavedFileInfo): Promise<void> {
     throw new Error('Missing saved file path.');
   }
 
-  const contentType = info.mimeType || 'application/pdf';
+  const mimeType = info.mimeType || 'application/pdf';
   let lastError: unknown = null;
 
-  for (const filePath of candidates) {
+  for (const path of candidates) {
     try {
-      await FileOpener.open({
-        filePath,
-        contentType,
+      await FileOpener.openFile({
+        path,
+        mimeType,
       });
       return;
     } catch (err) {
@@ -244,17 +244,7 @@ export async function openNativeFile(info: NativeSavedFileInfo): Promise<void> {
     }
   }
 
-  // Fallback with explicit chooser if no default app handled the MIME directly
-  try {
-    await FileOpener.open({
-      filePath: candidates[0],
-      contentType,
-      openWithDefault: false,
-    });
-    return;
-  } catch (err) {
-    throw lastError || err;
-  }
+  throw lastError || new Error('Unable to open file on this device.');
 }
 
 export async function openOrShareNativeFile(info: NativeSavedFileInfo): Promise<void> {
