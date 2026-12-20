@@ -11,7 +11,7 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import { PDFDocument, PageSizes } from 'pdf-lib';
+import { PDFDocument, PageSizes, StandardFonts, rgb, type PDFFont } from 'pdf-lib';
 import {
   A4_CANVAS_LANDSCAPE,
   A4_CANVAS_PORTRAIT,
@@ -32,6 +32,48 @@ function escapeXml(val: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;');
+}
+
+function isWinAnsiSafe(text: string): boolean {
+  return !/[^\t\n\r\u0020-\u007E\u00A0-\u00FF\u20AC\u2018-\u2022]/.test(text);
+}
+
+function hexToRgb01(hex: string): ReturnType<typeof rgb> {
+  const c = hex.replace('#', '');
+  const r = parseInt(c.slice(0, 2), 16) || 0;
+  const g = parseInt(c.slice(2, 4), 16) || 0;
+  const b = parseInt(c.slice(4, 6), 16) || 0;
+  return rgb(r / 255, g / 255, b / 255);
+}
+
+function wrapVectorParagraphs(
+  text: string,
+  font: PDFFont,
+  fontSize: number,
+  maxWidth: number
+): string[] {
+  const lines: string[] = [];
+  const paragraphs = text.replace(/\r\n/g, '\n').split('\n');
+  for (const para of paragraphs) {
+    const trimmed = para.trimEnd();
+    if (!trimmed) {
+      lines.push('');
+      continue;
+    }
+    const words = trimmed.split(/\s+/);
+    let curr = '';
+    for (const word of words) {
+      const candidate = curr ? `${curr} ${word}` : word;
+      if (font.widthOfTextAtSize(candidate, fontSize) > maxWidth && curr) {
+        lines.push(curr);
+        curr = word;
+      } else {
+        curr = candidate;
+      }
+    }
+    if (curr) lines.push(curr);
+  }
+  return lines;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -216,7 +258,139 @@ export async function renderWordDocToPdf(docData: EditableWordDoc): Promise<Gene
     });
   }
 
-  return await canvasesToPdfOutput([canvas], 'portrait');
+  const allText = [
+    docData.title,
+    docData.subtitle,
+    docData.bodyText,
+    ...docData.tableRows.flat(),
+  ].join('\n');
+
+  const rasterOut = await canvasesToPdfOutput([canvas], 'portrait');
+  if (!isWinAnsiSafe(allText)) {
+    return rasterOut;
+  }
+
+  // Produce crisp 100% vector PDF with selectable text while preserving high-res preview images
+  const vecDoc = await PDFDocument.create();
+  const fontReg = await vecDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await vecDoc.embedFont(StandardFonts.HelveticaBold);
+  const [pw, ph] = PageSizes.A4;
+  const ptMargin = 42;
+  const maxW = pw - ptMargin * 2;
+  let page = vecDoc.addPage([pw, ph]);
+  page.drawRectangle({
+    x: 20,
+    y: 20,
+    width: pw - 40,
+    height: ph - 40,
+    borderColor: rgb(0.89, 0.91, 0.94),
+    borderWidth: 1,
+  });
+
+  let vy = ph - 58;
+  page.drawText(docData.title || 'Untitled Document', {
+    x: ptMargin,
+    y: vy,
+    size: 17,
+    font: fontBold,
+    color: rgb(0.06, 0.09, 0.16),
+    maxWidth: maxW,
+  });
+  vy -= 18;
+
+  if (docData.subtitle.trim()) {
+    page.drawText(docData.subtitle.trim(), {
+      x: ptMargin,
+      y: vy,
+      size: 9.5,
+      font: fontBold,
+      color: rgb(0.15, 0.39, 0.92),
+      maxWidth: maxW,
+    });
+    vy -= 14;
+  }
+
+  page.drawLine({
+    start: { x: ptMargin, y: vy },
+    end: { x: pw - ptMargin, y: vy },
+    thickness: 0.9,
+    color: rgb(0.8, 0.84, 0.88),
+  });
+  vy -= 18;
+
+  const bodyLines = wrapVectorParagraphs(docData.bodyText || '', fontReg, 10.5, maxW);
+  for (const line of bodyLines) {
+    if (vy < 58) {
+      page = vecDoc.addPage([pw, ph]);
+      page.drawRectangle({
+        x: 20,
+        y: 20,
+        width: pw - 40,
+        height: ph - 40,
+        borderColor: rgb(0.89, 0.91, 0.94),
+        borderWidth: 1,
+      });
+      vy = ph - 54;
+    }
+    if (line) {
+      page.drawText(line, {
+        x: ptMargin,
+        y: vy,
+        size: 10.5,
+        font: fontReg,
+        color: rgb(0.12, 0.16, 0.23),
+      });
+    }
+    vy -= line ? 15 : 9;
+  }
+
+  if (docData.tableRows.length > 0) {
+    vy -= 10;
+    const colCount = Math.max(1, ...docData.tableRows.map((r) => r.length));
+    const colW = maxW / colCount;
+    for (let rIdx = 0; rIdx < docData.tableRows.length; rIdx++) {
+      if (vy < 58) {
+        page = vecDoc.addPage([pw, ph]);
+        vy = ph - 54;
+      }
+      const rh = 22;
+      const boxY = vy - rh + 5;
+      page.drawRectangle({
+        x: ptMargin,
+        y: boxY,
+        width: maxW,
+        height: rh,
+        color: rIdx === 0 ? rgb(0.15, 0.39, 0.92) : rIdx % 2 === 1 ? rgb(0.97, 0.98, 0.99) : rgb(1, 1, 1),
+        borderColor: rgb(0.8, 0.84, 0.88),
+        borderWidth: 0.75,
+      });
+      const row = docData.tableRows[rIdx];
+      for (let c = 0; c < colCount; c++) {
+        const val = (row[c] || '').trim();
+        if (val) {
+          page.drawText(val.slice(0, 60), {
+            x: ptMargin + c * colW + 6,
+            y: boxY + 7,
+            size: 9,
+            font: rIdx === 0 ? fontBold : fontReg,
+            color: rIdx === 0 ? rgb(1, 1, 1) : rgb(0.06, 0.09, 0.16),
+            maxWidth: colW - 12,
+          });
+        }
+      }
+      vy -= rh;
+    }
+  }
+
+  const vecBytes = await vecDoc.save({ useObjectStreams: true });
+  const copy = new Uint8Array(vecBytes.length);
+  copy.set(vecBytes);
+  return {
+    pdfBytes: vecBytes,
+    blob: new Blob([copy.buffer], { type: 'application/pdf' }),
+    previewDataUrls: rasterOut.previewDataUrls,
+    jpgBlob: rasterOut.jpgBlob,
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -616,7 +790,84 @@ export async function renderSpreadsheetToPdf(sheet: SpreadsheetSheet): Promise<G
     y += rh;
   });
 
-  return await canvasesToPdfOutput([canvas], 'landscape');
+  const rasterOut = await canvasesToPdfOutput([canvas], 'landscape');
+  const flatSheetText = [
+    sheet.name || 'Gear95 Spreadsheet',
+    ...rows.flat().map((cell) => evaluateCellDisplay(cell || '', sheet.cells)),
+  ].join('\n');
+  if (!isWinAnsiSafe(flatSheetText)) {
+    return rasterOut;
+  }
+
+  // Genuine crisp Vector Landscape PDF for spreadsheets
+  const vecDoc = await PDFDocument.create();
+  const fontReg = await vecDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await vecDoc.embedFont(StandardFonts.HelveticaBold);
+  const [pw, ph] = [PageSizes.A4[1], PageSizes.A4[0]];
+  const ptMargin = 32;
+  const maxW = pw - ptMargin * 2;
+  let page = vecDoc.addPage([pw, ph]);
+  let vy = ph - 38;
+  page.drawText(sheet.name || 'Gear95 Spreadsheet', {
+    x: ptMargin,
+    y: vy,
+    size: 14,
+    font: fontBold,
+    color: rgb(0.06, 0.09, 0.16),
+  });
+  vy -= 22;
+
+  const colWVec = maxW / colCount;
+  for (let rIdx = 0; rIdx < rows.length; rIdx++) {
+    if (vy < 42) {
+      page = vecDoc.addPage([pw, ph]);
+      vy = ph - 42;
+    }
+    const rh = 20;
+    const boxY = vy - rh + 5;
+    page.drawRectangle({
+      x: ptMargin,
+      y: boxY,
+      width: maxW,
+      height: rh,
+      color: rIdx === 0 ? rgb(0.15, 0.39, 0.92) : rIdx % 2 === 1 ? rgb(0.97, 0.98, 0.99) : rgb(1, 1, 1),
+      borderColor: rgb(0.8, 0.84, 0.88),
+      borderWidth: 0.75,
+    });
+    const row = rows[rIdx];
+    for (let c = 0; c < colCount; c++) {
+      const disp = evaluateCellDisplay(row[c] || '', sheet.cells);
+      if (disp) {
+        page.drawText(disp.slice(0, 40), {
+          x: ptMargin + c * colWVec + 5,
+          y: boxY + 6,
+          size: 8.5,
+          font: rIdx === 0 ? fontBold : fontReg,
+          color: rIdx === 0 ? rgb(1, 1, 1) : rgb(0.06, 0.09, 0.16),
+          maxWidth: colWVec - 10,
+        });
+      }
+      if (c > 0) {
+        page.drawLine({
+          start: { x: ptMargin + c * colWVec, y: boxY },
+          end: { x: ptMargin + c * colWVec, y: boxY + rh },
+          thickness: 0.6,
+          color: rgb(0.8, 0.84, 0.88),
+        });
+      }
+    }
+    vy -= rh;
+  }
+
+  const vecBytes = await vecDoc.save({ useObjectStreams: true });
+  const copy = new Uint8Array(vecBytes.length);
+  copy.set(vecBytes);
+  return {
+    pdfBytes: vecBytes,
+    blob: new Blob([copy.buffer], { type: 'application/pdf' }),
+    previewDataUrls: rasterOut.previewDataUrls,
+    jpgBlob: rasterOut.jpgBlob,
+  };
 }
 
 /* -------------------------------------------------------------------------- */
@@ -855,6 +1106,8 @@ export async function renderSlidesToPdfOutput(
   const w = 1600;
   const h = 900; // 16:9 slide ratio
   const pdfDoc = await PDFDocument.create();
+  const fontReg = await pdfDoc.embedFont(StandardFonts.Helvetica);
+  const fontBold = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
   const previewDataUrls: string[] = [];
   let firstJpgBlob: Blob | null = null;
 
@@ -891,16 +1144,74 @@ export async function renderSlidesToPdfOutput(
     ctx.textAlign = 'right';
     ctx.fillText(`Slide ${i + 1} / ${slides.length}  •  Gear95 Slides`, w - 60, h - 36);
 
-    const previewUrl = canvas.toDataURL('image/jpeg', 0.92);
+    const previewUrl = canvas.toDataURL('image/jpeg', 0.94);
     previewDataUrls.push(previewUrl);
-    const jpgBlobPage = await canvasToBlob(canvas, 'image/jpeg', 0.92);
-    if (i === 0) firstJpgBlob = jpgBlobPage;
-    const emb = await pdfDoc.embedJpg(await jpgBlobPage.arrayBuffer());
+    if (i === 0) {
+      firstJpgBlob = await canvasToBlob(canvas, 'image/jpeg', 0.95);
+    }
+
+    const slideText = `${s.title}\n${bullets.join('\n')}`;
     const pg = pdfDoc.addPage([PageSizes.A4[1], PageSizes.A4[0]]);
     const pw = pg.getWidth();
     const ph = pg.getHeight();
     const drawH = (pw * h) / w;
-    pg.drawImage(emb, { x: 0, y: (ph - drawH) / 2, width: pw, height: drawH });
+    const baseY = (ph - drawH) / 2;
+
+    if (isWinAnsiSafe(slideText)) {
+      const scalePt = pw / w;
+      pg.drawRectangle({
+        x: 0,
+        y: baseY,
+        width: pw,
+        height: drawH,
+        color: hexToRgb01(pal.bgHex),
+      });
+      const hdrH = 190 * scalePt;
+      pg.drawRectangle({
+        x: 0,
+        y: baseY + drawH - hdrH,
+        width: pw,
+        height: hdrH,
+        color: hexToRgb01(pal.headerHex),
+      });
+      pg.drawText(s.title || `Slide ${i + 1}`, {
+        x: 76 * scalePt,
+        y: baseY + drawH - 114 * scalePt,
+        size: 24,
+        font: fontBold,
+        color: rgb(1, 1, 1),
+        maxWidth: pw - 152 * scalePt,
+      });
+
+      let ptY = baseY + drawH - 275 * scalePt;
+      for (const line of bullets) {
+        const clean = line.replace(/^•\s*/, '- ');
+        const wrapped = wrapVectorParagraphs(`-  ${clean}`, fontReg, 15.5, pw - 168 * scalePt);
+        for (const wl of wrapped) {
+          if (ptY < baseY + 50 * scalePt) break;
+          pg.drawText(wl, {
+            x: 84 * scalePt,
+            y: ptY,
+            size: 15.5,
+            font: fontBold,
+            color: hexToRgb01(pal.textHex),
+          });
+          ptY -= 24;
+        }
+        ptY -= 8;
+      }
+      pg.drawText(`Slide ${i + 1} / ${slides.length} - Gear95 Slides`, {
+        x: pw - 210,
+        y: baseY + 22 * scalePt,
+        size: 10,
+        font: fontBold,
+        color: rgb(0.39, 0.45, 0.55),
+      });
+    } else {
+      const pngBlobPage = await canvasToBlob(canvas, 'image/png', 1);
+      const emb = await pdfDoc.embedPng(await pngBlobPage.arrayBuffer());
+      pg.drawImage(emb, { x: 0, y: baseY, width: pw, height: drawH });
+    }
     releaseCanvasMemory(canvas);
   }
 

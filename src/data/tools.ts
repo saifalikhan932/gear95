@@ -6,6 +6,11 @@ export const TOOL_CATEGORIES: Array<{
   subtitle: string;
 }> = [
   {
+    id: 'life-hacks',
+    title: 'Life Hacks',
+    subtitle: 'Senior-friendly Train Journey Card, No-Crop WhatsApp Full-DP Fit, Daily Medicine Schedule & Transparent Ink PNG.',
+  },
+  {
     id: 'student-exam',
     title: 'Student & Exam',
     subtitle: 'Suit & BG passport sheets, Exam DOP photo, KB resizer, 4-col pocket cheat sheets, B.Tech lab files & booklets.',
@@ -33,6 +38,57 @@ export const TOOL_CATEGORIES: Array<{
 ];
 
 export const TOOLS: ToolDefinition[] = [
+  /* ------------------------------------------------------------------------ */
+  /*  0. EVERYDAY LIFE-HACK TOOLS (100% OFFLINE & CRISP PRINT)                */
+  /* ------------------------------------------------------------------------ */
+  {
+    id: 'train-journey-card',
+    name: 'Easy-Read Train Journey Ticket Card',
+    shortDesc: 'Paste IRCTC SMS or ticket screenshot for a large-print Senior Train Card (Coach, Seat, Platform).',
+    category: 'life-hacks',
+    categoryLabel: 'Life Hacks',
+    accentBg: 'bg-blue-50 dark:bg-blue-950/60',
+    accentText: 'text-[#2563EB] dark:text-blue-400',
+    iconName: 'TrainFront',
+    acceptedFiles: 'image/*',
+    badge: 'SMS Auto-Fill',
+  },
+  {
+    id: 'whatsapp-dp-fit',
+    name: '1-Click WhatsApp Full-DP Fit (No-Crop)',
+    shortDesc: 'Fit any full-length portrait into a crisp 1:1 WhatsApp / Instagram square with blur or frame.',
+    category: 'life-hacks',
+    categoryLabel: 'Life Hacks',
+    accentBg: 'bg-emerald-50 dark:bg-emerald-950/60',
+    accentText: 'text-emerald-600 dark:text-emerald-400',
+    iconName: 'Frame',
+    acceptedFiles: 'image/*',
+    badge: 'No-Crop 1:1',
+  },
+  {
+    id: 'senior-medicine-chart',
+    name: 'Visual Daily Medicine Chart for Seniors',
+    shortDesc: 'Print a large Morning / Afternoon / Night medicine chart with Sun & Moon icons and meal labels.',
+    category: 'life-hacks',
+    categoryLabel: 'Life Hacks',
+    accentBg: 'bg-teal-50 dark:bg-teal-950/60',
+    accentText: 'text-teal-700 dark:text-teal-400',
+    iconName: 'Pill',
+    acceptedFiles: '',
+    badge: 'Sun/Moon PDF',
+  },
+  {
+    id: 'transparent-sign-logo',
+    name: '1-Click Transparent Ink Signature & Logo',
+    shortDesc: 'Strip white paper background from camera signatures or rubber stamps into a crisp transparent PNG.',
+    category: 'life-hacks',
+    categoryLabel: 'Life Hacks',
+    accentBg: 'bg-indigo-50 dark:bg-indigo-950/60',
+    accentText: 'text-indigo-600 dark:text-indigo-400',
+    iconName: 'Droplets',
+    acceptedFiles: 'image/*',
+    badge: 'Alpha PNG',
+  },
   /* ------------------------------------------------------------------------ */
   /*  1. STUDENT & EXAM TOOLS                                                 */
   /* ------------------------------------------------------------------------ */
@@ -853,6 +909,10 @@ export const getToolById = (id: ToolId): ToolDefinition => {
 };
 
 export const FEATURED_UTILITY_IDS: ToolId[] = [
+  'train-journey-card',
+  'whatsapp-dp-fit',
+  'senior-medicine-chart',
+  'transparent-sign-logo',
   'mpesb-vyapam-template',
   'edistrict-bundle-formatter',
   'passport-photo-sheet',

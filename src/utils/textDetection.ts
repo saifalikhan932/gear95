@@ -139,7 +139,7 @@ function sampleColorsFromCanvas(
       const idx = (row * rw + col) * 4;
       const pxRgb: [number, number, number] = [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
       const dist = colorDistSq(pxRgb, bgRgb);
-      if (dist > 1200) {
+      if (dist > 650) {
         bestPixels.push({ dist, rgb: pxRgb });
       }
     }
@@ -194,15 +194,17 @@ function estimateLetterSpacingEm(
   str: string,
   cssWidth: number,
   cssFontHeight: number,
-  fontFamily: PdfStandardFont
+  fontFamily: PdfStandardFont,
+  isBold = false
 ): number {
   const cleanLen = str.trim().length;
   if (cleanLen <= 1 || cssFontHeight <= 0) return 0;
-  const avgAdvanceRatio = fontFamily === 'courier' ? 0.6 : fontFamily === 'times' ? 0.48 : 0.52;
+  const baseAdvanceRatio = fontFamily === 'courier' ? 0.6 : fontFamily === 'times' ? 0.48 : 0.52;
+  const avgAdvanceRatio = baseAdvanceRatio + (isBold ? 0.035 : 0);
   const expectedWidth = cleanLen * cssFontHeight * avgAdvanceRatio;
   const rawEm = (cssWidth - expectedWidth) / ((cleanLen - 1) * cssFontHeight);
   if (Math.abs(rawEm) < 0.015) return 0;
-  return Number(Math.max(-0.03, Math.min(0.14, rawEm)).toFixed(3));
+  return Number(Math.max(-0.03, Math.min(0.16, rawEm)).toFixed(3));
 }
 
 export async function extractEditableTextSpans(
@@ -230,12 +232,17 @@ export async function extractEditableTextSpans(
 
     const baselineX = tx[4];
     const baselineY = tx[5];
+    const style = textContent.styles?.[item.fontName];
+    const styleAscent = (style as { ascent?: number } | undefined)?.ascent;
+    const ascentRatio =
+      typeof styleAscent === 'number' && styleAscent > 0.55 && styleAscent < 1.08
+        ? styleAscent
+        : 0.85;
     const cssW = Math.max(4, (item.width || 0) * viewport.scale);
     // Tightly bound box to glyph metrics so nearby table grid lines remain untouched
     const cssH = Math.max(6, cssFontHeight * 1.06);
-    const topY = baselineY - cssFontHeight * 0.86;
+    const topY = baselineY - cssFontHeight * ascentRatio;
 
-    const style = textContent.styles?.[item.fontName];
     const skewRatio = tx[2] / Math.max(1, cssFontHeight);
     const { fontFamily, isBold, isItalic } = classifyFont(
       item.fontName || '',
@@ -306,7 +313,8 @@ export async function extractEditableTextSpans(
       run.str,
       run.width,
       cssFontHeight,
-      run.fontFamily
+      run.fontFamily,
+      run.isBold
     );
     const lineHeightRatio = Number(
       Math.max(1, Math.min(1.45, run.height / Math.max(1, cssFontHeight))).toFixed(2)

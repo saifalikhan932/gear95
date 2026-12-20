@@ -3,6 +3,7 @@ import React, { useId } from 'react';
 interface BrandLogoProps {
   size?: 'sm' | 'md' | 'lg';
   showTagline?: boolean;
+  lightText?: boolean;
   className?: string;
 }
 
@@ -105,6 +106,7 @@ export const Gear95Mark: React.FC<{ className?: string }> = ({ className = 'w-9 
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   size = 'md',
   showTagline = false,
+  lightText = false,
   className = '',
 }) => {
   const iconDim = size === 'sm' ? 'w-8 h-8' : size === 'lg' ? 'w-10 h-10' : 'w-9 h-9';
@@ -115,11 +117,19 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
       <Gear95Mark className={`${iconDim} shrink-0 drop-shadow-xs`} />
       <div className="flex flex-col leading-none">
         <span className={`font-display font-extrabold tracking-[-0.03em] ${textSize}`}>
-          <span className="text-[#0F172A] dark:text-white">Gear</span>
-          <span className="text-[#2563EB] dark:text-[#3B82F6]">95</span>
+          <span className={lightText ? 'text-white' : 'text-[#0F172A] dark:text-white'}>
+            Gear
+          </span>
+          <span className={lightText ? 'text-sky-400' : 'text-[#2563EB] dark:text-[#3B82F6]'}>
+            95
+          </span>
         </span>
         {showTagline && (
-          <span className="mt-0.5 text-[10px] font-medium tracking-wide text-slate-500 dark:text-slate-400">
+          <span
+            className={`mt-0.5 text-[10px] font-medium tracking-wide ${
+              lightText ? 'text-slate-300' : 'text-slate-500 dark:text-slate-400'
+            }`}
+          >
             Free Online PDF Editor &amp; All-in-One Tools
           </span>
         )}

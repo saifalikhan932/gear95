@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import { Loader2, LogOut, X } from 'lucide-react';
 
 interface LogoutConfirmModalProps {
+  title?: string;
   userEmail?: string;
   onCancel: () => void;
   onConfirm: () => Promise<void>;
 }
 
 export const LogoutConfirmModal: React.FC<LogoutConfirmModalProps> = ({
+  title = 'Are you sure you want to log out?',
   userEmail,
   onCancel,
   onConfirm,
@@ -56,7 +58,7 @@ export const LogoutConfirmModal: React.FC<LogoutConfirmModalProps> = ({
           id="logout-confirm-title"
           className="font-display text-lg font-extrabold text-slate-900 dark:text-white"
         >
-          Are you sure you want to log out?
+          {title}
         </h2>
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
           {userEmail

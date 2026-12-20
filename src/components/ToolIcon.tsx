@@ -56,6 +56,10 @@ import {
   FileSpreadsheet,
   Presentation,
   FolderArchive,
+  TrainFront,
+  Frame,
+  Pill,
+  Droplets,
   File,
 } from 'lucide-react';
 
@@ -116,6 +120,10 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   FileSpreadsheet,
   Presentation,
   FolderArchive,
+  TrainFront,
+  Frame,
+  Pill,
+  Droplets,
 };
 
 export const ToolIcon: React.FC<{ name: string; className?: string }> = ({

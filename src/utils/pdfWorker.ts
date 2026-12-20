@@ -30,7 +30,7 @@ export async function renderPdfPageToCanvas(
   const dpr =
     typeof renderDpr === 'number' && renderDpr > 0
       ? renderDpr
-      : Math.max(2.5, Math.min(window.devicePixelRatio || 1, 3));
+      : Math.max(3, Math.min(window.devicePixelRatio || 1, 3.5));
 
   canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
   canvas.height = Math.max(1, Math.floor(viewport.height * dpr));

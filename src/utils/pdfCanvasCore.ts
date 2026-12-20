@@ -24,16 +24,29 @@ export function createCanvas(width: number, height: number, fill = '#FFFFFF'): {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
 } {
+  const logicalW = Math.max(1, Math.round(width));
+  const logicalH = Math.max(1, Math.round(height));
+  // Automatically promote standard 200-DPI A4 and 16:9 slide canvases to 300-DPI (1.5x) backing store
+  // while preserving logical coordinate compatibility across every generator tool.
+  const isHighDpiTarget =
+    (logicalW === A4_CANVAS_PORTRAIT.width && logicalH === A4_CANVAS_PORTRAIT.height) ||
+    (logicalW === A4_CANVAS_LANDSCAPE.width && logicalH === A4_CANVAS_LANDSCAPE.height) ||
+    (logicalW === 1600 && logicalH === 900);
+  const dpiScale = isHighDpiTarget ? 1.5 : 1;
+
   const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(width));
-  canvas.height = Math.max(1, Math.round(height));
+  canvas.width = Math.max(1, Math.round(logicalW * dpiScale));
+  canvas.height = Math.max(1, Math.round(logicalH * dpiScale));
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) {
     throw new Error('Unable to create HTML5 2D canvas context.');
   }
+  if (dpiScale !== 1) {
+    ctx.setTransform(dpiScale, 0, 0, dpiScale, 0, 0);
+  }
   if (fill) {
     ctx.fillStyle = fill;
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillRect(0, 0, logicalW, logicalH);
   }
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
@@ -206,13 +219,14 @@ export async function canvasesToPdfOutput(
 
   for (let i = 0; i < canvases.length; i++) {
     const canvas = canvases[i];
-    const previewUrl = canvas.toDataURL('image/jpeg', 0.93);
+    const previewUrl = canvas.toDataURL('image/jpeg', 0.94);
     previewDataUrls.push(previewUrl);
-    const jpgBlobPage = await canvasToBlob(canvas, 'image/jpeg', i === 0 ? 0.94 : 0.93);
     if (i === 0) {
-      firstJpgBlob = jpgBlobPage;
+      firstJpgBlob = await canvasToBlob(canvas, 'image/jpeg', 0.95);
     }
-    const embedded = await pdfDoc.embedJpg(await jpgBlobPage.arrayBuffer());
+    // Embed lossless PNG at 300 DPI so fine typography, table hairlines, and signatures never pixelate on zoom
+    const pngBlobPage = await canvasToBlob(canvas, 'image/png', 1);
+    const embedded = await pdfDoc.embedPng(await pngBlobPage.arrayBuffer());
     const page = pdfDoc.addPage(pageSize);
     page.drawImage(embedded, {
       x: 0,

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, FileSpreadsheet, FileUp, Plus } from 'lucide-react';
+import { Eye, FileSpreadsheet, PenTool, Plus, Sigma } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { downloadBytes } from '../../utils/pdfWorker';
 import { applyTargetKbToPdf } from '../../utils/pdfTools';
@@ -14,7 +14,8 @@ import {
   renderSpreadsheetToPdf,
   type SpreadsheetSheet,
 } from '../../utils/ooxmlOffice';
-import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
+import { DocPreviewCard } from './ToolPageShell';
+import { OfficeEditorShell } from './OfficeEditorShell';
 
 interface ExcelSheetEditorViewProps {
   onBack: () => void;
@@ -31,7 +32,7 @@ const STARTER_SHEETS: SpreadsheetSheet[] = [
         ['Lamination Pouch Box', '3', '320', '=B4*C4', '=D4*0.18', '=D4+E4'],
         ['TOTAL', '=SUM(B2:B4)', '', '=SUM(D2:D4)', '=SUM(E2:E4)', '=SUM(F2:F4)'],
       ],
-      10,
+      12,
       6
     ),
   },
@@ -39,9 +40,14 @@ const STARTER_SHEETS: SpreadsheetSheet[] = [
 
 export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBack }) => {
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
-  const [sheets, setSheets] = useState<SpreadsheetSheet[]>(STARTER_SHEETS);
+  const [history, setHistory] = useState<SpreadsheetSheet[][]>([STARTER_SHEETS]);
+  const [histIdx, setHistIdx] = useState(0);
+  const sheets = history[histIdx] || STARTER_SHEETS;
+
   const [activeIdx, setActiveIdx] = useState(0);
   const [focusedCell, setFocusedCell] = useState<{ r: number; c: number } | null>({ r: 1, c: 3 });
+  const [zoom, setZoom] = useState(100);
+  const [viewMode, setViewMode] = useState<'canvas' | 'pdf-preview'>('canvas');
   const [targetKb, setTargetKb] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
@@ -52,6 +58,12 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
   const fileRef = useRef<HTMLInputElement>(null);
   const activeSheet = sheets[activeIdx] || sheets[0];
 
+  const commitSheets = (updater: (prev: SpreadsheetSheet[]) => SpreadsheetSheet[]) => {
+    const next = updater(sheets);
+    setHistory((prev) => [...prev.slice(0, histIdx + 1), next].slice(-30));
+    setHistIdx((i) => Math.min(29, i + 1));
+  };
+
   const handleUploadFile = async (file?: File) => {
     if (!file) return;
     if (!requireAuthForAction()) return;
@@ -59,7 +71,8 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
     setBusy(true);
     try {
       const parsed = await parseSpreadsheetFile(file);
-      setSheets(parsed);
+      setHistory([parsed]);
+      setHistIdx(0);
       setActiveIdx(0);
     } catch (e) {
       setErr(e instanceof Error ? e.message : 'Unable to parse .xlsx / .csv file.');
@@ -76,12 +89,12 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
         .then((res) => setPdfOutput(res))
         .catch(() => {})
         .finally(() => setBusy(false));
-    }, 220);
+    }, 240);
     return () => clearTimeout(t);
   }, [activeSheet]);
 
   const updateCell = (r: number, c: number, value: string) => {
-    setSheets((prev) =>
+    commitSheets((prev) =>
       prev.map((s, idx) =>
         idx === activeIdx
           ? {
@@ -96,7 +109,7 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
   };
 
   const addRow = () => {
-    setSheets((prev) =>
+    commitSheets((prev) =>
       prev.map((s, idx) => {
         if (idx !== activeIdx) return s;
         const colCount = s.cells[0]?.length || 6;
@@ -106,7 +119,7 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
   };
 
   const addCol = () => {
-    setSheets((prev) =>
+    commitSheets((prev) =>
       prev.map((s, idx) =>
         idx === activeIdx ? { ...s, cells: s.cells.map((r) => [...r, '']) } : s
       )
@@ -116,10 +129,17 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
   const addSheet = () => {
     const newSheet: SpreadsheetSheet = {
       name: `Sheet${sheets.length + 1}`,
-      cells: normalizeGridShape([['Column A', 'Column B', 'Column C']], 10, 6),
+      cells: normalizeGridShape([['Column A', 'Column B', 'Column C']], 12, 6),
     };
-    setSheets((prev) => [...prev, newSheet]);
+    commitSheets((prev) => [...prev, newSheet]);
     setActiveIdx(sheets.length);
+  };
+
+  const insertAutoSum = () => {
+    if (!focusedCell) return;
+    const colLetter = colIndexToLetter(focusedCell.c);
+    const endRow = Math.max(2, focusedCell.r);
+    updateCell(focusedCell.r, focusedCell.c, `=SUM(${colLetter}2:${colLetter}${endRow})`);
   };
 
   const handleDownloadXlsx = async () => {
@@ -162,13 +182,7 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
       : '';
 
   return (
-    <ToolPageShell
-      title="Live Excel (.xlsx / .csv) Spreadsheet Editor"
-      subtitle="Open and edit .xlsx or .csv sheets with live SUM / AVERAGE / MIN / MAX formula evaluation offline, then export to Excel, CSV, or Print PDF."
-      icon={FileSpreadsheet}
-      accentClass="bg-emerald-50 text-emerald-700"
-      onBack={onBack}
-    >
+    <>
       <input
         ref={fileRef}
         type="file"
@@ -180,168 +194,217 @@ export const ExcelSheetEditorView: React.FC<ExcelSheetEditorViewProps> = ({ onBa
         }}
       />
 
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              if (!requireAuthForAction()) return;
-              fileRef.current?.click();
-            }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
-          >
-            <FileUp className="h-4 w-4" />
-            <span>Open .XLSX / .CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={addRow}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Row</span>
-          </button>
-          <button
-            type="button"
-            onClick={addCol}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 px-2.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Col</span>
-          </button>
-        </div>
+      <OfficeEditorShell
+        title={activeSheet.name || 'Gear95 Spreadsheet'}
+        subtitleBadge="100% Offline Excel Studio • Formula Engine + Vector PDF"
+        icon={FileSpreadsheet}
+        iconAccentClass="bg-emerald-50 text-emerald-700"
+        onBack={onBack}
+        onOpenFile={() => {
+          if (!requireAuthForAction()) return;
+          fileRef.current?.click();
+        }}
+        openFileLabel="Open .XLSX/.CSV"
+        primaryExportLabel="Export .XLSX"
+        primaryExportClass="bg-emerald-600 hover:bg-emerald-700 text-white"
+        onPrimaryExport={() => void handleDownloadXlsx()}
+        secondaryExportLabel=".CSV"
+        onSecondaryExport={() => void handleDownloadCsv()}
+        onExportPdf={() => void handleDownloadPdf()}
+        exportPdfLabel="Landscape PDF"
+        busy={busy || !pdfOutput}
+        error={err}
+        zoom={zoom}
+        onZoomChange={setZoom}
+        canUndo={histIdx > 0}
+        canRedo={histIdx < history.length - 1}
+        onUndo={() => setHistIdx((i) => Math.max(0, i - 1))}
+        onRedo={() => setHistIdx((i) => Math.min(history.length - 1, i + 1))}
+        targetKb={targetKb}
+        onTargetKbChange={setTargetKb}
+        ribbon={
+          <>
+            <div className="flex items-center rounded-lg border border-slate-200 bg-white p-0.5 dark:border-slate-700 dark:bg-slate-800">
+              {(['canvas', 'pdf-preview'] as const).map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setViewMode(m)}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                    viewMode === m
+                      ? 'bg-[#2563EB] text-white'
+                      : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300'
+                  }`}
+                >
+                  {m === 'canvas' ? (
+                    <>
+                      <PenTool className="h-3 w-3" />
+                      <span>Edit Grid</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3 w-3" />
+                      <span>PDF Preview</span>
+                    </>
+                  )}
+                </button>
+              ))}
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void handleDownloadXlsx()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export .XLSX</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDownloadCsv()}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-          >
-            <span>.CSV</span>
-          </button>
-        </div>
-      </div>
-
-      {err && (
-        <div className="mb-4 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
-          {err}
-        </div>
-      )}
-
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <div className="space-y-3 rounded-3xl border border-slate-200 bg-white p-4 shadow-sm xl:col-span-7">
-          {/* Formula bar */}
-          <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2">
-            <span className="rounded-md bg-white px-2 py-0.5 font-mono text-xs font-extrabold text-[#2563EB] shadow-2xs">
-              {focusedCell ? `${colIndexToLetter(focusedCell.c)}${focusedCell.r + 1}` : 'A1'}
-            </span>
-            <span className="text-xs font-bold text-slate-400">fx</span>
-            <input
-              type="text"
-              value={focusedRaw}
-              onChange={(e) => {
-                if (focusedCell) updateCell(focusedCell.r, focusedCell.c, e.target.value);
-              }}
-              placeholder="Enter value or formula like =SUM(B2:B4)"
-              className="w-full bg-transparent font-mono text-xs font-semibold text-slate-800 outline-none"
-            />
-          </div>
-
-          {/* Sheet tabs */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            {sheets.map((s, idx) => (
-              <button
-                key={`${s.name}-${idx}`}
-                type="button"
-                onClick={() => setActiveIdx(idx)}
-                className={`rounded-lg px-3 py-1 text-xs font-bold ${
-                  idx === activeIdx
-                    ? 'bg-[#2563EB] text-white'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                }`}
-              >
-                {s.name}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={addRow}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Row</span>
+            </button>
+            <button
+              type="button"
+              onClick={addCol}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Col</span>
+            </button>
             <button
               type="button"
               onClick={addSheet}
-              className="rounded-lg border border-dashed border-slate-300 px-2.5 py-1 text-xs font-bold text-slate-500 hover:border-blue-400 hover:text-[#2563EB]"
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50"
             >
-              + Sheet
+              <Plus className="h-3.5 w-3.5" />
+              <span>Sheet</span>
             </button>
+            <button
+              type="button"
+              onClick={insertAutoSum}
+              disabled={!focusedCell}
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-40"
+            >
+              <Sigma className="h-3.5 w-3.5" />
+              <span>Auto SUM</span>
+            </button>
+          </>
+        }
+      >
+        {viewMode === 'pdf-preview' ? (
+          <div className="mx-auto max-w-4xl">
+            <DocPreviewCard
+              title="Landscape Print PDF Preview"
+              previewUrls={pdfOutput?.previewDataUrls || []}
+              busy={busy}
+              onDownloadPdf={() => void handleDownloadPdf()}
+            />
           </div>
+        ) : (
+          <div className="mx-auto max-w-6xl space-y-3">
+            {/* Formula Bar */}
+            <div className="flex items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <span className="rounded-lg bg-emerald-600 px-2.5 py-1 text-xs font-extrabold text-white">
+                {focusedCell
+                  ? `${colIndexToLetter(focusedCell.c)}${focusedCell.r + 1}`
+                  : 'A1'}
+              </span>
+              <span className="text-xs font-extrabold italic text-slate-400">fx</span>
+              <input
+                type="text"
+                value={focusedRaw}
+                onChange={(e) => {
+                  if (!focusedCell) return;
+                  updateCell(focusedCell.r, focusedCell.c, e.target.value);
+                }}
+                placeholder="Enter value or formula (=SUM(B2:B4), =B2*C2, =AVERAGE(C2:C4))..."
+                className="flex-1 bg-transparent px-2 py-1 font-mono text-xs font-semibold text-slate-900 outline-none dark:text-white"
+              />
+            </div>
 
-          {/* Grid */}
-          <div className="max-h-[430px] overflow-auto rounded-2xl border border-slate-200">
-            <table className="w-full border-collapse text-xs">
-              <thead className="sticky top-0 z-10 bg-slate-100">
-                <tr>
-                  <th className="w-9 border border-slate-200 bg-slate-100 px-2 py-1.5 text-center font-bold text-slate-500">
-                    #
-                  </th>
-                  {Array.from({ length: colCount }, (_, c) => (
-                    <th
-                      key={c}
-                      className="min-w-[96px] border border-slate-200 px-2 py-1.5 text-center font-bold text-slate-600"
-                    >
-                      {colIndexToLetter(c)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {activeSheet.cells.map((row, rIdx) => (
-                  <tr key={rIdx}>
-                    <td className="border border-slate-200 bg-slate-50 px-2 py-1 text-center font-bold text-slate-400">
-                      {rIdx + 1}
-                    </td>
-                    {row.map((cell, cIdx) => {
-                      const isFocused = focusedCell?.r === rIdx && focusedCell?.c === cIdx;
-                      const displayed = isFocused
-                        ? cell
-                        : evaluateCellDisplay(cell, activeSheet.cells);
-                      return (
-                        <td key={cIdx} className="border border-slate-200 p-0">
-                          <input
-                            type="text"
-                            value={displayed}
-                            onFocus={() => setFocusedCell({ r: rIdx, c: cIdx })}
-                            onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
-                            className={`w-full px-2 py-1.5 outline-none ${
-                              isFocused ? 'bg-blue-50 ring-2 ring-[#2563EB] ring-inset' : 'bg-white'
-                            } ${rIdx === 0 ? 'font-bold text-slate-900' : 'text-slate-700'}`}
-                          />
+            {/* Crisp Spreadsheet Canvas */}
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+              <div className="overflow-x-auto">
+                <table
+                  className="w-full border-collapse"
+                  style={{ fontSize: `${Math.max(10, Math.round((12 * zoom) / 100))}px` }}
+                >
+                  <thead>
+                    <tr className="bg-slate-100 text-[11px] font-extrabold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      <th className="w-10 border-b border-r border-slate-200 py-2 text-center">#</th>
+                      {Array.from({ length: colCount }).map((_, cIdx) => (
+                        <th
+                          key={cIdx}
+                          className="min-w-[125px] border-b border-r border-slate-200 py-2 text-center"
+                        >
+                          {colIndexToLetter(cIdx)}
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {activeSheet.cells.map((row, rIdx) => (
+                      <tr key={rIdx} className={rIdx === 0 ? 'bg-blue-50/70 dark:bg-blue-950/30' : ''}>
+                        <td className="border-b border-r border-slate-200 bg-slate-50 text-center text-[11px] font-bold text-slate-500 dark:bg-slate-800/60">
+                          {rIdx + 1}
                         </td>
-                      );
-                    })}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
+                        {row.map((raw, cIdx) => {
+                          const isFocused = focusedCell?.r === rIdx && focusedCell?.c === cIdx;
+                          const display = isFocused
+                            ? raw
+                            : evaluateCellDisplay(raw, activeSheet.cells);
+                          return (
+                            <td
+                              key={cIdx}
+                              className={`border-b border-r border-slate-200 p-0 ${
+                                isFocused ? 'ring-2 ring-inset ring-emerald-600' : ''
+                              }`}
+                            >
+                              <input
+                                type="text"
+                                value={display}
+                                onFocus={() => setFocusedCell({ r: rIdx, c: cIdx })}
+                                onChange={(e) => updateCell(rIdx, cIdx, e.target.value)}
+                                className={`w-full bg-transparent px-2.5 py-2 outline-none ${
+                                  rIdx === 0
+                                    ? 'font-extrabold text-slate-900 dark:text-white'
+                                    : 'font-medium text-slate-800 dark:text-slate-100'
+                                }`}
+                              />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
 
-        <div className="xl:col-span-5">
-          <DocPreviewCard
-            title="Print-Ready Landscape Sheet Preview"
-            previewUrls={pdfOutput?.previewDataUrls || []}
-            busy={busy}
-            targetKb={targetKb}
-            onTargetKbChange={setTargetKb}
-            onDownloadPdf={handleDownloadPdf}
-            pdfLabel="Export .PDF"
-          />
-        </div>
-      </div>
-    </ToolPageShell>
+              {/* Sheet Tabs Strip */}
+              <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-900">
+                {sheets.map((s, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setActiveIdx(idx)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                      idx === activeIdx
+                        ? 'bg-emerald-600 text-white shadow-xs'
+                        : 'bg-white text-slate-600 ring-1 ring-slate-200 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300'
+                    }`}
+                  >
+                    {s.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={addSheet}
+                  className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Sheet</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </OfficeEditorShell>
+    </>
   );
 };

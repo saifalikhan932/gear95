@@ -129,6 +129,24 @@ const MunicipalVitalView = lazy(() =>
 const FamilyDocCardView = lazy(() =>
   import('./components/tools/FamilyDocCardView').then((m) => ({ default: m.FamilyDocCardView }))
 );
+const TrainJourneyCardView = lazy(() =>
+  import('./components/tools/TrainJourneyCardView').then((m) => ({
+    default: m.TrainJourneyCardView,
+  }))
+);
+const WhatsappDpFitView = lazy(() =>
+  import('./components/tools/WhatsappDpFitView').then((m) => ({ default: m.WhatsappDpFitView }))
+);
+const SeniorMedicineChartView = lazy(() =>
+  import('./components/tools/SeniorMedicineChartView').then((m) => ({
+    default: m.SeniorMedicineChartView,
+  }))
+);
+const TransparentSignLogoView = lazy(() =>
+  import('./components/tools/TransparentSignLogoView').then((m) => ({
+    default: m.TransparentSignLogoView,
+  }))
+);
 const WordDocxEditorView = lazy(() =>
   import('./components/tools/WordDocxEditorView').then((m) => ({ default: m.WordDocxEditorView }))
 );
@@ -247,6 +265,10 @@ const CUSTOM_TOOL_IDS = new Set<ToolId>([
   'landlord-noc-pack',
   'municipal-vital-pack',
   'family-doc-card',
+  'train-journey-card',
+  'whatsapp-dp-fit',
+  'senior-medicine-chart',
+  'transparent-sign-logo',
   'word-docx-editor',
   'excel-xlsx-editor',
   'pptx-slide-editor',
@@ -254,6 +276,15 @@ const CUSTOM_TOOL_IDS = new Set<ToolId>([
 
 export function App() {
   const isNative = isNativeApp();
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  useEffect(() => {
+    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const isMobileUi = isNative || isMobileViewport;
   const {
     user,
     loading: authLoading,
@@ -519,14 +550,9 @@ export function App() {
     hapticTap('light');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     setMobileTab(tab);
-    if (tab === 'editor') {
+    if (tab === 'scanner') {
       lastEditorReturnTabRef.current = 'home';
-      setRoute({
-        view: 'editor-picker',
-        toolId: 'edit-pdf',
-        initialTab: 'edit',
-        initialMode: 'edit-text',
-      });
+      setRoute({ view: 'scanner' });
     } else {
       setRoute({ view: 'home' });
     }
@@ -567,10 +593,8 @@ export function App() {
         return true;
       }
       setRoute({ view: 'home' });
-      if (isNative) {
-        setMobileTab(
-          lastEditorReturnTabRef.current === 'editor' ? 'home' : lastEditorReturnTabRef.current
-        );
+      if (isMobileUi) {
+        setMobileTab(lastEditorReturnTabRef.current);
       }
       return true;
     }
@@ -580,24 +604,22 @@ export function App() {
       route.view === 'custom-tool'
     ) {
       setRoute({ view: 'home' });
-      if (isNative) {
-        setMobileTab(
-          lastEditorReturnTabRef.current === 'editor' ? 'home' : lastEditorReturnTabRef.current
-        );
+      if (isMobileUi) {
+        setMobileTab(lastEditorReturnTabRef.current);
       }
       return true;
     }
     if (route.view === 'tool') {
       setRoute({ view: 'home' });
-      if (isNative) setMobileTab('tools');
+      if (isMobileUi) setMobileTab('tools');
       return true;
     }
     if (route.view === 'editor-picker') {
       setRoute({ view: 'home' });
-      if (isNative) setMobileTab('home');
+      if (isMobileUi) setMobileTab('home');
       return true;
     }
-    if (isNative && mobileTab !== 'home') {
+    if (isMobileUi && mobileTab !== 'home') {
       setMobileTab('home');
       return true;
     }
@@ -612,7 +634,7 @@ export function App() {
     nativeSavedFile,
     downloadModal.open,
     route.view,
-    isNative,
+    isMobileUi,
     mobileTab,
   ]);
 
@@ -718,7 +740,7 @@ export function App() {
               onToggleDarkMode={() => setDarkMode((d) => !d)}
               onExit={() => {
                 setRoute({ view: 'home' });
-                if (isNative && mobileTab === 'editor') setMobileTab('home');
+                if (isMobileUi) setMobileTab(lastEditorReturnTabRef.current);
               }}
               registerBackHandler={(fn) => {
                 editorBackHandlerRef.current = fn;
@@ -763,16 +785,16 @@ export function App() {
             onGoHome={() => {
               window.scrollTo({ top: 0, behavior: 'smooth' });
               setRoute({ view: 'home' });
-              if (isNative) setMobileTab('home');
+              if (isMobileUi) setMobileTab('home');
             }}
             onSelectTool={handleSelectTool}
             onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
-            isNative={isNative}
+            isNative={isMobileUi}
             onOpenAdmin={openAdminIfOwner}
           />
 
           <div className="flex-1">
-            {route.view === 'home' && isNative && mobileTab === 'about' && (
+            {route.view === 'home' && isMobileUi && mobileTab === 'about' && (
               <MobileAboutView
                 darkMode={darkMode}
                 onToggleDarkMode={() => {
@@ -784,14 +806,14 @@ export function App() {
               />
             )}
 
-            {route.view === 'home' && (!isNative || mobileTab === 'home' || mobileTab === 'tools') && (
+            {route.view === 'home' && (!isMobileUi || mobileTab === 'home' || mobileTab === 'tools') && (
               <LandingPage
                 onOpenPdfInEditor={(file) => openFileInEditor(file, 'edit', 'edit-text')}
                 onOpenPdfBytesInEditor={openBytesInEditor}
                 onTrySamplePdf={() => openSampleInEditor('edit', 'edit-text')}
                 onSelectTool={handleSelectTool}
                 onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
-                isNative={isNative}
+                isNative={isMobileUi}
                 mobileTab={mobileTab === 'tools' ? 'tools' : 'home'}
                 onGoToToolsTab={() => handleMobileTabChange('tools')}
               />
@@ -802,12 +824,8 @@ export function App() {
                 <DocumentScannerView
                   onBack={() => {
                     setRoute({ view: 'home' });
-                    if (isNative) {
-                      setMobileTab(
-                        lastEditorReturnTabRef.current === 'editor'
-                          ? 'home'
-                          : lastEditorReturnTabRef.current
-                      );
+                    if (isMobileUi) {
+                      setMobileTab(lastEditorReturnTabRef.current);
                     }
                   }}
                   onOpenInEditor={openBytesInEditor}
@@ -820,12 +838,8 @@ export function App() {
                 <OcrToolView
                   onBack={() => {
                     setRoute({ view: 'home' });
-                    if (isNative) {
-                      setMobileTab(
-                        lastEditorReturnTabRef.current === 'editor'
-                          ? 'home'
-                          : lastEditorReturnTabRef.current
-                      );
+                    if (isMobileUi) {
+                      setMobileTab(lastEditorReturnTabRef.current);
                     }
                   }}
                   onOpenInEditor={openBytesInEditor}
@@ -836,12 +850,8 @@ export function App() {
             {route.view === 'custom-tool' && (() => {
               const handleCustomBack = () => {
                 setRoute({ view: 'home' });
-                if (isNative) {
-                  setMobileTab(
-                    lastEditorReturnTabRef.current === 'editor'
-                      ? 'home'
-                      : lastEditorReturnTabRef.current
-                  );
+                if (isMobileUi) {
+                  setMobileTab(lastEditorReturnTabRef.current);
                 }
               };
               const renderCustom = () => {
@@ -915,6 +925,14 @@ export function App() {
                     return <MunicipalVitalView onBack={handleCustomBack} />;
                   case 'family-doc-card':
                     return <FamilyDocCardView onBack={handleCustomBack} />;
+                  case 'train-journey-card':
+                    return <TrainJourneyCardView onBack={handleCustomBack} />;
+                  case 'whatsapp-dp-fit':
+                    return <WhatsappDpFitView onBack={handleCustomBack} />;
+                  case 'senior-medicine-chart':
+                    return <SeniorMedicineChartView onBack={handleCustomBack} />;
+                  case 'transparent-sign-logo':
+                    return <TransparentSignLogoView onBack={handleCustomBack} />;
                   case 'word-docx-editor':
                     return <WordDocxEditorView onBack={handleCustomBack} />;
                   case 'excel-xlsx-editor':
@@ -945,7 +963,7 @@ export function App() {
                     tool={getToolById(route.toolId)}
                     onBack={() => {
                       setRoute({ view: 'home' });
-                      if (isNative) setMobileTab('tools');
+                      if (isMobileUi) setMobileTab('tools');
                     }}
                     onOpenInEditor={openBytesInEditor}
                   />
@@ -956,17 +974,17 @@ export function App() {
             {route.view === 'editor-picker' && (() => {
               const tool = getToolById(route.toolId);
               return (
-                <main className={`mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8 ${isNative ? 'pb-24' : ''}`}>
+                <main className={`mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8 ${isMobileUi ? 'pb-24' : ''}`}>
                   <button
                     type="button"
                     onClick={() => {
                       setRoute({ view: 'home' });
-                      if (isNative) setMobileTab('home');
+                      if (isMobileUi) setMobileTab('home');
                     }}
                     className="mb-6 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
                   >
                     <ArrowLeft className="h-4 w-4" />
-                    <span>{isNative ? 'Back' : 'All PDF Tools'}</span>
+                    <span>{isMobileUi ? 'Back' : 'All PDF Tools'}</span>
                   </button>
 
                   <div className="text-center">
@@ -1049,7 +1067,7 @@ export function App() {
             })()}
           </div>
 
-          {!isNative && (
+          {!isMobileUi && (
             <Footer
               onGoHome={() => {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1061,7 +1079,7 @@ export function App() {
           )}
 
           {/* Prominent "Scan Document" Floating Action Button on Mobile */}
-          {isNative && route.view === 'home' && (mobileTab === 'home' || mobileTab === 'tools') && (
+          {isMobileUi && route.view === 'home' && (mobileTab === 'home' || mobileTab === 'tools') && (
             <button
               type="button"
               onClick={() => {
@@ -1069,22 +1087,21 @@ export function App() {
                 handleSelectTool('scan-pdf');
               }}
               aria-label="Scan Document"
-              className="fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#2563EB] to-[#1D4ED8] px-5 py-3.5 text-sm font-bold text-white shadow-xl shadow-blue-600/35 transition-transform active:scale-95"
+              className="fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-[#2563EB] to-indigo-600 px-5 py-3.5 text-sm font-bold text-white shadow-xl shadow-blue-600/35 transition-transform active:scale-95"
             >
               <Camera className="h-5 w-5" />
               <span>Scan Document</span>
             </button>
           )}
 
-          {isNative && (
+          {isMobileUi && (
             <MobileBottomNav
               activeTab={
-                route.view === 'tool' ||
-                route.view === 'scanner' ||
-                route.view === 'ocr' ||
-                route.view === 'custom-tool'
-                  ? 'tools'
-                  : mobileTab
+                route.view === 'scanner'
+                  ? 'scanner'
+                  : route.view === 'tool' || route.view === 'ocr' || route.view === 'custom-tool'
+                    ? 'tools'
+                    : mobileTab
               }
               onSelectTab={handleMobileTabChange}
             />

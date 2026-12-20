@@ -216,6 +216,8 @@ const FOOTER_QUICK_TOOLS: Array<{ id: ToolId; label: string }> = [
   { id: 'merge-pdf', label: 'Merge PDFs' },
   { id: 'compress-pdf', label: 'Compress PDF (Target KB)' },
   { id: 'jpg-to-pdf', label: 'JPG / Photo to PDF' },
+  { id: 'train-journey-card', label: 'Train Journey Card' },
+  { id: 'whatsapp-dp-fit', label: 'WhatsApp Full-DP Fit' },
   { id: 'gov-card-a4-print', label: 'ID Card A4 Print Saver' },
   { id: 'exam-resizer', label: 'Exam Photo & Sign Resizer' },
   { id: 'word-docx-editor', label: 'Live Word (.docx) Editor' },
@@ -244,26 +246,30 @@ export const Footer: React.FC<{
 
   return (
     <>
-      <footer className="border-t border-slate-200 bg-slate-50/70 pt-14 pb-10 transition-colors dark:border-slate-800 dark:bg-[#0B1120]">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+      <footer className="relative overflow-hidden border-t-4 border-[#2563EB] bg-gradient-to-br from-[#0F172A] via-[#131E3A] to-[#172554] pt-14 pb-10 text-slate-300 shadow-inner">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 left-1/2 h-48 w-[640px] -translate-x-1/2 rounded-full bg-blue-500/10 blur-3xl"
+        />
+        <div className="relative mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 gap-10 md:grid-cols-12">
             {/* Left Column: Brand & 100% Offline Privacy Promise */}
             <div className="space-y-4 md:col-span-5">
               <button type="button" onClick={onGoHome} className="focus:outline-none">
-                <BrandLogo size="sm" showTagline />
+                <BrandLogo size="sm" showTagline lightText />
               </button>
-              <p className="max-w-md text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-                Fast, print-accurate PDF editor, document scanner, CSC/Student utilities, and live Office editors engineered for Web, Android, Windows, macOS &amp; iOS.
+              <p className="max-w-md text-sm leading-relaxed text-slate-300/90">
+                Fast, 300-DPI print-accurate PDF editor, document scanner, everyday Indian utility makers, and live Office editors engineered for Web, Android, Windows, macOS &amp; iOS.
               </p>
-              <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50/90 px-3.5 py-2 text-xs font-bold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+              <div className="inline-flex items-center gap-2 rounded-2xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2 text-xs font-bold text-emerald-300 backdrop-blur-xs">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-400" />
                 <span>100% Offline Privacy Promise • Files Stay on Your Device</span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
+              <p className="text-xs text-slate-400">
                 Official Support:{' '}
                 <a
                   href="mailto:computersaif932@gmail.com"
-                  className="font-semibold text-[#2563EB] hover:underline dark:text-blue-400"
+                  className="font-semibold text-sky-400 hover:text-sky-300 hover:underline"
                 >
                   computersaif932@gmail.com
                 </a>
@@ -272,7 +278,7 @@ export const Footer: React.FC<{
 
             {/* Middle Column: Quick Tool Links */}
             <div className="md:col-span-4">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
                 Quick Tool Links
               </h3>
               <ul className="mt-4 grid grid-cols-1 gap-2.5 text-sm sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
@@ -287,7 +293,7 @@ export const Footer: React.FC<{
                           onGoHome();
                         }
                       }}
-                      className="text-left font-medium text-slate-600 transition-colors hover:text-[#2563EB] dark:text-slate-400 dark:hover:text-blue-400"
+                      className="text-left font-medium text-slate-300 transition-colors hover:text-sky-300"
                     >
                       {item.label}
                     </button>
@@ -298,10 +304,10 @@ export const Footer: React.FC<{
 
             {/* Right Column: Legal & Company Pages */}
             <div className="md:col-span-3">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-900 dark:text-white">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-sky-300">
                 Company &amp; Legal
               </h3>
-              <ul className="mt-4 space-y-2.5 text-sm font-medium text-slate-600 dark:text-slate-400">
+              <ul className="mt-4 space-y-2.5 text-sm font-medium text-slate-300">
                 {LEGAL_POLICY_LINKS.map((link) => (
                   <li key={link.id}>
                     <a
@@ -310,7 +316,7 @@ export const Footer: React.FC<{
                         e.preventDefault();
                         setLegalModal(link.id);
                       }}
-                      className="transition-colors hover:text-[#2563EB] dark:hover:text-blue-400"
+                      className="transition-colors hover:text-sky-300"
                     >
                       {link.label}
                     </a>
@@ -321,19 +327,19 @@ export const Footer: React.FC<{
           </div>
 
           {/* Bottom Copyright Bar */}
-          <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-slate-200/80 pt-6 text-xs text-slate-500 sm:flex-row dark:border-slate-800 dark:text-slate-400">
+          <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-white/10 pt-6 text-xs text-slate-400 sm:flex-row">
             <div>© {new Date().getFullYear()} Gear95. All rights reserved. Zero Server File Uploads.</div>
             <div className="flex items-center gap-3">
               <a
                 href="mailto:computersaif932@gmail.com"
-                className="font-semibold text-slate-600 hover:text-[#2563EB] dark:text-slate-300"
+                className="font-semibold text-sky-400 hover:text-sky-300"
               >
                 computersaif932@gmail.com
               </a>
               <button
                 type="button"
                 onClick={handleVersionTap}
-                className="rounded-md px-1.5 py-0.5 text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-300"
+                className="rounded-md bg-white/5 px-2 py-0.5 text-xs font-semibold text-slate-300 hover:bg-white/10 hover:text-white"
                 title="Gear95 Offline Edition"
               >
                 v1.0.0

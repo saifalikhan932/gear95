@@ -151,11 +151,19 @@ export const Navbar: React.FC<NavbarProps> = ({
     <>
       <header
         ref={navRef}
-        className={`sticky top-0 relative border-b border-slate-200/80 bg-white/92 shadow-xs backdrop-blur-xl transition-colors dark:border-slate-800 dark:bg-[#0F172A]/95 ${
+        className={`sticky top-0 relative border-b border-indigo-100/90 bg-gradient-to-b from-white via-white to-blue-50/35 shadow-sm backdrop-blur-xl transition-colors dark:border-slate-800 dark:from-[#0F172A] dark:via-[#0F172A] dark:to-slate-900/95 ${
           openMenu || mobileOpen ? 'z-[60]' : 'z-40'
         }`}
       >
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
+      <div
+        aria-hidden="true"
+        className="h-[3px] w-full bg-gradient-to-r from-[#2563EB] via-indigo-500 to-cyan-500"
+      />
+      <div
+        className={`mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8 ${
+          isNative ? 'h-14' : 'h-16'
+        }`}
+      >
         {/* Left: Custom SVG Logo */}
         <button
           type="button"
@@ -163,7 +171,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           className="group flex shrink-0 items-center rounded-lg py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
           aria-label="Gear95 Home"
         >
-          <BrandLogo size="md" />
+          <BrandLogo size={isNative ? 'sm' : 'md'} />
         </button>
 
         {/* Center/Left Navigation Dropdowns (Web / Desktop only — Hover + Touch Click) */}
@@ -663,20 +671,22 @@ export const Navbar: React.FC<NavbarProps> = ({
             <button
               type="button"
               onClick={() => handlePick('edit-pdf')}
-              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[#2563EB] px-3.5 py-2 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] sm:inline-flex"
+              className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-gradient-to-r from-[#2563EB] to-indigo-600 px-3.5 py-2 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 transition-all hover:from-[#1D4ED8] hover:to-indigo-700 active:scale-[0.98] sm:inline-flex"
             >
               <Sparkles className="h-4 w-4" />
               <span>Open PDF Editor</span>
             </button>
           )}
 
-          {!isNative && user && (
+          {user && (
             <button
               type="button"
               onClick={() => requestSignOut()}
               title={`Sign out (${user.email})`}
               aria-label="Sign out"
-              className="hidden h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 sm:inline-flex dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+              className={`h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:border-red-200 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:border-red-900 dark:hover:bg-red-950/40 dark:hover:text-red-400 ${
+                isNative ? 'inline-flex' : 'hidden sm:inline-flex sm:h-10 sm:w-10'
+              }`}
             >
               <LogOut className="h-4 w-4" />
             </button>

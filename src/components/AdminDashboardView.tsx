@@ -12,6 +12,7 @@ import {
   FileText,
   IndianRupee,
   Loader2,
+  LogOut,
   Megaphone,
   RefreshCw,
   RotateCcw,
@@ -44,6 +45,7 @@ import {
 } from '../utils/pdfCanvasCore';
 import { downloadBytes } from '../utils/pdfWorker';
 import { BrandLogo } from './BrandLogo';
+import { LogoutConfirmModal } from './LogoutConfirmModal';
 import { AdminVerificationCard } from './AdminPinModal';
 
 interface AdminDashboardViewProps {
@@ -87,8 +89,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     adminToggleBlock,
     siteAnnouncement,
     updateSiteAnnouncement,
+    signOutUser,
     isDemoMode,
   } = useAuth();
+
+  const [showAdminLogoutConfirm, setShowAdminLogoutConfirm] = useState(false);
 
   const isAdminAuthorized = Boolean(
     user &&
@@ -531,6 +536,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             >
               <FileText className="h-3.5 w-3.5" />
               <span>{exportBusy === 'pdf' ? 'Generating...' : 'Download Admin PDF Report'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowAdminLogoutConfirm(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Admin Logout</span>
             </button>
           </div>
         </div>
@@ -1071,6 +1084,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </>
         )}
       </main>
+
+      {showAdminLogoutConfirm && (
+        <LogoutConfirmModal
+          title="Are you sure you want to log out of Admin Console?"
+          userEmail={user?.email}
+          onCancel={() => setShowAdminLogoutConfirm(false)}
+          onConfirm={async () => {
+            setShowAdminLogoutConfirm(false);
+            await signOutUser();
+            onBack();
+          }}
+        />
+      )}
     </div>
   );
 };

@@ -68,23 +68,26 @@ const ToolGridCard: React.FC<ToolGridCardProps> = ({
     }}
     className={`group relative flex cursor-pointer flex-col items-start rounded-2xl border text-left shadow-xs transition-all hover:-translate-y-0.5 hover:border-blue-400 hover:shadow-lg hover:shadow-blue-600/5 ${
       featured
-        ? 'border-blue-200/90 bg-gradient-to-br from-white via-white to-blue-50/70 p-5 sm:p-6 dark:border-blue-900/70 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/30 dark:hover:border-blue-500'
-        : 'border-slate-200/90 bg-white p-5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70'
+        ? 'border-blue-200/90 bg-gradient-to-br from-white via-white to-blue-50/70 p-4 sm:p-6 dark:border-blue-900/70 dark:from-slate-900 dark:via-slate-900 dark:to-blue-950/30 dark:hover:border-blue-500'
+        : 'border-slate-200/90 bg-white p-3.5 sm:p-5 dark:border-slate-800 dark:bg-slate-900/80 dark:hover:border-blue-500/70'
     }`}
   >
-    <div className="mb-3.5 flex w-full items-start justify-between gap-2">
+    <div className="mb-2.5 flex w-full items-start justify-between gap-1.5 sm:mb-3.5 sm:gap-2">
       <div
         className={`flex shrink-0 items-center justify-center rounded-xl transition-transform group-hover:scale-105 ${
-          featured ? 'h-14 w-14 shadow-xs' : 'h-12 w-12'
+          featured ? 'h-12 w-12 sm:h-14 sm:w-14 shadow-xs' : 'h-10 w-10 sm:h-12 sm:w-12'
         } ${tool.accentBg} ${tool.accentText}`}
       >
-        <ToolIcon name={tool.iconName} className={featured ? 'h-7 w-7' : 'h-6 w-6'} />
+        <ToolIcon
+          name={tool.iconName}
+          className={featured ? 'h-6 w-6 sm:h-7 sm:w-7' : 'h-5 w-5 sm:h-6 sm:w-6'}
+        />
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
         {tool.badge && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-blue-600 dark:bg-blue-950 dark:text-blue-300">
-            <Sparkles className="h-2.5 w-2.5" />
+          <span className="inline-flex items-center gap-0.5 rounded-full bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-blue-600 sm:gap-1 sm:px-2.5 sm:text-[10px] dark:bg-blue-950 dark:text-blue-300">
+            <Sparkles className="hidden h-2.5 w-2.5 sm:inline" />
             {tool.badge}
           </span>
         )}
@@ -93,25 +96,25 @@ const ToolGridCard: React.FC<ToolGridCardProps> = ({
           aria-label={isFav ? `Unpin ${tool.name}` : `Pin ${tool.name} to Home`}
           title={isFav ? 'Unpin from Home' : 'Pin to Home'}
           onClick={(e) => onToggleFavorite(e, tool.id)}
-          className={`rounded-lg p-1.5 transition-colors ${
+          className={`rounded-lg p-1 transition-colors sm:p-1.5 ${
             isFav
               ? 'bg-amber-50 text-amber-500 dark:bg-amber-950/50 dark:text-amber-400'
               : 'text-slate-300 hover:bg-slate-100 hover:text-amber-400 dark:text-slate-600 dark:hover:bg-slate-800'
           }`}
         >
-          <Star className={`h-4 w-4 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`} />
+          <Star className={`h-3.5 w-3.5 sm:h-4 sm:w-4 ${isFav ? 'fill-amber-400 text-amber-400' : ''}`} />
         </button>
       </div>
     </div>
 
     <h3
       className={`line-clamp-2 w-full font-display font-bold leading-snug text-slate-900 group-hover:text-[#2563EB] dark:text-white dark:group-hover:text-blue-400 ${
-        featured ? 'text-lg font-extrabold' : 'text-base'
+        featured ? 'text-sm font-extrabold sm:text-lg' : 'text-[13px] sm:text-base'
       }`}
     >
       {tool.name}
     </h3>
-    <p className="mt-1.5 line-clamp-1 w-full text-xs text-slate-500 dark:text-slate-400">
+    <p className="mt-1 line-clamp-1 w-full text-[11px] text-slate-500 sm:mt-1.5 sm:text-xs dark:text-slate-400">
       {tool.shortDesc}
     </p>
     {featured && (
@@ -186,8 +189,61 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
   return (
     <main className={isNative ? 'pb-24' : ''}>
-      {/* Hero Section */}
-      {showHero && (
+      {/* Hero Section (Compact Mobile App Header Card on Mobile/Native, Full SaaS Hero on Desktop) */}
+      {showHero && isNative && (
+        <section className="mx-auto max-w-4xl px-4 pb-2 pt-3">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".pdf,application/pdf"
+            onChange={handleFileChange}
+            className="hidden"
+          />
+          <div className="overflow-hidden rounded-3xl bg-gradient-to-br from-[#1D4ED8] via-[#2563EB] to-indigo-600 p-4 text-white shadow-lg shadow-blue-600/20">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-blue-50 backdrop-blur-xs">
+                <ShieldCheck className="h-3 w-3" />
+                <span>100% Offline • Instant PDF Studio</span>
+              </span>
+              <span className="text-[10px] font-bold text-blue-100">300 DPI Pro</span>
+            </div>
+            <h1 className="font-display mt-2.5 text-lg font-extrabold leading-snug text-white">
+              Edit, Scan &amp; Create Print-Grade PDFs
+            </h1>
+            <p className="mt-0.5 text-[11px] font-medium text-blue-100/90">
+              Open any PDF to edit exact matching text, signatures &amp; ID cards offline.
+            </p>
+            <div className="mt-3.5 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('medium');
+                  if (!requireAuthForAction()) return;
+                  fileInputRef.current?.click();
+                }}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-white px-4 py-2.5 text-xs font-extrabold text-[#1D4ED8] shadow-sm active:scale-[0.98]"
+              >
+                <FileUp className="h-4 w-4" />
+                <span>Open PDF to Edit</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('light');
+                  if (!requireAuthForAction()) return;
+                  onTrySamplePdf();
+                }}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-white/30 bg-white/10 px-3.5 py-2.5 text-xs font-bold text-white backdrop-blur-xs active:scale-[0.98]"
+              >
+                <Wand2 className="h-3.5 w-3.5" />
+                <span>Sample</span>
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {showHero && !isNative && (
       <section className="relative overflow-hidden bg-white pb-8 pt-10 transition-colors dark:bg-[#0F172A]">
         {/* Subtle Royal Blue radial accent */}
         <div
@@ -291,77 +347,195 @@ export const LandingPage: React.FC<LandingPageProps> = ({
       </section>
       )}
 
-      {/* Viral Referral Banner Card + Native Mobile Home */}
+      {/* Dedicated Native Mobile App Home Layout (Distinct App Experience) */}
       {isNative && mobileTab === 'home' && (
         <>
-          <section className="mx-auto max-w-4xl px-4 pb-5">
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-blue-50 p-4 shadow-xs">
-              <div className="flex items-center gap-3">
-                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm">
-                  <Gift className="h-5 w-5" />
-                </span>
-                <div>
-                  <div className="text-sm font-extrabold text-slate-900">
-                    Refer 3 Friends &amp; Get 1 Month Pro Free
-                  </div>
-                  <div className="text-xs font-semibold text-emerald-700">
-                    {user
-                      ? `${user.referralCount || 0}/3 friends joined • Share your invite link`
-                      : 'Invite 3 friends on WhatsApp to unlock 30 days of Gear95 Pro'}
-                  </div>
-                </div>
-              </div>
+          {/* Quick Search + Horizontal Scrollable Category Chips */}
+          <section className="mx-auto max-w-4xl px-4 pb-4 pt-3">
+            <div className="relative mb-3">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search tools (Train Card, DP Fit, PDF Edit...)"
+                className="w-full rounded-2xl border border-slate-200 bg-slate-50 py-2.5 pr-4 pl-10 text-xs font-semibold text-slate-900 outline-none focus:border-[#2563EB] focus:bg-white dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-1">
               <button
                 type="button"
-                onClick={() => {
-                  hapticTap('medium');
-                  if (!user) {
-                    openAuthModal(false);
-                    return;
-                  }
-                  setShowReferralModal(true);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700"
+                onClick={() => setActiveCategory('all')}
+                className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-extrabold transition-all ${
+                  activeCategory === 'all'
+                    ? 'bg-gradient-to-r from-[#2563EB] to-indigo-600 text-white shadow-xs'
+                    : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
+                }`}
               >
-                <Share2 className="h-3.5 w-3.5" />
-                <span>Share on WhatsApp</span>
+                All ({TOOLS.length})
               </button>
-            </div>
-          </section>
-
-          <section className="mx-auto max-w-4xl px-4 pb-6">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="inline-flex items-center gap-1.5 font-display text-lg font-extrabold text-slate-900 dark:text-white">
-                <Sparkles className="h-4 w-4 text-[#2563EB]" />
-                <span>Popular Indian Utility Tools</span>
-              </h2>
-              {onGoToToolsTab && (
+              {TOOL_CATEGORIES.map((cat) => (
                 <button
+                  key={`mobile-chip-${cat.id}`}
                   type="button"
-                  onClick={() => {
-                    hapticTap('light');
-                    onGoToToolsTab();
-                  }}
-                  className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] dark:text-blue-400"
+                  onClick={() => setActiveCategory(cat.id)}
+                  className={`shrink-0 whitespace-nowrap rounded-full px-3.5 py-1.5 text-xs font-bold transition-all ${
+                    activeCategory === cat.id
+                      ? 'bg-gradient-to-r from-[#2563EB] to-indigo-600 text-white shadow-xs'
+                      : 'border border-slate-200 bg-white text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200'
+                  }`}
                 >
-                  <span>All {TOOLS.length} Tools</span>
-                  <ArrowRight className="h-3.5 w-3.5" />
+                  {cat.title}
                 </button>
-              )}
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {featuredTools.map((tool) => (
-                <ToolGridCard
-                  key={`native-featured-${tool.id}`}
-                  tool={tool}
-                  featured
-                  isFav={favoriteIds.includes(tool.id)}
-                  onSelect={onSelectTool}
-                  onToggleFavorite={handleToggleFavorite}
-                />
               ))}
             </div>
           </section>
+
+          {/* If Category Chip or Search is active on Mobile Home, show instant 2-column native grid */}
+          {(activeCategory !== 'all' || normalizedQuery.length > 0) ? (
+            <section className="mx-auto max-w-4xl px-4 pb-6">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                  {activeCategory === 'all'
+                    ? 'Search Results'
+                    : TOOL_CATEGORIES.find((c) => c.id === activeCategory)?.title}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCategory('all');
+                    setSearchQuery('');
+                  }}
+                  className="text-xs font-bold text-[#2563EB]"
+                >
+                  Reset
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {TOOLS.filter(
+                  (t) =>
+                    (activeCategory === 'all' || t.category === activeCategory) &&
+                    (!normalizedQuery ||
+                      t.name.toLowerCase().includes(normalizedQuery) ||
+                      t.shortDesc.toLowerCase().includes(normalizedQuery))
+                ).map((tool) => (
+                  <button
+                    key={`mob-cat-card-${tool.id}`}
+                    type="button"
+                    onClick={() => {
+                      hapticTap('light');
+                      onSelectTool(tool.id);
+                    }}
+                    className="flex flex-col items-start rounded-2xl border border-slate-200/90 bg-white p-3.5 text-left shadow-xs transition-transform active:scale-[0.97] dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <span
+                      className={`mb-2.5 flex h-10 w-10 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+                    >
+                      <ToolIcon name={tool.iconName} className="h-5 w-5" />
+                    </span>
+                    <div className="line-clamp-2 font-display text-xs font-extrabold leading-snug text-slate-900 dark:text-white">
+                      {tool.name}
+                    </div>
+                    <div className="mt-1 truncate text-[10.5px] font-semibold text-slate-500">
+                      {tool.categoryLabel}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
+          ) : (
+            <>
+              <section className="mx-auto max-w-4xl px-4 pb-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50 via-white to-blue-50 p-4 shadow-xs">
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-sm">
+                      <Gift className="h-5 w-5" />
+                    </span>
+                    <div>
+                      <div className="text-sm font-extrabold text-slate-900">
+                        Refer 3 Friends &amp; Get 1 Month Pro Free
+                      </div>
+                      <div className="text-xs font-semibold text-emerald-700">
+                        {user
+                          ? `${user.referralCount || 0}/3 friends joined • Share invite link`
+                          : 'Invite 3 friends on WhatsApp to unlock 30 days Pro'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      hapticTap('medium');
+                      if (!user) {
+                        openAuthModal(false);
+                        return;
+                      }
+                      setShowReferralModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs hover:bg-emerald-700"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span>Share</span>
+                  </button>
+                </div>
+              </section>
+
+              <section className="mx-auto max-w-4xl px-4 pb-6">
+                <div className="mb-3 flex items-center justify-between">
+                  <h2 className="inline-flex items-center gap-1.5 font-display text-base font-extrabold text-slate-900 dark:text-white">
+                    <Sparkles className="h-4 w-4 text-[#2563EB]" />
+                    <span>Life Hacks &amp; Popular Tools</span>
+                  </h2>
+                  {onGoToToolsTab && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        hapticTap('light');
+                        onGoToToolsTab();
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-bold text-[#2563EB] dark:text-blue-400"
+                    >
+                      <span>All {TOOLS.length}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  {featuredTools.map((tool) => (
+                    <button
+                      key={`native-featured-${tool.id}`}
+                      type="button"
+                      onClick={() => {
+                        hapticTap('light');
+                        onSelectTool(tool.id);
+                      }}
+                      className="flex flex-col items-start rounded-2xl border border-blue-200/80 bg-gradient-to-br from-white to-blue-50/40 p-3.5 text-left shadow-xs transition-transform active:scale-[0.97] dark:border-blue-900/60 dark:from-slate-900 dark:to-blue-950/30"
+                    >
+                      <div className="mb-2.5 flex w-full items-center justify-between gap-1">
+                        <span
+                          className={`flex h-10 w-10 items-center justify-center rounded-xl ${tool.accentBg} ${tool.accentText}`}
+                        >
+                          <ToolIcon name={tool.iconName} className="h-5 w-5" />
+                        </span>
+                        {tool.badge && (
+                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[9.5px] font-bold text-[#2563EB]">
+                            {tool.badge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="line-clamp-2 font-display text-xs font-extrabold leading-snug text-slate-900 dark:text-white">
+                        {tool.name}
+                      </div>
+                      <div className="mt-1 truncate text-[10.5px] font-semibold text-slate-500">
+                        {tool.categoryLabel}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
 
           {favoriteTools.length > 0 && (
             <section className="mx-auto max-w-4xl px-4 pb-6">
@@ -512,13 +686,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({
 
         {/* Filter & Search Bar Right Above Tool Grid */}
         <div className="mb-8 flex flex-col-reverse items-stretch justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900/60">
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
             <button
               type="button"
               onClick={() => setActiveCategory('all')}
-              className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
+              className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
                 activeCategory === 'all'
-                  ? 'bg-[#2563EB] text-white shadow-xs'
+                  ? 'bg-gradient-to-r from-[#2563EB] to-indigo-600 text-white shadow-xs'
                   : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
               }`}
             >
@@ -529,9 +703,9 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                 key={cat.id}
                 type="button"
                 onClick={() => setActiveCategory(cat.id)}
-                className={`rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
+                className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
                   activeCategory === cat.id
-                    ? 'bg-[#2563EB] text-white shadow-xs'
+                    ? 'bg-gradient-to-r from-[#2563EB] to-indigo-600 text-white shadow-xs'
                     : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                 }`}
               >
@@ -611,7 +785,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
                   </div>
                 </div>
 
-                <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:gap-5">
                   {catTools.map((tool) => (
                     <ToolGridCard
                       key={tool.id}

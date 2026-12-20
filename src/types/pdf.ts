@@ -1,4 +1,5 @@
 export type ToolCategory =
+  | 'life-hacks'
   | 'student-exam'
   | 'mp-online-csc'
   | 'shop-business'
@@ -75,7 +76,11 @@ export type ToolId =
   | 'family-doc-card'
   | 'word-docx-editor'
   | 'excel-xlsx-editor'
-  | 'pptx-slide-editor';
+  | 'pptx-slide-editor'
+  | 'train-journey-card'
+  | 'whatsapp-dp-fit'
+  | 'senior-medicine-chart'
+  | 'transparent-sign-logo';
 
 export interface ToolDefinition {
   id: ToolId;
