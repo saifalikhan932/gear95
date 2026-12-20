@@ -1,8 +1,9 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Camera, FileUp, Loader2, ShieldCheck, Wand2 } from 'lucide-react';
+import { ArrowLeft, Camera, Download, FileUp, Loader2, ShieldCheck, Wand2, X } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { Gear95Mark } from './components/BrandLogo';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { Footer } from './components/SeoSections';
@@ -191,7 +192,11 @@ import {
   type NativeSavedFileInfo,
 } from './utils/nativeFile';
 import type { EditorTab, EditorToolMode, ToolId } from './types/pdf';
-import type { DownloadPlatformId } from './config/downloads';
+import {
+  APP_DOWNLOADS,
+  getDownloadAnchorProps,
+  type DownloadPlatformId,
+} from './config/downloads';
 
 const ONBOARDING_KEY = 'gear95-onboarding-done-v1';
 
@@ -262,6 +267,16 @@ const CUSTOM_TOOL_IDS = new Set<ToolId>([
 export function App() {
   const isNative = isNativeApp();
   const isMobileUi = isNative;
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  useEffect(() => {
+    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const isMobileBrowser = !isNative && isMobileViewport;
+  const [dismissedAppBanner, setDismissedAppBanner] = useState(false);
   const {
     user,
     loading: authLoading,
@@ -773,6 +788,47 @@ export function App() {
             onOpenAdmin={openAdminIfOwner}
           />
 
+          {/* Smart App Banner exclusively on Mobile Web Browsers (!Capacitor.isNativePlatform() && isMobileViewport) */}
+          {isMobileBrowser && !dismissedAppBanner && (
+            <div
+              role="region"
+              aria-label="Download Gear95 Android App"
+              className="border-b border-blue-200/80 bg-gradient-to-r from-blue-50 via-white to-indigo-50 px-3 py-2.5 shadow-xs dark:border-blue-900/60 dark:from-slate-900 dark:via-[#0F172A] dark:to-blue-950/40"
+            >
+              <div className="mx-auto flex max-w-4xl items-center justify-between gap-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Gear95Mark className="h-10 w-10 shrink-0 rounded-xl shadow-xs" />
+                  <div className="min-w-0">
+                    <div className="truncate font-display text-xs font-extrabold text-slate-900 dark:text-white">
+                      Gear95 Android App
+                    </div>
+                    <div className="line-clamp-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Faster offline PDF, Word, Excel &amp; MP Online tools
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <a
+                    {...getDownloadAnchorProps(APP_DOWNLOADS.android)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-indigo-600 px-3 py-2 text-[11px] font-extrabold text-white shadow-xs active:scale-95"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Download APK</span>
+                  </a>
+                  <button
+                    type="button"
+                    aria-label="Dismiss app banner"
+                    onClick={() => setDismissedAppBanner(true)}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 dark:hover:bg-slate-800"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="flex-1">
             {route.view === 'home' && isMobileUi && mobileTab === 'account' && (
               <MobileAboutView
@@ -818,6 +874,7 @@ export function App() {
                 onSelectTool={handleSelectTool}
                 onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
                 isNative={isMobileUi}
+                isMobileBrowser={isMobileBrowser}
                 mobileTab={mobileTab === 'tools' ? 'tools' : 'home'}
                 onGoToToolsTab={() => handleMobileTabChange('tools')}
                 onGoToFilesTab={() => handleMobileTabChange('files')}

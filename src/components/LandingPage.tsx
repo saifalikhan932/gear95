@@ -41,6 +41,7 @@ interface LandingPageProps {
   onSelectTool: (toolId: ToolId) => void;
   onOpenDownloadModal: (focus?: DownloadPlatformId | null) => void;
   isNative?: boolean;
+  isMobileBrowser?: boolean;
   mobileTab?: 'home' | 'tools';
   onGoToToolsTab?: () => void;
   onGoToFilesTab?: () => void;
@@ -271,6 +272,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   onSelectTool,
   onOpenDownloadModal,
   isNative = false,
+  isMobileBrowser = false,
   mobileTab = 'home',
   onGoToToolsTab,
   onGoToFilesTab,
@@ -503,6 +505,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               </p>
             </div>
           </div>
+
+          {/* Mobile Web Browser Prominent APK Pill CTA Right Below Main Upload Button */}
+          {!isNative && isMobileBrowser && (
+            <div className="mt-4 flex justify-center">
+              <a
+                {...getDownloadAnchorProps(APP_DOWNLOADS.android)}
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-emerald-600 to-teal-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-md shadow-emerald-600/20 active:scale-95"
+              >
+                <Smartphone className="h-4 w-4" />
+                <span>Get Android App (APK)</span>
+                <Download className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          )}
 
           <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-slate-500 dark:text-slate-400">
             <button
