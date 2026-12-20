@@ -12,7 +12,6 @@ import {
   FileText,
   IndianRupee,
   Loader2,
-  LogOut,
   Megaphone,
   RefreshCw,
   RotateCcw,
@@ -45,7 +44,6 @@ import {
 } from '../utils/pdfCanvasCore';
 import { downloadBytes } from '../utils/pdfWorker';
 import { BrandLogo } from './BrandLogo';
-import { LogoutConfirmModal } from './LogoutConfirmModal';
 import { AdminVerificationCard } from './AdminPinModal';
 
 interface AdminDashboardViewProps {
@@ -90,11 +88,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     siteAnnouncement,
     updateSiteAnnouncement,
     deleteSiteAnnouncement,
-    signOutUser,
     isDemoMode,
   } = useAuth();
 
-  const [showAdminLogoutConfirm, setShowAdminLogoutConfirm] = useState(false);
   const [showExitWorkspaceConfirm, setShowExitWorkspaceConfirm] = useState(false);
 
   const isAdminAuthorized = Boolean(
@@ -353,7 +349,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       ctx.fillStyle = '#93C5FD';
       ctx.font = `600 22px ${UI_FONT_STACK}`;
       ctx.fillText(
-        `Generated: ${new Date().toLocaleString('en-IN')}   •   Owner: ${ADMIN_OWNER_EMAIL}`,
+        `Generated: ${new Date().toLocaleString('en-IN')}   •   Owner Console`,
         margin,
         136
       );
@@ -461,7 +457,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       const msg = err instanceof Error ? err.message : 'Failed to save config/site banner.';
       setBannerErrorMsg(
         msg.toLowerCase().includes('permission')
-          ? `Firestore permission denied updating config/site. Deploy firestore.rules allowing owner (${ADMIN_OWNER_EMAIL}) write access.`
+          ? 'Firestore permission denied updating config/site. Deploy firestore.rules allowing owner write access.'
           : msg
       );
     } finally {
@@ -484,7 +480,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       const msg = err instanceof Error ? err.message : 'Failed to delete banner from config/site.';
       setBannerErrorMsg(
         msg.toLowerCase().includes('permission')
-          ? `Firestore permission denied updating config/site. Deploy firestore.rules allowing owner (${ADMIN_OWNER_EMAIL}) write access.`
+          ? 'Firestore permission denied updating config/site. Deploy firestore.rules allowing owner write access.'
           : msg
       );
     } finally {
@@ -521,7 +517,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
             >
               <ArrowLeft className="h-4 w-4" />
-              <span>Back to Website</span>
+              <span>Back to Workspace</span>
             </button>
             <BrandLogo size="sm" />
             <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-1 text-[11px] font-extrabold text-indigo-700">
@@ -562,14 +558,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             >
               <FileText className="h-3.5 w-3.5" />
               <span>{exportBusy === 'pdf' ? 'Generating...' : 'Download Admin PDF Report'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAdminLogoutConfirm(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>Admin Logout</span>
             </button>
           </div>
         </div>
@@ -1165,19 +1153,6 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
         </div>
-      )}
-
-      {showAdminLogoutConfirm && (
-        <LogoutConfirmModal
-          title="Are you sure you want to log out of Admin Console?"
-          userEmail={user?.email}
-          onCancel={() => setShowAdminLogoutConfirm(false)}
-          onConfirm={async () => {
-            setShowAdminLogoutConfirm(false);
-            await signOutUser();
-            onBack();
-          }}
-        />
       )}
     </div>
   );

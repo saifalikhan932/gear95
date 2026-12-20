@@ -261,15 +261,7 @@ const CUSTOM_TOOL_IDS = new Set<ToolId>([
 
 export function App() {
   const isNative = isNativeApp();
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
-  );
-  useEffect(() => {
-    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-  const isMobileUi = isNative || isMobileViewport;
+  const isMobileUi = isNative;
   const {
     user,
     loading: authLoading,
@@ -356,12 +348,21 @@ export function App() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!isAdminOwner && (showAdminPin || showAdminDashboard || adminVerified)) {
+    if (!isAdminOwner && (isAdminRoute || showAdminPin || showAdminDashboard || adminVerified)) {
+      setIsAdminRoute(false);
       setShowAdminPin(false);
       setShowAdminDashboard(false);
       setAdminVerified(false);
+      setRoute({ view: 'home' });
+      try {
+        if (isAdminPath(window.location.pathname)) {
+          window.history.replaceState({}, '', '/');
+        }
+      } catch {
+        // ignore
+      }
     }
-  }, [authLoading, isAdminOwner, showAdminPin, showAdminDashboard, adminVerified]);
+  }, [authLoading, isAdminOwner, isAdminRoute, showAdminPin, showAdminDashboard, adminVerified]);
 
   const exitAdmin = useCallback(() => {
     setIsAdminRoute(false);
@@ -690,8 +691,8 @@ export function App() {
           <Loader2 className="h-9 w-9 animate-spin text-[#2563EB]" />
           <p className="mt-3 text-sm font-semibold">Loading Gear95...</p>
         </div>
-      ) : isAdminRoute || showAdminDashboard ? (
-        isAdminOwner && (adminVerified || showAdminDashboard) ? (
+      ) : (isAdminRoute || showAdminDashboard) && isAdminOwner ? (
+        adminVerified || showAdminDashboard ? (
           <Suspense fallback={<LazyFallback />}>
             <AdminDashboardView verified={adminVerified} onBack={exitAdmin} />
           </Suspense>
