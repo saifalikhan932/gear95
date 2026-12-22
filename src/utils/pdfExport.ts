@@ -13,6 +13,17 @@ import type {
   EditorSnapshot,
   PdfStandardFont,
 } from '../types/pdf';
+import { yieldToUiThread } from './safeImageRuntime';
+import {
+  containsNonWinAnsi,
+  drawMixedScriptTextLine,
+  loadUnicodeFontsForDoc,
+  measureMixedScriptTextWidth,
+  resolveDevanagariFontKey,
+  resolveLatinUnicodeFontKey,
+  type DocUnicodeFontSet,
+  type UnicodeFontKey,
+} from './unicodePdfFonts';
 
 function hexToRgb(hex: string) {
   const clean = hex.replace('#', '').trim();
@@ -140,6 +151,37 @@ async function drawImageObjectOnPage(
   }
 }
 
+function collectNeededUnicodeFontKeys(snapshot: EditorSnapshot): UnicodeFontKey[] {
+  const needed = new Set<UnicodeFontKey>();
+  const scanText = (txt: string, family: PdfStandardFont = 'helvetica', isBold = false) => {
+    if (!containsNonWinAnsi(txt)) return;
+    const hasDev = /[\u0900-\u097F\uA8E0-\uA8FF]/.test(txt);
+    if (hasDev) {
+      needed.add(resolveDevanagariFontKey(isBold));
+    }
+    needed.add(resolveLatinUnicodeFontKey(family, isBold));
+    if (hasDev) {
+      needed.add('devanagari-regular');
+    }
+    needed.add('sans-regular');
+  };
+
+  Object.values(snapshot.textPatches).forEach((patch) => {
+    if (!patch.deleted && patch.newText) {
+      scanText(patch.newText, patch.fontFamily, patch.isBold);
+    }
+  });
+  snapshot.objects.forEach((obj) => {
+    if (obj.type === 'text' && obj.text) {
+      scanText(obj.text, obj.fontFamily || 'helvetica', Boolean(obj.isBold));
+    }
+  });
+  if (snapshot.watermark.enabled && snapshot.watermark.text) {
+    scanText(snapshot.watermark.text, 'helvetica', true);
+  }
+  return Array.from(needed);
+}
+
 export async function exportEditedPdf(
   originalBytes: Uint8Array,
   snapshot: EditorSnapshot
@@ -147,6 +189,11 @@ export async function exportEditedPdf(
   const srcDoc = await PDFDocument.load(originalBytes, { ignoreEncryption: true });
   const outDoc = await PDFDocument.create();
   const fontMap = await loadFontMap(outDoc);
+  const neededUnicodeKeys = collectNeededUnicodeFontKeys(snapshot);
+  const unicodeFonts: DocUnicodeFontSet =
+    neededUnicodeKeys.length > 0
+      ? await loadUnicodeFontsForDoc(outDoc, neededUnicodeKeys)
+      : {};
 
   const pageIndices = snapshot.pages.map((p) => p.originalPageIndex);
   const copiedPages = await outDoc.copyPages(srcDoc, pageIndices);
@@ -154,6 +201,9 @@ export async function exportEditedPdf(
   const totalOutPages = copiedPages.length;
 
   for (let i = 0; i < copiedPages.length; i++) {
+    if (i > 0) {
+      await yieldToUiThread();
+    }
     const page = copiedPages[i];
     const pageState = snapshot.pages[i];
     outDoc.addPage(page);
@@ -181,11 +231,35 @@ export async function exportEditedPdf(
     );
 
     for (const patch of patches) {
-      // Keep cover patch tightly bounded strictly to text glyphs so nearby table borders remain intact
+      const fontSize = Math.max(5, patch.fontSizePts);
+      const isUnicode = !patch.deleted && containsNonWinAnsi(patch.newText);
+      const winFont = pickFont(fontMap, patch.fontFamily, patch.isBold, patch.isItalic);
+
+      let newTextWidthPts = patch.nw * box.width;
+      if (!patch.deleted && patch.newText.trim().length > 0) {
+        if (isUnicode) {
+          newTextWidthPts = measureMixedScriptTextWidth(
+            patch.newText,
+            fontSize,
+            patch.fontFamily,
+            patch.isBold,
+            unicodeFonts
+          );
+        } else {
+          try {
+            newTextWidthPts = winFont.widthOfTextAtSize(patch.newText, fontSize);
+          } catch {
+            newTextWidthPts = patch.nw * box.width;
+          }
+        }
+      }
+
+      // Keep vertical padding ultra-tight so table rules stay untouched; cover old glyphs + any extended text
       const padX = 0.6;
-      const padY = 0.5;
-      const rectX = box.x + patch.nx * box.width - padX;
-      const rectW = Math.max(4, patch.nw * box.width + padX * 2);
+      const padY = 0.4;
+      const rectX = Math.max(box.x, box.x + patch.nx * box.width - padX);
+      const coverW = Math.max(patch.nw * box.width + padX * 2, newTextWidthPts + padX * 2);
+      const rectW = Math.min(box.x + box.width - rectX, Math.max(4, coverW));
       const rectH = Math.max(4, patch.nh * box.height + padY * 2);
       const rectY = box.y + (1 - (patch.ny + patch.nh)) * box.height - padY;
 
@@ -198,30 +272,44 @@ export async function exportEditedPdf(
       });
 
       if (!patch.deleted && patch.newText.trim().length > 0) {
-        const font = pickFont(fontMap, patch.fontFamily, patch.isBold, patch.isItalic);
-        const safeText = sanitizeWinAnsiText(patch.newText);
-        const fontSize = Math.max(5, patch.fontSizePts);
         const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
         const baselineY =
           box.y + (1 - (patch.ny + patch.nh * baselineRatio)) * box.height;
-        const charSpacingPts =
-          patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
-            ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
-            : 0;
+        const inkColor = hexToRgb(patch.textColor || '#111827');
 
-        if (charSpacingPts !== 0) {
-          page.pushOperators(setCharacterSpacing(charSpacingPts));
-        }
-        page.drawText(safeText, {
-          x: box.x + patch.nx * box.width,
-          y: baselineY,
-          size: fontSize,
-          lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
-          font,
-          color: hexToRgb(patch.textColor || '#111827'),
-        });
-        if (charSpacingPts !== 0) {
-          page.pushOperators(setCharacterSpacing(0));
+        if (isUnicode && Object.keys(unicodeFonts).length > 0) {
+          drawMixedScriptTextLine({
+            page,
+            text: patch.newText.replace(/\r?\n/g, ' '),
+            x: box.x + patch.nx * box.width,
+            y: baselineY,
+            size: fontSize,
+            family: patch.fontFamily,
+            isBold: patch.isBold,
+            color: inkColor,
+            unicodeFonts,
+          });
+        } else {
+          const safeText = sanitizeWinAnsiText(patch.newText);
+          const charSpacingPts =
+            patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
+              ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
+              : 0;
+
+          if (charSpacingPts !== 0) {
+            page.pushOperators(setCharacterSpacing(charSpacingPts));
+          }
+          page.drawText(safeText, {
+            x: box.x + patch.nx * box.width,
+            y: baselineY,
+            size: fontSize,
+            lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
+            font: winFont,
+            color: inkColor,
+          });
+          if (charSpacingPts !== 0) {
+            page.pushOperators(setCharacterSpacing(0));
+          }
         }
       }
     }
@@ -312,20 +400,39 @@ export async function exportEditedPdf(
           });
         }
       } else if (obj.type === 'text' && obj.text) {
-        const font = pickFont(fontMap, obj.fontFamily, obj.isBold, obj.isItalic);
         const fontSize = obj.fontSizePts ?? 14;
-        const lines = sanitizeWinAnsiText(obj.text).split('\n');
+        const lines = obj.text.split('\n');
         const lineHeight = fontSize * 1.25;
         const startY = objY + objH - fontSize;
-        lines.forEach((line, lineIdx) => {
-          page.drawText(line, {
-            x: objX,
-            y: startY - lineIdx * lineHeight,
-            size: fontSize,
-            font,
-            color: hexToRgb(obj.color || '#111827'),
+        const inkColor = hexToRgb(obj.color || '#111827');
+        const isUnicodeObj = containsNonWinAnsi(obj.text);
+
+        if (isUnicodeObj && Object.keys(unicodeFonts).length > 0) {
+          lines.forEach((line, lineIdx) => {
+            drawMixedScriptTextLine({
+              page,
+              text: line,
+              x: objX,
+              y: startY - lineIdx * lineHeight,
+              size: fontSize,
+              family: obj.fontFamily || 'helvetica',
+              isBold: Boolean(obj.isBold),
+              color: inkColor,
+              unicodeFonts,
+            });
           });
-        });
+        } else {
+          const font = pickFont(fontMap, obj.fontFamily, obj.isBold, obj.isItalic);
+          lines.forEach((line, lineIdx) => {
+            page.drawText(sanitizeWinAnsiText(line), {
+              x: objX,
+              y: startY - lineIdx * lineHeight,
+              size: fontSize,
+              font,
+              color: inkColor,
+            });
+          });
+        }
       } else if (obj.type === 'image' && obj.imageDataUrl) {
         await drawImageObjectOnPage(outDoc, page, box, obj);
       }
@@ -346,23 +453,49 @@ export async function exportEditedPdf(
 
     // 4. Watermark
     if (snapshot.watermark.enabled && snapshot.watermark.text.trim()) {
-      const wmFont = fontMap.helvetica.bold;
-      const wmText = sanitizeWinAnsiText(snapshot.watermark.text);
+      const rawWm = snapshot.watermark.text.trim();
       const wmSize = snapshot.watermark.fontSize;
-      const textWidth = wmFont.widthOfTextAtSize(wmText, wmSize);
-      const rad = (snapshot.watermark.rotation * Math.PI) / 180;
-      const cx = activeBox.x + activeBox.width / 2 - (textWidth / 2) * Math.cos(rad);
-      const cy = activeBox.y + activeBox.height / 2 - (textWidth / 2) * Math.sin(rad);
+      const wmColor = hexToRgb(snapshot.watermark.color);
+      if (containsNonWinAnsi(rawWm) && Object.keys(unicodeFonts).length > 0) {
+        const textWidth = measureMixedScriptTextWidth(
+          rawWm,
+          wmSize,
+          'helvetica',
+          true,
+          unicodeFonts
+        );
+        const cx = activeBox.x + activeBox.width / 2 - textWidth / 2;
+        const cy = activeBox.y + activeBox.height / 2;
+        drawMixedScriptTextLine({
+          page,
+          text: rawWm,
+          x: cx,
+          y: cy,
+          size: wmSize,
+          family: 'helvetica',
+          isBold: true,
+          color: wmColor,
+          opacity: snapshot.watermark.opacity,
+          unicodeFonts,
+        });
+      } else {
+        const wmFont = fontMap.helvetica.bold;
+        const wmText = sanitizeWinAnsiText(rawWm);
+        const textWidth = wmFont.widthOfTextAtSize(wmText, wmSize);
+        const rad = (snapshot.watermark.rotation * Math.PI) / 180;
+        const cx = activeBox.x + activeBox.width / 2 - (textWidth / 2) * Math.cos(rad);
+        const cy = activeBox.y + activeBox.height / 2 - (textWidth / 2) * Math.sin(rad);
 
-      page.drawText(wmText, {
-        x: cx,
-        y: cy,
-        size: wmSize,
-        font: wmFont,
-        color: hexToRgb(snapshot.watermark.color),
-        opacity: snapshot.watermark.opacity,
-        rotate: degrees(snapshot.watermark.rotation),
-      });
+        page.drawText(wmText, {
+          x: cx,
+          y: cy,
+          size: wmSize,
+          font: wmFont,
+          color: wmColor,
+          opacity: snapshot.watermark.opacity,
+          rotate: degrees(snapshot.watermark.rotation),
+        });
+      }
     }
 
     // 5. Page Numbers

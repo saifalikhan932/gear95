@@ -14,10 +14,14 @@ export interface RecentFileEntry {
   storageDir?: 'downloads' | 'external' | 'documents' | 'cache';
   storagePath?: string;
   source?: 'edited' | 'scanned' | 'converted';
+  isFavorite?: boolean;
+  isTrashed?: boolean;
+  trashedAt?: number;
+  thumbnailDataUrl?: string;
 }
 
 const STORAGE_KEY = 'gear95-recent-files-v1';
-const MAX_RECENT = 20;
+const MAX_RECENT = 24;
 
 type RecentListener = (items: RecentFileEntry[]) => void;
 const recentListeners = new Set<RecentListener>();
@@ -51,16 +55,99 @@ export function subscribeRecentFiles(fn: RecentListener): () => void {
 
 export function addOrUpdateRecentFile(entry: Omit<RecentFileEntry, 'id' | 'updatedAt'>): RecentFileEntry {
   const existing = getRecentFiles();
+  const prevMatch = existing.find(
+    (item) => item.fileName === entry.fileName && item.locationLabel === entry.locationLabel
+  );
   const filtered = existing.filter(
     (item) => !(item.fileName === entry.fileName && item.locationLabel === entry.locationLabel)
   );
   const created: RecentFileEntry = {
     ...entry,
-    id: `rf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    isFavorite: entry.isFavorite ?? prevMatch?.isFavorite ?? false,
+    isTrashed: false,
+    trashedAt: undefined,
+    thumbnailDataUrl: entry.thumbnailDataUrl || prevMatch?.thumbnailDataUrl,
+    id: prevMatch?.id || `rf-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     updatedAt: Date.now(),
   };
   saveRecentList([created, ...filtered]);
   return created;
+}
+
+export function updateRecentFileThumbnail(id: string, thumbnailDataUrl: string): void {
+  const list = getRecentFiles();
+  const next = list.map((item) =>
+    item.id === id ? { ...item, thumbnailDataUrl } : item
+  );
+  saveRecentList(next);
+}
+
+export function toggleFavoriteRecentFile(id: string): RecentFileEntry[] {
+  const next = getRecentFiles().map((item) =>
+    item.id === id ? { ...item, isFavorite: !item.isFavorite } : item
+  );
+  saveRecentList(next);
+  return next;
+}
+
+export function moveRecentFileToTrash(id: string): RecentFileEntry[] {
+  const next = getRecentFiles().map((item) =>
+    item.id === id ? { ...item, isTrashed: true, trashedAt: Date.now() } : item
+  );
+  saveRecentList(next);
+  return next;
+}
+
+export function restoreRecentFileFromTrash(id: string): RecentFileEntry[] {
+  const next = getRecentFiles().map((item) =>
+    item.id === id ? { ...item, isTrashed: false, trashedAt: undefined } : item
+  );
+  saveRecentList(next);
+  return next;
+}
+
+export async function emptyTrashedRecentFiles(): Promise<void> {
+  const all = getRecentFiles();
+  const trashed = all.filter((item) => item.isTrashed);
+  for (const item of trashed) {
+    await deleteRecentFile(item);
+  }
+}
+
+export async function generateTinyBlobThumbnail(
+  blob: Blob,
+  mimeType: string
+): Promise<string | undefined> {
+  if (!mimeType.startsWith('image/') || typeof document === 'undefined') return undefined;
+  const objUrl = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image thumbnail failed'));
+      el.src = objUrl;
+    });
+    const maxW = 180;
+    const scale = Math.min(1, maxW / Math.max(1, img.naturalWidth, img.naturalHeight));
+    const w = Math.max(32, Math.round(img.naturalWidth * scale));
+    const h = Math.max(32, Math.round(img.naturalHeight * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return undefined;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.68);
+    canvas.width = 0;
+    canvas.height = 0;
+    return dataUrl;
+  } catch {
+    return undefined;
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
 }
 
 function base64ToUint8Array(base64: string): Uint8Array {
@@ -254,4 +341,17 @@ export function formatRelativeDate(ts: number): string {
   if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
   return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function formatDateTime(ts: number): string {
+  try {
+    return new Date(ts).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return formatRelativeDate(ts);
+  }
 }

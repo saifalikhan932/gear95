@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import type { DetectedTextSpan, PdfStandardFont } from '../types/pdf';
+import { yieldToUiThread } from './safeImageRuntime';
 
 interface RawGlyphRun {
   str: string;
@@ -77,8 +78,10 @@ function dominantBackgroundRgb(pixels: Array<[number, number, number]>): [number
 }
 
 /**
- * Samples the exact surrounding background color around a text bounding box
- * from the rendered HTML5 canvas, then finds the dominant foreground ink color inside it.
+ * Multi-point surrounding background color sampler:
+ * Reads 4 exterior bands (top, bottom, left endcap, right endcap separated by 2px from ink)
+ * so anti-aliased glyph halos and nearby table grid lines never contaminate paper/card tints,
+ * then extracts dominant ink color from interior pixels.
  */
 function sampleColorsFromCanvas(
   ctx: CanvasRenderingContext2D,
@@ -96,11 +99,12 @@ function sampleColorsFromCanvas(
   const pw = Math.max(1, Math.floor(cssW * dpr));
   const ph = Math.max(1, Math.floor(cssH * dpr));
 
-  const pad = Math.max(2, Math.round(2 * dpr));
-  const rx = Math.max(0, px - pad);
-  const ry = Math.max(0, py - pad);
-  const rw = Math.min(canvasW - rx, pw + pad * 2);
-  const rh = Math.min(canvasH - ry, ph + pad * 2);
+  const outerPad = Math.max(4, Math.round(5 * dpr));
+  const haloGap = Math.max(1, Math.round(1.5 * dpr));
+  const rx = Math.max(0, px - outerPad);
+  const ry = Math.max(0, py - outerPad);
+  const rw = Math.min(canvasW - rx, pw + outerPad * 2);
+  const rh = Math.min(canvasH - ry, ph + outerPad * 2);
 
   if (rw <= 0 || rh <= 0) {
     return { bgColor: '#ffffff', textColor: '#0f172a' };
@@ -108,9 +112,8 @@ function sampleColorsFromCanvas(
 
   const imgData = ctx.getImageData(rx, ry, rw, rh).data;
 
-  // Sample perimeter pixels (tight 2px ring outside the text box) for background
+  // 4-band exterior sampling (skip haloGap adjacent to glyph edge to keep pure surface tint)
   const bgPixels: Array<[number, number, number]> = [];
-
   const innerLeft = px - rx;
   const innerTop = py - ry;
   const innerRight = innerLeft + pw;
@@ -118,16 +121,34 @@ function sampleColorsFromCanvas(
 
   for (let row = 0; row < rh; row++) {
     for (let col = 0; col < rw; col++) {
-      const isPerimeter =
-        row < innerTop || row >= innerBottom || col < innerLeft || col >= innerRight;
-      if (isPerimeter) {
+      const outsideHaloTop = row < innerTop - haloGap;
+      const outsideHaloBottom = row >= innerBottom + haloGap;
+      const outsideHaloLeft = col < innerLeft - haloGap;
+      const outsideHaloRight = col >= innerRight + haloGap;
+      const inOuterRing =
+        outsideHaloTop || outsideHaloBottom || outsideHaloLeft || outsideHaloRight;
+      if (inOuterRing) {
         const idx = (row * rw + col) * 4;
         bgPixels.push([imgData[idx], imgData[idx + 1], imgData[idx + 2]]);
       }
     }
   }
 
-  const bgRgb = dominantBackgroundRgb(bgPixels);
+  const rawBg = dominantBackgroundRgb(
+    bgPixels.length >= 6
+      ? bgPixels
+      : [[255, 255, 255]]
+  );
+  // Refine bgRgb using only exterior samples close to dominant cluster (eliminates nearby borders)
+  const cleanBgCluster = bgPixels.filter((p) => colorDistSq(p, rawBg) < 900);
+  const bgRgb: [number, number, number] =
+    cleanBgCluster.length > 0
+      ? [
+          medianChannel(cleanBgCluster.map((p) => p[0])),
+          medianChannel(cleanBgCluster.map((p) => p[1])),
+          medianChannel(cleanBgCluster.map((p) => p[2])),
+        ]
+      : rawBg;
 
   // Sample interior pixels with highest contrast against bgRgb for text ink color
   const bestPixels: Array<{ dist: number; rgb: [number, number, number] }> = [];
@@ -139,7 +160,7 @@ function sampleColorsFromCanvas(
       const idx = (row * rw + col) * 4;
       const pxRgb: [number, number, number] = [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
       const dist = colorDistSq(pxRgb, bgRgb);
-      if (dist > 650) {
+      if (dist > 600) {
         bestPixels.push({ dist, rgb: pxRgb });
       }
     }
@@ -150,7 +171,7 @@ function sampleColorsFromCanvas(
 
   if (bestPixels.length > 0) {
     bestPixels.sort((a, b) => b.dist - a.dist);
-    const topSlice = bestPixels.slice(0, Math.max(1, Math.ceil(bestPixels.length * 0.25)));
+    const topSlice = bestPixels.slice(0, Math.max(1, Math.ceil(bestPixels.length * 0.28)));
     textRgb = [
       medianChannel(topSlice.map((p) => p.rgb[0])),
       medianChannel(topSlice.map((p) => p.rgb[1])),
@@ -167,20 +188,21 @@ function sampleColorsFromCanvas(
 function classifyFont(
   fontName: string,
   styleFontFamily?: string,
-  skewX = 0
+  skewX = 0,
+  commonFontName?: string
 ): { fontFamily: PdfStandardFont; isBold: boolean; isItalic: boolean } {
-  const combined = `${fontName} ${styleFontFamily || ''}`.toLowerCase();
-  const isBold = /bold|black|heavy|semibold|demi|\bw?700\b|\bw?800\b|\bw?900\b/.test(
+  const combined = `${fontName} ${commonFontName || ''} ${styleFontFamily || ''}`.toLowerCase();
+  const isBold = /bold|black|heavy|semibold|demi|medi|\bw?600\b|\bw?700\b|\bw?800\b|\bw?900\b/.test(
     combined
   );
   const isItalic =
     /italic|oblique|slant/.test(combined) || Math.abs(skewX) > 0.1;
 
   let fontFamily: PdfStandardFont = 'helvetica';
-  if (/courier|mono|consolas|menlo|code|fira|jetbrains/.test(combined)) {
+  if (/courier|mono|consolas|menlo|code|fira|jetbrains|monospace/.test(combined)) {
     fontFamily = 'courier';
   } else if (
-    /times|serif|georgia|garamond|cambria|palatino|baskerville|minion|charter|book/.test(
+    /times|serif|georgia|garamond|cambria|palatino|baskerville|minion|charter|book|tinos/.test(
       combined
     )
   ) {
@@ -233,21 +255,32 @@ export async function extractEditableTextSpans(
     const baselineX = tx[4];
     const baselineY = tx[5];
     const style = textContent.styles?.[item.fontName];
+    let commonFontName = '';
+    try {
+      if (item.fontName && page.commonObjs.has(item.fontName)) {
+        const obj = page.commonObjs.get(item.fontName) as { name?: string } | undefined;
+        commonFontName = obj?.name || '';
+      }
+    } catch {
+      // ignore unavailable font metadata
+    }
     const styleAscent = (style as { ascent?: number } | undefined)?.ascent;
     const ascentRatio =
       typeof styleAscent === 'number' && styleAscent > 0.55 && styleAscent < 1.08
         ? styleAscent
         : 0.85;
-    const cssW = Math.max(4, (item.width || 0) * viewport.scale);
+    const rawCssW = (item.width || 0) * viewport.scale;
+    const cssW = Math.max(4, rawCssW > 1 ? rawCssW : cssFontHeight * str.length * 0.52);
     // Tightly bound box to glyph metrics so nearby table grid lines remain untouched
-    const cssH = Math.max(6, cssFontHeight * 1.06);
+    const cssH = Math.max(6, cssFontHeight * 1.08);
     const topY = baselineY - cssFontHeight * ascentRatio;
 
     const skewRatio = tx[2] / Math.max(1, cssFontHeight);
     const { fontFamily, isBold, isItalic } = classifyFont(
       item.fontName || '',
       style?.fontFamily,
-      skewRatio
+      skewRatio,
+      commonFontName
     );
 
     runs.push({
@@ -264,7 +297,7 @@ export async function extractEditableTextSpans(
     });
   }
 
-  // Sort top-to-bottom, left-to-right, and merge adjacent words on the same line
+  // Sort top-to-bottom, left-to-right, and merge adjacent glyph runs/words on the same line
   runs.sort((a, b) => {
     if (Math.abs(a.baselineY - b.baselineY) <= Math.max(a.height, b.height) * 0.35) {
       return a.x - b.x;
@@ -276,17 +309,20 @@ export async function extractEditableTextSpans(
   for (const run of runs) {
     const prev = merged[merged.length - 1];
     if (prev) {
-      const sameLine = Math.abs(prev.baselineY - run.baselineY) <= prev.height * 0.35;
-      const similarSize = Math.abs(prev.fontSizePts - run.fontSizePts) <= 1.5;
+      const sameLine = Math.abs(prev.baselineY - run.baselineY) <= Math.max(prev.height, run.height) * 0.35;
+      const similarSize = Math.abs(prev.fontSizePts - run.fontSizePts) <= 1.6;
       const sameStyle =
         prev.fontFamily === run.fontFamily &&
         prev.isBold === run.isBold &&
         prev.isItalic === run.isItalic;
       const gap = run.x - (prev.x + prev.width);
-      // Merge if words are on the same line and within normal space width (avoid merging separate table columns)
+      // Merge intra-word kerning splits (even slightly negative kerning or fallback glyph font switches)
+      // plus same-line words within normal space width without bridging across table columns
       const maxWordGap = prev.height * 1.2;
+      const minNegKerning = -Math.max(4, prev.height * 0.45);
+      const isTightContinuation = gap >= minNegKerning && gap <= prev.height * 0.14;
 
-      if (sameLine && similarSize && sameStyle && gap >= -2 && gap <= maxWordGap) {
+      if (sameLine && similarSize && gap >= minNegKerning && (sameStyle ? gap <= maxWordGap : isTightContinuation)) {
         const needsSpace =
           gap > prev.height * 0.16 && !prev.str.endsWith(' ') && !run.str.startsWith(' ');
         prev.str = prev.str + (needsSpace ? ' ' : '') + run.str;
@@ -303,7 +339,12 @@ export async function extractEditableTextSpans(
   const vw = Math.max(1, viewport.width);
   const vh = Math.max(1, viewport.height);
 
-  return merged.map((run, idx) => {
+  const output: DetectedTextSpan[] = [];
+  for (let idx = 0; idx < merged.length; idx++) {
+    if (idx > 0 && idx % 50 === 0) {
+      await yieldToUiThread();
+    }
+    const run = merged[idx];
     const colors = ctx
       ? sampleColorsFromCanvas(ctx, dpr, run.x, run.y, run.width, run.height)
       : { bgColor: '#ffffff', textColor: '#0f172a' };
@@ -320,7 +361,7 @@ export async function extractEditableTextSpans(
       Math.max(1, Math.min(1.45, run.height / Math.max(1, cssFontHeight))).toFixed(2)
     );
 
-    return {
+    output.push({
       id: `p${pageIndex}-span-${idx}`,
       pageIndex,
       str: run.str,
@@ -337,6 +378,7 @@ export async function extractEditableTextSpans(
       baselineOffsetRatio: (run.baselineY - run.y) / Math.max(1, run.height),
       letterSpacingEm,
       lineHeightRatio,
-    };
-  });
+    });
+  }
+  return output;
 }

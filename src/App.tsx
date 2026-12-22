@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Camera, Download, FileUp, Loader2, ShieldCheck, Wand2, X } from 'lucide-react';
+import { ArrowLeft, Download, FileUp, Loader2, ShieldCheck, Wand2, X } from 'lucide-react';
 import { App as CapApp } from '@capacitor/app';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
@@ -7,7 +7,10 @@ import { Gear95Mark } from './components/BrandLogo';
 import { Navbar } from './components/Navbar';
 import { LandingPage } from './components/LandingPage';
 import { Footer } from './components/SeoSections';
-import { RecentFilesPanel } from './components/RecentFilesPanel';
+
+const NativeMobileAppView = lazy(() =>
+  import('./components/NativeMobileAppView').then((m) => ({ default: m.NativeMobileAppView }))
+);
 
 const PdfEditorWorkspace = lazy(() =>
   import('./components/PdfEditorWorkspace').then((m) => ({ default: m.PdfEditorWorkspace }))
@@ -193,7 +196,6 @@ import { SaveAsModal } from './components/SaveAsModal';
 import { BiometricLockScreen } from './components/BiometricLockScreen';
 import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { MobileBottomNav, type MobileTab } from './components/MobileBottomNav';
-import { MobileAboutView } from './components/MobileAboutView';
 import { AuthModal } from './components/AuthModal';
 import { SessionKickedModal } from './components/SessionKickedModal';
 import { UpgradeProModal } from './components/UpgradeProModal';
@@ -361,7 +363,7 @@ export function App() {
   });
 
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
-  const [mobileTab, setMobileTab] = useState<MobileTab>('home');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('files');
   const [pickerDragging, setPickerDragging] = useState(false);
   const [downloadModal, setDownloadModal] = useState<{
     open: boolean;
@@ -444,7 +446,7 @@ export function App() {
 
   const pickerInputRef = useRef<HTMLInputElement>(null);
   const editorBackHandlerRef = useRef<(() => boolean) | null>(null);
-  const lastEditorReturnTabRef = useRef<MobileTab>('home');
+  const lastEditorReturnTabRef = useRef<MobileTab>('files');
 
   useEffect(() => {
     const root = document.documentElement;
@@ -658,11 +660,11 @@ export function App() {
     }
     if (route.view === 'editor-picker') {
       setRoute({ view: 'home' });
-      if (isMobileUi) setMobileTab('home');
+      if (isMobileUi) setMobileTab('files');
       return true;
     }
-    if (isMobileUi && mobileTab !== 'home') {
-      setMobileTab('home');
+    if (isMobileUi && mobileTab !== 'files') {
+      setMobileTab('files');
       return true;
     }
     return false;
@@ -817,22 +819,23 @@ export function App() {
               </div>
             )}
 
-          <Navbar
-            darkMode={darkMode}
-            onToggleDarkMode={() => {
-              hapticTap('light');
-              setDarkMode((d) => !d);
-            }}
-            onGoHome={() => {
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              setRoute({ view: 'home' });
-              if (isMobileUi) setMobileTab('home');
-            }}
-            onSelectTool={handleSelectTool}
-            onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
-            isNative={isMobileUi}
-            onOpenAdmin={openAdminIfOwner}
-          />
+          {!isMobileUi && (
+            <Navbar
+              darkMode={darkMode}
+              onToggleDarkMode={() => {
+                hapticTap('light');
+                setDarkMode((d) => !d);
+              }}
+              onGoHome={() => {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+                setRoute({ view: 'home' });
+              }}
+              onSelectTool={handleSelectTool}
+              onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
+              isNative={false}
+              onOpenAdmin={openAdminIfOwner}
+            />
+          )}
 
           {/* Smart App Banner exclusively on Mobile Web Browsers (!Capacitor.isNativePlatform() && isMobileViewport) */}
           {isMobileBrowser && !dismissedAppBanner && (
@@ -876,54 +879,37 @@ export function App() {
           )}
 
           <div className="flex-1">
-            {route.view === 'home' && isMobileUi && mobileTab === 'account' && (
-              <MobileAboutView
-                darkMode={darkMode}
-                onToggleDarkMode={() => {
-                  hapticTap('light');
-                  setDarkMode((d) => !d);
-                }}
-                onReplayOnboarding={() => setShowOnboarding(true)}
-                onOpenAdmin={openAdminIfOwner}
-              />
+            {route.view === 'home' && isMobileUi && (
+              <Suspense fallback={<LazyFallback />}>
+                <NativeMobileAppView
+                  activeTab={mobileTab}
+                  darkMode={darkMode}
+                  onToggleDarkMode={() => {
+                    hapticTap('light');
+                    setDarkMode((d) => !d);
+                  }}
+                  onOpenPdfFile={(file) => openFileInEditor(file, 'edit', 'edit-text')}
+                  onOpenPdfBytesInEditor={openBytesInEditor}
+                  onTrySamplePdf={() => openSampleInEditor('edit', 'edit-text')}
+                  onSelectTool={handleSelectTool}
+                  onReplayOnboarding={() => setShowOnboarding(true)}
+                  onOpenAdmin={openAdminIfOwner}
+                />
+              </Suspense>
             )}
 
-            {route.view === 'home' && isMobileUi && mobileTab === 'files' && (
-              <section className="mx-auto max-w-4xl space-y-4 px-4 pb-24 pt-4">
-                <div className="flex items-center justify-between rounded-2xl border border-emerald-200/80 bg-emerald-50/50 p-4">
-                  <div>
-                    <h1 className="font-display text-lg font-extrabold text-slate-900">
-                      Saved Device Files
-                    </h1>
-                    <p className="text-xs font-medium text-slate-600">
-                      All exported PDFs, photos &amp; scans saved in your Downloads folder
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectTool('scan-pdf')}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-extrabold text-white shadow-xs"
-                  >
-                    <Camera className="h-3.5 w-3.5" />
-                    <span>Scan New</span>
-                  </button>
-                </div>
-                <RecentFilesPanel onOpenPdfBytes={openBytesInEditor} />
-              </section>
-            )}
-
-            {route.view === 'home' && (!isMobileUi || mobileTab === 'home' || mobileTab === 'tools') && (
+            {route.view === 'home' && !isMobileUi && (
               <LandingPage
                 onOpenPdfInEditor={(file) => openFileInEditor(file, 'edit', 'edit-text')}
                 onOpenPdfBytesInEditor={openBytesInEditor}
                 onTrySamplePdf={() => openSampleInEditor('edit', 'edit-text')}
                 onSelectTool={handleSelectTool}
                 onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
-                isNative={isMobileUi}
+                isNative={false}
                 isMobileBrowser={isMobileBrowser}
-                mobileTab={mobileTab === 'tools' ? 'tools' : 'home'}
-                onGoToToolsTab={() => handleMobileTabChange('tools')}
-                onGoToFilesTab={() => handleMobileTabChange('files')}
+                mobileTab="home"
+                onGoToToolsTab={() => setRoute({ view: 'home' })}
+                onGoToFilesTab={() => setRoute({ view: 'home' })}
               />
             )}
 
@@ -1097,7 +1083,7 @@ export function App() {
                     type="button"
                     onClick={() => {
                       setRoute({ view: 'home' });
-                      if (isMobileUi) setMobileTab('home');
+                      if (isMobileUi) setMobileTab('files');
                     }}
                     className="mb-6 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
                   >
@@ -1194,22 +1180,6 @@ export function App() {
               onOpenAdmin={openAdminIfOwner}
               onSelectTool={handleSelectTool}
             />
-          )}
-
-          {/* Prominent "Scan Document" Floating Action Button on Mobile */}
-          {isMobileUi && route.view === 'home' && (mobileTab === 'home' || mobileTab === 'tools') && (
-            <button
-              type="button"
-              onClick={() => {
-                hapticTap('medium');
-                handleSelectTool('scan-pdf');
-              }}
-              aria-label="Scan Document"
-              className="gpu-card fixed bottom-20 right-4 z-40 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-rose-500 to-orange-500 px-4 py-3 text-xs font-extrabold text-white shadow-lg shadow-rose-500/30 transition-transform active:scale-95"
-            >
-              <Camera className="h-4 w-4" />
-              <span>Scan PDF</span>
-            </button>
           )}
 
           {isMobileUi && (

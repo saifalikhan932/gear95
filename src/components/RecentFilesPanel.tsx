@@ -27,15 +27,17 @@ interface RecentFilesPanelProps {
 }
 
 export const RecentFilesPanel: React.FC<RecentFilesPanelProps> = ({ onOpenPdfBytes }) => {
-  const [files, setFiles] = useState<RecentFileEntry[]>(() => getRecentFiles());
+  const [files, setFiles] = useState<RecentFileEntry[]>(() =>
+    getRecentFiles().filter((f) => !f.isTrashed)
+  );
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [renamingItem, setRenamingItem] = useState<RecentFileEntry | null>(null);
   const [renameText, setRenameText] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
 
   useEffect(() => {
-    setFiles(getRecentFiles());
-    return subscribeRecentFiles((items) => setFiles(items));
+    setFiles(getRecentFiles().filter((f) => !f.isTrashed));
+    return subscribeRecentFiles((items) => setFiles(items.filter((f) => !f.isTrashed)));
   }, []);
 
   const handleOpenInEditor = async (item: RecentFileEntry) => {

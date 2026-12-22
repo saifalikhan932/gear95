@@ -665,16 +665,29 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 
           const cssFontFamily =
             fontFamily === 'times'
-              ? 'Georgia, "Times New Roman", serif'
+              ? 'Georgia, "Times New Roman", "Noto Sans Devanagari", "Nirmala UI", "Mangal", serif'
               : fontFamily === 'courier'
-                ? '"Courier New", monospace'
-                : 'Helvetica, Arial, sans-serif';
+                ? '"Courier New", "Noto Sans Mono", "Noto Sans Devanagari", monospace'
+                : 'Inter, Helvetica, Arial, "Noto Sans Devanagari", "Nirmala UI", "Mangal", sans-serif';
 
           const showAsClickable = toolMode === 'edit-text';
 
           if (!isModified && !showAsClickable && !isEditingThis) {
             return null;
           }
+
+          const baselineRatio = patch?.baselineOffsetRatio ?? span.baselineOffsetRatio ?? 0.82;
+          const spanHeightPx = Math.max(8, span.nh * pageSize.height);
+          // Match HTML text baseline directly to original PDF glyph baseline without vertical flex shifting
+          const baselinePadTop = Math.max(
+            0,
+            Math.round(spanHeightPx * baselineRatio - fontSizePx * 0.82)
+          );
+          const originalWidthPx = Math.max(12, Math.ceil(span.nw * pageSize.width));
+          const maxEditableWidthPx = Math.max(
+            originalWidthPx,
+            Math.floor(pageSize.width * (1 - span.nx) - 6)
+          );
 
           return (
             <div
@@ -689,11 +702,14 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
               style={{
                 left: `${span.nx * 100}%`,
                 top: `${span.ny * 100}%`,
-                minWidth: `${span.nw * 100}%`,
-                height: `${span.nh * 100}%`,
+                minWidth: `${originalWidthPx}px`,
+                width: isModified || isEditingThis ? 'max-content' : `${originalWidthPx}px`,
+                maxWidth: `${maxEditableWidthPx}px`,
+                minHeight: `${spanHeightPx}px`,
+                paddingTop: `${baselinePadTop}px`,
                 backgroundColor: isModified || isEditingThis ? bgColor : 'transparent',
               }}
-              className={`absolute flex items-center ${
+              className={`absolute leading-none ${
                 showAsClickable ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
               } ${
                 isEditingThis
@@ -704,51 +720,75 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
               }`}
             >
               {isEditingThis ? (
-                <input
-                  type="text"
-                  autoFocus
-                  value={patch ? patch.newText : span.str}
-                  onChange={(e) => {
-                    const base: TextEditPatch = patch ?? {
-                      id: span.id,
-                      spanId: span.id,
-                      pageIndex: span.pageIndex,
-                      nx: span.nx,
-                      ny: span.ny,
-                      nw: span.nw,
-                      nh: span.nh,
-                      originalText: span.str,
-                      newText: span.str,
-                      fontSizePts: span.fontSizePts,
-                      fontFamily: span.fontFamily,
-                      isBold: span.isBold,
-                      isItalic: span.isItalic,
-                      textColor: span.textColor,
-                      bgColor: span.bgColor,
-                      baselineOffsetRatio: span.baselineOffsetRatio,
-                      letterSpacingEm: span.letterSpacingEm,
-                      lineHeightRatio: span.lineHeightRatio,
-                      deleted: false,
-                    };
-                    onUpdateTextPatch({
-                      ...base,
-                      newText: e.target.value,
-                      deleted: e.target.value.trim().length === 0,
-                    });
-                  }}
+                <div
                   style={{
-                    fontFamily: cssFontFamily,
-                    fontSize: `${Math.max(8, fontSizePx)}px`,
-                    fontWeight: isBold ? 700 : 400,
-                    fontStyle: isItalic ? 'italic' : 'normal',
-                    letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
-                    lineHeight: lineHeightRatio,
-                    color: textColor,
-                    backgroundColor: bgColor,
-                    width: `${Math.max(span.nw * pageSize.width + 40, (patch?.newText.length ?? span.str.length) * fontSizePx * 0.62)}px`,
+                    minWidth: `${originalWidthPx}px`,
+                    width: 'max-content',
+                    maxWidth: `${maxEditableWidthPx}px`,
                   }}
-                  className="h-full border-none px-0.5 outline-none"
-                />
+                  className="inline-grid grid-cols-1 grid-rows-1 items-baseline"
+                >
+                  {/* Hidden auto-sizer guarantees zero clipping ("rectang"/"triang") as user types */}
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      fontFamily: cssFontFamily,
+                      fontSize: `${Math.max(8, fontSizePx)}px`,
+                      fontWeight: isBold ? 700 : 400,
+                      fontStyle: isItalic ? 'italic' : 'normal',
+                      letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
+                      lineHeight: 1,
+                    }}
+                    className="invisible col-start-1 row-start-1 whitespace-pre px-1"
+                  >
+                    {(patch ? patch.newText : span.str) || ' '}
+                  </span>
+                  <input
+                    type="text"
+                    autoFocus
+                    value={patch ? patch.newText : span.str}
+                    onChange={(e) => {
+                      const base: TextEditPatch = patch ?? {
+                        id: span.id,
+                        spanId: span.id,
+                        pageIndex: span.pageIndex,
+                        nx: span.nx,
+                        ny: span.ny,
+                        nw: span.nw,
+                        nh: span.nh,
+                        originalText: span.str,
+                        newText: span.str,
+                        fontSizePts: span.fontSizePts,
+                        fontFamily: span.fontFamily,
+                        isBold: span.isBold,
+                        isItalic: span.isItalic,
+                        textColor: span.textColor,
+                        bgColor: span.bgColor,
+                        baselineOffsetRatio: span.baselineOffsetRatio,
+                        letterSpacingEm: span.letterSpacingEm,
+                        lineHeightRatio: span.lineHeightRatio,
+                        deleted: false,
+                      };
+                      onUpdateTextPatch({
+                        ...base,
+                        newText: e.target.value,
+                        deleted: e.target.value.trim().length === 0,
+                      });
+                    }}
+                    style={{
+                      fontFamily: cssFontFamily,
+                      fontSize: `${Math.max(8, fontSizePx)}px`,
+                      fontWeight: isBold ? 700 : 400,
+                      fontStyle: isItalic ? 'italic' : 'normal',
+                      letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
+                      lineHeight: 1,
+                      color: textColor,
+                      backgroundColor: bgColor,
+                      minWidth: `${originalWidthPx}px`,
+                    }}
+                    className="col-start-1 row-start-1 w-full border-none px-0.5 outline-none"
+                  />
+                </div>
               ) : isModified && !patch?.deleted ? (
                 <span
                   style={{
@@ -757,9 +797,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     fontWeight: isBold ? 700 : 400,
                     fontStyle: isItalic ? 'italic' : 'normal',
                     letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
-                    lineHeight: lineHeightRatio,
+                    lineHeight: 1,
                     color: textColor,
                     whiteSpace: 'pre',
+                    display: 'inline-block',
                   }}
                 >
                   {displayText}
@@ -935,10 +976,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     style={{
                       fontFamily:
                         obj.fontFamily === 'times'
-                          ? 'Georgia, serif'
+                          ? 'Georgia, "Times New Roman", "Noto Sans Devanagari", "Nirmala UI", serif'
                           : obj.fontFamily === 'courier'
-                            ? 'monospace'
-                            : 'Helvetica, Arial, sans-serif',
+                            ? '"Courier New", "Noto Sans Mono", "Noto Sans Devanagari", monospace'
+                            : 'Inter, Helvetica, Arial, "Noto Sans Devanagari", "Nirmala UI", sans-serif',
                       fontSize: `${(obj.fontSizePts || 14) * zoom}px`,
                       fontWeight: obj.isBold ? 700 : 400,
                       fontStyle: obj.isItalic ? 'italic' : 'normal',

@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => {
         registerType: 'autoUpdate',
         manifest: false,
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,mjs,wasm,webmanifest}'],
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,mjs,wasm,ttf,webmanifest}'],
           maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           navigateFallback: 'index.html',

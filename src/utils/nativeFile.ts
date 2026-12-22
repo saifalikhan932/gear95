@@ -2,7 +2,11 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { FileOpener } from '@capawesome-team/capacitor-file-opener';
 import { Share } from '@capacitor/share';
-import { addOrUpdateRecentFile } from './recentFiles';
+import {
+  addOrUpdateRecentFile,
+  generateTinyBlobThumbnail,
+  updateRecentFileThumbnail,
+} from './recentFiles';
 import { hapticNotify } from './haptics';
 
 interface Gear95DownloadsPlugin {
@@ -194,7 +198,9 @@ export async function saveFileNatively(
     }
   }
 
-  addOrUpdateRecentFile({
+  const thumbnailDataUrl = await generateTinyBlobThumbnail(blob, mimeType).catch(() => undefined);
+
+  const entry = addOrUpdateRecentFile({
     fileName: safeName,
     sizeBytes: blob.size,
     mimeType,
@@ -204,7 +210,39 @@ export async function saveFileNatively(
     storageDir,
     storagePath,
     source,
+    thumbnailDataUrl,
   });
+
+  // Non-blocking background page-1 thumbnail capture for PDF files so Recents cards show crisp previews
+  if (!thumbnailDataUrl && (mimeType === 'application/pdf' || safeName.toLowerCase().endsWith('.pdf'))) {
+    void (async () => {
+      try {
+        const [{ loadPdfJsDocument }] = await Promise.all([import('./pdfWorker')]);
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        const pdfDoc = await loadPdfJsDocument(bytes);
+        const page = await pdfDoc.getPage(1);
+        const vp0 = page.getViewport({ scale: 1 });
+        const scale = Math.min(0.45, 220 / Math.max(1, vp0.width));
+        const vp = page.getViewport({ scale });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(40, Math.floor(vp.width));
+        canvas.height = Math.max(40, Math.floor(vp.height));
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          await page.render({ canvasContext: ctx, viewport: vp, canvas }).promise;
+          const thumb = canvas.toDataURL('image/jpeg', 0.72);
+          updateRecentFileThumbnail(entry.id, thumb);
+        }
+        canvas.width = 0;
+        canvas.height = 0;
+        await pdfDoc.destroy();
+      } catch {
+        // Optional preview capture failure is non-fatal
+      }
+    })();
+  }
 
   await hapticNotify('success');
 
