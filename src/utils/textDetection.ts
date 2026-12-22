@@ -150,9 +150,9 @@ export function sampleColorsFromCanvas(
         ]
       : rawBg;
 
-  // Sample interior pixels with highest contrast against bgRgb for text ink color
+  // Sample interior pixels with highest contrast against bgRgb for crisp original ink matching
   const bestPixels: Array<{ dist: number; rgb: [number, number, number] }> = [];
-  const step = Math.max(1, Math.floor((pw * ph) / 1200));
+  const step = Math.max(1, Math.floor((pw * ph) / 1400));
   let counter = 0;
   let totalSampled = 0;
   for (let row = Math.max(0, innerTop); row < Math.min(rh, innerBottom); row++) {
@@ -173,7 +173,9 @@ export function sampleColorsFromCanvas(
 
   if (bestPixels.length > 0) {
     bestPixels.sort((a, b) => b.dist - a.dist);
-    const topSlice = bestPixels.slice(0, Math.max(1, Math.ceil(bestPixels.length * 0.28)));
+    const strongPixels = bestPixels.filter((p) => p.dist > 1600);
+    const pool = strongPixels.length >= 4 ? strongPixels : bestPixels;
+    const topSlice = pool.slice(0, Math.max(1, Math.ceil(pool.length * 0.18)));
     textRgb = [
       medianChannel(topSlice.map((p) => p.rgb[0])),
       medianChannel(topSlice.map((p) => p.rgb[1])),

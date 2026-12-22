@@ -67,6 +67,7 @@ import { extractOcrEditableTextSpans, type AutoOcrLang } from '../utils/ocrTextD
 import { generateInpaintedPatchDataUrl } from '../utils/bgInpainting';
 import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
+import { ensureBrowserDevanagariFontsLoaded } from '../utils/unicodePdfFonts';
 import type {
   CropRect,
   DetectedImageFrame,
@@ -332,6 +333,9 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const ocrScanningRef = ocrCacheRef;
+  const onOcrPageInfoRef = useRef(onOcrPageInfo);
+  onOcrPageInfoRef.current = onOcrPageInfo;
   const lastViewportRef = useRef<pdfjsLib.PageViewport | null>(null);
   const lastNativeCountRef = useRef<number>(-1);
   const patchTextureCacheRef = useRef<Map<string, string>>(new Map());
@@ -365,6 +369,11 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
   } | null>(null);
 
   useEffect(() => {
+    void ensureBrowserDevanagariFontsLoaded();
+  }, []);
+
+  // Render underlying PDF canvas strictly once per page/rotation at base scale 1 (zoom uses 60fps GPU CSS transform)
+  useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
@@ -373,7 +382,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
         const vp = await renderPdfPageToCanvas(
           page,
           canvasRef.current,
-          zoom,
+          1,
           pageState.rotationDelta
         );
         if (cancelled) return;
@@ -391,19 +400,30 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           setDetectedImages(imgFrames);
           if (spans.length > 0) {
             setDetectedSpans(spans);
-            onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: spans.length, isOcr: false });
+            onOcrPageInfoRef.current?.({
+              pageIndex: pageState.originalPageIndex,
+              running: false,
+              count: spans.length,
+              isOcr: false,
+            });
           } else {
             const cacheKey = `${pageState.originalPageIndex}:${pageState.rotationDelta}:${ocrLang}`;
-            const cachedOcr = ocrCacheRef.current.get(cacheKey);
+            const cachedOcr = ocrScanningRef.current.get(cacheKey);
             if (cachedOcr) {
               setDetectedSpans(cachedOcr);
-              onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: cachedOcr.length, isOcr: true });
+              onOcrPageInfoRef.current?.({
+                pageIndex: pageState.originalPageIndex,
+                running: false,
+                count: cachedOcr.length,
+                isOcr: true,
+              });
             } else {
               setDetectedSpans([]);
             }
           }
         }
       } catch (err) {
+        if (cancelled) return;
         console.error('Page render error:', err);
         void reportSystemError(
           'PDF Editor',
@@ -416,7 +436,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, zoom, ocrLang, ocrCacheRef, onOcrPageInfo]);
+  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, ocrLang, ocrScanningRef]);
 
   // Auto-OCR fallback for flattened "Print-to-PDF" & scanned image-only PDFs (runs once per page+lang cleanly)
   useEffect(() => {
@@ -427,16 +447,26 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     if (!canvas || !vp) return;
 
     const cacheKey = `${pageState.originalPageIndex}:${pageState.rotationDelta}:${ocrLang}`;
-    const existing = ocrCacheRef.current.get(cacheKey);
+    const existing = ocrScanningRef.current.get(cacheKey);
     if (existing) {
       setDetectedSpans(existing);
-      onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: existing.length, isOcr: true });
+      onOcrPageInfoRef.current?.({
+        pageIndex: pageState.originalPageIndex,
+        running: false,
+        count: existing.length,
+        isOcr: true,
+      });
       return;
     }
 
     let cancelled = false;
     setOcrScanning(true);
-    onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: true, count: 0, isOcr: true });
+    onOcrPageInfoRef.current?.({
+      pageIndex: pageState.originalPageIndex,
+      running: true,
+      count: 0,
+      isOcr: true,
+    });
 
     (async () => {
       try {
@@ -451,13 +481,23 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           lang: ocrLang,
         });
         if (!cancelled) {
-          ocrCacheRef.current.set(cacheKey, ocrSpans);
+          ocrScanningRef.current.set(cacheKey, ocrSpans);
           setDetectedSpans(ocrSpans);
-          onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: ocrSpans.length, isOcr: true });
+          onOcrPageInfoRef.current?.({
+            pageIndex: pageState.originalPageIndex,
+            running: false,
+            count: ocrSpans.length,
+            isOcr: true,
+          });
         }
       } catch (err) {
         if (!cancelled) {
-          onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: 0, isOcr: true });
+          onOcrPageInfoRef.current?.({
+            pageIndex: pageState.originalPageIndex,
+            running: false,
+            count: 0,
+            isOcr: true,
+          });
           void reportSystemError(
             'PDF Editor Auto-OCR',
             err instanceof Error ? err.message : 'Auto-OCR failed',
@@ -472,7 +512,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, toolMode, ocrLang, canvasRenderSeq, ocrCacheRef, onOcrPageInfo]);
+  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, toolMode, ocrLang, canvasRenderSeq, ocrScanningRef]);
 
   const getNormCoords = (clientX: number, clientY: number) => {
     const el = overlayRef.current;
@@ -717,10 +757,23 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
       ref={registerPageRef}
       onClick={onBecomeVisible}
       className="relative mx-auto my-2.5 overflow-hidden rounded-lg bg-white shadow-xl ring-1 ring-slate-300/80 md:my-5 dark:ring-slate-700"
-      style={{ width: pageSize.width, height: pageSize.height }}
+      style={{
+        width: Math.max(1, Math.round(pageSize.width * zoom)),
+        height: Math.max(1, Math.round(pageSize.height * zoom)),
+      }}
     >
-      {/* Underlying PDF Canvas */}
-      <canvas ref={canvasRef} className="block" />
+      <div
+        style={{
+          width: pageSize.width,
+          height: pageSize.height,
+          transform: `scale(${zoom})`,
+          transformOrigin: 'top left',
+          willChange: 'transform',
+        }}
+        className="relative"
+      >
+        {/* Underlying PDF Canvas */}
+        <canvas ref={canvasRef} className="block" />
 
       {ocrScanning && (
         <div className="pointer-events-none absolute right-3 top-3 z-40 inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-[#2563EB] shadow-md">
@@ -750,7 +803,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           const displayText = patch ? patch.newText : span.str;
           const bgColor = patch ? patch.bgColor : span.bgColor;
           const textColor = patch ? patch.textColor : span.textColor;
-          const fontSizePx = (patch ? patch.fontSizePts : span.fontSizePts) * zoom;
+          const fontSizePx = patch ? patch.fontSizePts : span.fontSizePts;
           const fontFamily = patch ? patch.fontFamily : span.fontFamily;
           const isBold = patch ? patch.isBold : span.isBold;
           const isItalic = patch ? patch.isItalic : span.isItalic;
@@ -1108,7 +1161,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                           : obj.fontFamily === 'courier'
                             ? '"Courier New", "Noto Sans Mono", "Noto Sans Devanagari", monospace'
                             : 'Inter, Helvetica, Arial, "Noto Sans Devanagari", "Nirmala UI", sans-serif',
-                      fontSize: `${(obj.fontSizePts || 14) * zoom}px`,
+                      fontSize: `${obj.fontSizePts || 14}px`,
                       fontWeight: obj.isBold ? 700 : 400,
                       fontStyle: obj.isItalic ? 'italic' : 'normal',
                       color: obj.color || '#111827',
@@ -1260,7 +1313,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
           <span
             style={{
-              fontSize: `${snapshot.watermark.fontSize * zoom}px`,
+              fontSize: `${snapshot.watermark.fontSize}px`,
               color: snapshot.watermark.color,
               opacity: snapshot.watermark.opacity,
               transform: `rotate(${-snapshot.watermark.rotation}deg)`,
@@ -1276,7 +1329,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
       {snapshot.pageNumbers.enabled && (
         <div
           style={{
-            fontSize: `${snapshot.pageNumbers.fontSize * zoom}px`,
+            fontSize: `${snapshot.pageNumbers.fontSize}px`,
             color: snapshot.pageNumbers.color,
           }}
           className={`pointer-events-none absolute font-medium select-none ${
@@ -1298,6 +1351,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             : `${displayPageNum + snapshot.pageNumbers.startFrom - 1}`}
         </div>
       )}
+      </div>
     </div>
   );
 };

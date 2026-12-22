@@ -203,6 +203,25 @@ function floodFillMask(data, w, h, tolerance) {
   for (var i = 0; i < total; i++) {
     if (visited[i]) data[i * 4 + 3] = 0;
   }
+  // 1px erosion + 3x3 Gaussian feather along cutout boundary so fallback edges stay silky smooth
+  var tempAlpha = new Uint8Array(total);
+  for (var i = 0; i < total; i++) tempAlpha[i] = data[i * 4 + 3];
+  for (var y = 1; y < h - 1; y++) {
+    var rowOff = y * w;
+    for (var x = 1; x < w - 1; x++) {
+      var idx = rowOff + x;
+      var curA = tempAlpha[idx];
+      if (curA === 0) continue;
+      var nMin = Math.min(tempAlpha[idx - 1], tempAlpha[idx + 1], tempAlpha[idx - w], tempAlpha[idx + w]);
+      if (nMin === 0) {
+        data[idx * 4 + 3] = Math.round(
+          (tempAlpha[idx - w - 1] + 2 * tempAlpha[idx - w] + tempAlpha[idx - w + 1] +
+           2 * tempAlpha[idx - 1] + 2 * curA + 2 * tempAlpha[idx + 1] +
+           tempAlpha[idx + w - 1] + 2 * tempAlpha[idx + w] + tempAlpha[idx + w + 1]) / 16
+        );
+      }
+    }
+  }
 }
 
 function inkSignaturePass(d, w, h, tolerance, inkColor) {
@@ -408,7 +427,10 @@ async function runPixelTaskInWorker(payload: {
 }
 
 /**
- * Applies bilinear MediaPipe alpha mask directly onto workCanvas RGBA data.
+ * Applies bilinear MediaPipe alpha mask onto workCanvas RGBA data, followed by:
+ * 1) Low-confidence tensor border artifact stripping (eliminates inner rectangular frames),
+ * 2) Morphological mask erosion along transition fringes (removes background halos),
+ * 3) Separable 2D Gaussian edge feathering for natural hair, clothing, and object edges.
  */
 function applyMediaPipeAlphaMaskToCanvas(
   canvas: HTMLCanvasElement,
@@ -423,23 +445,33 @@ function applyMediaPipeAlphaMaskToCanvas(
 
   const w = canvas.width;
   const h = canvas.height;
+  const total = w * h;
   const imgData = ctx.getImageData(0, 0, w, h);
   const px = imgData.data;
 
-  // Tolerance tunes foreground cutoff cleanly (default 45 -> ~0.35 cutoff)
-  const floorCutoff = 0.15 + (Math.max(10, Math.min(95, tolerance)) / 100) * 0.42;
-  const ceilCutoff = Math.min(0.95, floorCutoff + 0.22);
+  // Tolerance tunes foreground cutoff cleanly (default 45 -> ~0.36 cutoff)
+  const floorCutoff = 0.16 + (Math.max(10, Math.min(95, tolerance)) / 100) * 0.42;
+  const ceilCutoff = Math.min(0.96, floorCutoff + 0.24);
+  const invSpan = 1 / Math.max(0.01, ceilCutoff - floorCutoff);
+
+  const rawAlpha = new Uint8Array(total);
+  const rimPx = Math.max(2, Math.round(Math.min(w, h) * 0.006));
+
+  // Sample safely inside [0..maskW-1] without reading uninitialized perimeter padding artifacts
+  const maxMx = Math.max(0, maskW - 1);
+  const maxMy = Math.max(0, maskH - 1);
 
   for (let y = 0; y < h; y++) {
-    const my = (y / Math.max(1, h - 1)) * Math.max(0, maskH - 1);
-    const y0 = Math.floor(my);
-    const y1 = Math.min(maskH - 1, y0 + 1);
+    const my = (y / Math.max(1, h - 1)) * maxMy;
+    const y0 = Math.min(maxMy, Math.max(0, Math.floor(my)));
+    const y1 = Math.min(maxMy, y0 + 1);
     const fy = my - y0;
+    const nearRimY = y < rimPx || y >= h - rimPx;
 
     for (let x = 0; x < w; x++) {
-      const mx = (x / Math.max(1, w - 1)) * Math.max(0, maskW - 1);
-      const x0 = Math.floor(mx);
-      const x1 = Math.min(maskW - 1, x0 + 1);
+      const mx = (x / Math.max(1, w - 1)) * maxMx;
+      const x0 = Math.min(maxMx, Math.max(0, Math.floor(mx)));
+      const x1 = Math.min(maxMx, x0 + 1);
       const fx = mx - x0;
 
       const s00 = isCategoryMask ? (maskData[y0 * maskW + x0] > 0 ? 1 : 0) : maskData[y0 * maskW + x0];
@@ -451,9 +483,97 @@ function applyMediaPipeAlphaMaskToCanvas(
       const bot = s01 * (1 - fx) + s11 * fx;
       const conf = top * (1 - fy) + bot * fy;
 
-      const t = Math.max(0, Math.min(1, (conf - floorCutoff) / Math.max(0.01, ceilCutoff - floorCutoff)));
-      const alpha = Math.round(t * t * (3 - 2 * t) * 255);
-      px[(y * w + x) * 4 + 3] = alpha;
+      // Suppress MediaPipe tensor perimeter halo / faint rectangular border artifact
+      const nearRim = nearRimY || x < rimPx || x >= w - rimPx;
+      if (nearRim && conf < 0.72) {
+        rawAlpha[y * w + x] = 0;
+        continue;
+      }
+
+      const t = Math.max(0, Math.min(1, (conf - floorCutoff) * invSpan));
+      rawAlpha[y * w + x] = Math.round(t * t * (3 - 2 * t) * 255);
+    }
+  }
+
+  // Pass 2: Morphological erosion (~1.5px transition tightening) + noise island cleanup
+  const eroded = new Uint8Array(total);
+  for (let y = 0; y < h; y++) {
+    const ym1 = Math.max(0, y - 1);
+    const yp1 = Math.min(h - 1, y + 1);
+    for (let x = 0; x < w; x++) {
+      const idx = y * w + x;
+      const c = rawAlpha[idx];
+      if (c === 0) {
+        eroded[idx] = 0;
+        continue;
+      }
+      const xm1 = Math.max(0, x - 1);
+      const xp1 = Math.min(w - 1, x + 1);
+      const nMin = Math.min(
+        rawAlpha[ym1 * w + x],
+        rawAlpha[yp1 * w + x],
+        rawAlpha[y * w + xm1],
+        rawAlpha[y * w + xp1],
+        rawAlpha[ym1 * w + xm1],
+        rawAlpha[ym1 * w + xp1],
+        rawAlpha[yp1 * w + xm1],
+        rawAlpha[yp1 * w + xp1]
+      );
+      if (c < 252 || nMin < 24) {
+        // Strip isolated semi-transparent rectangular/halo specks
+        eroded[idx] = nMin < 16 && c < 110 ? 0 : Math.min(c, Math.round(nMin * 0.72 + c * 0.28));
+      } else {
+        eroded[idx] = c;
+      }
+    }
+  }
+
+  // Pass 3: Separable 2D Gaussian Feathering ([1, 4, 6, 4, 1] / 16, r=2) on contour zone
+  const blurH = new Uint8Array(total);
+  for (let y = 0; y < h; y++) {
+    const rowOff = y * w;
+    for (let x = 0; x < w; x++) {
+      const c = eroded[rowOff + x];
+      const xm2 = Math.max(0, x - 2);
+      const xm1 = Math.max(0, x - 1);
+      const xp1 = Math.min(w - 1, x + 1);
+      const xp2 = Math.min(w - 1, x + 2);
+      const aM2 = eroded[rowOff + xm2];
+      const aM1 = eroded[rowOff + xm1];
+      const aP1 = eroded[rowOff + xp1];
+      const aP2 = eroded[rowOff + xp2];
+      if (c === 255 && aM2 === 255 && aM1 === 255 && aP1 === 255 && aP2 === 255) {
+        blurH[rowOff + x] = 255;
+      } else if (c === 0 && aM2 === 0 && aM1 === 0 && aP1 === 0 && aP2 === 0) {
+        blurH[rowOff + x] = 0;
+      } else {
+        blurH[rowOff + x] = Math.round((aM2 + 4 * aM1 + 6 * c + 4 * aP1 + aP2) / 16);
+      }
+    }
+  }
+
+  for (let y = 0; y < h; y++) {
+    const ym2 = Math.max(0, y - 2) * w;
+    const ym1 = Math.max(0, y - 1) * w;
+    const y0 = y * w;
+    const yp1 = Math.min(h - 1, y + 1) * w;
+    const yp2 = Math.min(h - 1, y + 2) * w;
+    for (let x = 0; x < w; x++) {
+      const c = blurH[y0 + x];
+      const aM2 = blurH[ym2 + x];
+      const aM1 = blurH[ym1 + x];
+      const aP1 = blurH[yp1 + x];
+      const aP2 = blurH[yp2 + x];
+      let finalAlpha: number;
+      if (c === 255 && aM2 === 255 && aM1 === 255 && aP1 === 255 && aP2 === 255) {
+        finalAlpha = 255;
+      } else if (c === 0 && aM2 === 0 && aM1 === 0 && aP1 === 0 && aP2 === 0) {
+        finalAlpha = 0;
+      } else {
+        const gauss = Math.round((aM2 + 4 * aM1 + 6 * c + 4 * aP1 + aP2) / 16);
+        finalAlpha = gauss < 10 ? 0 : gauss > 246 ? 255 : gauss;
+      }
+      px[(y0 + x) * 4 + 3] = finalAlpha;
     }
   }
 

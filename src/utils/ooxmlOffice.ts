@@ -3,6 +3,7 @@ import mammoth from 'mammoth';
 import {
   Document,
   HeadingLevel,
+  ImageRun,
   Packer,
   Paragraph,
   Table,
@@ -84,6 +85,52 @@ export interface EditableWordDoc {
   subtitle: string;
   bodyText: string;
   tableRows: string[][];
+  headerImageDataUrl?: string;
+  accentHex?: string;
+}
+
+function cleanDocxHex(hex?: string, fallback = '2563EB'): string {
+  const clean = (hex || '').replace('#', '').trim();
+  return /^[0-9a-f]{6}$/i.test(clean) ? clean.toUpperCase() : fallback;
+}
+
+async function decodeImageForEmbed(
+  dataUrl: string
+): Promise<{ bytes: Uint8Array; isPng: boolean; naturalW: number; naturalH: number } | null> {
+  if (!dataUrl) return null;
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image decode failed'));
+      el.src = dataUrl;
+    });
+    const naturalW = Math.max(1, img.naturalWidth || 800);
+    const naturalH = Math.max(1, img.naturalHeight || 600);
+    const isPng = dataUrl.startsWith('data:image/png');
+    const isJpg = dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg');
+    if (isPng || isJpg) {
+      const buf = await fetch(dataUrl).then((r) => r.arrayBuffer());
+      return { bytes: new Uint8Array(buf), isPng, naturalW, naturalH };
+    }
+    const maxEdge = 1600;
+    const s = Math.min(1, maxEdge / Math.max(naturalW, naturalH));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(naturalW * s));
+    c.height = Math.max(1, Math.round(naturalH * s));
+    const ctx = c.getContext('2d');
+    if (!ctx) {
+      releaseCanvasMemory(c);
+      return null;
+    }
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const pngBlob = await canvasToBlob(c, 'image/png', 1);
+    releaseCanvasMemory(c);
+    const buf = await pngBlob.arrayBuffer();
+    return { bytes: new Uint8Array(buf), isPng: true, naturalW, naturalH };
+  } catch {
+    return null;
+  }
 }
 
 export async function parseDocxFile(file: File): Promise<EditableWordDoc> {
@@ -136,6 +183,31 @@ export async function parseDocxFile(file: File): Promise<EditableWordDoc> {
 
 export async function exportEditableWordToDocxBlob(docData: EditableWordDoc): Promise<Blob> {
   const children: Array<Paragraph | Table> = [];
+  const accentHex = cleanDocxHex(docData.accentHex, '2563EB');
+
+  if (docData.headerImageDataUrl) {
+    const imgInfo = await decodeImageForEmbed(docData.headerImageDataUrl);
+    if (imgInfo) {
+      const maxW = 540;
+      const maxH = 260;
+      const fit = Math.min(maxW / imgInfo.naturalW, maxH / imgInfo.naturalH, 1);
+      children.push(
+        new Paragraph({
+          spacing: { after: 180 },
+          children: [
+            new ImageRun({
+              data: imgInfo.bytes,
+              type: imgInfo.isPng ? 'png' : 'jpg',
+              transformation: {
+                width: Math.max(40, Math.round(imgInfo.naturalW * fit)),
+                height: Math.max(30, Math.round(imgInfo.naturalH * fit)),
+              },
+            }),
+          ],
+        })
+      );
+    }
+  }
 
   if (docData.title.trim()) {
     children.push(
@@ -148,7 +220,7 @@ export async function exportEditableWordToDocxBlob(docData: EditableWordDoc): Pr
   if (docData.subtitle.trim()) {
     children.push(
       new Paragraph({
-        children: [new TextRun({ text: docData.subtitle.trim(), color: '475569', size: 22 })],
+        children: [new TextRun({ text: docData.subtitle.trim(), color: accentHex, size: 22 })],
       })
     );
   }
@@ -206,12 +278,63 @@ export async function renderWordDocToPdf(docData: EditableWordDoc): Promise<Gene
   const margin = 100;
   const cw = width - margin * 2;
   const { canvas, ctx } = createCanvas(width, height, '#FFFFFF');
+  const accentCss = docData.accentHex && /^#[0-9a-f]{6}$/i.test(docData.accentHex) ? docData.accentHex : '#2563EB';
+  const accentRgb = hexToRgb01(accentCss);
 
   ctx.strokeStyle = '#E2E8F0';
   ctx.lineWidth = 2;
   ctx.strokeRect(48, 48, width - 96, height - 96);
 
-  let y = 135;
+  let y = 120;
+  let embeddedPhotoInfo: { bytes: Uint8Array; isPng: boolean; drawW: number; drawH: number } | null =
+    null;
+
+  if (docData.headerImageDataUrl) {
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Image load failed'));
+        el.src = docData.headerImageDataUrl!;
+      });
+      const maxPhotoW = cw;
+      const maxPhotoH = 720;
+      const fit = Math.min(
+        maxPhotoW / Math.max(1, img.naturalWidth),
+        maxPhotoH / Math.max(1, img.naturalHeight)
+      );
+      const drawW = Math.round(img.naturalWidth * fit);
+      const drawH = Math.round(img.naturalHeight * fit);
+      const px = margin + Math.round((cw - drawW) / 2);
+
+      ctx.save();
+      drawRoundedRectPath(ctx, px, y, drawW, drawH, 16);
+      ctx.clip();
+      ctx.drawImage(img, px, y, drawW, drawH);
+      ctx.restore();
+      ctx.strokeStyle = '#CBD5E1';
+      ctx.lineWidth = 2;
+      drawRoundedRectPath(ctx, px, y, drawW, drawH, 16);
+      ctx.stroke();
+
+      y += drawH + 58;
+      const decoded = await decodeImageForEmbed(docData.headerImageDataUrl);
+      if (decoded) {
+        const ptMaxW = 595.28 - 84;
+        const ptMaxH = 195;
+        const ptFit = Math.min(ptMaxW / decoded.naturalW, ptMaxH / decoded.naturalH);
+        embeddedPhotoInfo = {
+          bytes: decoded.bytes,
+          isPng: decoded.isPng,
+          drawW: decoded.naturalW * ptFit,
+          drawH: decoded.naturalH * ptFit,
+        };
+      }
+    } catch {
+      // Ignore header image decode issues gracefully
+    }
+  }
+
   ctx.textAlign = 'left';
   ctx.fillStyle = '#0F172A';
   ctx.font = `900 44px ${UI_FONT_STACK}`;
@@ -219,7 +342,7 @@ export async function renderWordDocToPdf(docData: EditableWordDoc): Promise<Gene
   y += 44;
 
   if (docData.subtitle.trim()) {
-    ctx.fillStyle = '#2563EB';
+    ctx.fillStyle = accentCss;
     ctx.font = `600 22px ${UI_FONT_STACK}`;
     ctx.fillText(docData.subtitle.trim(), margin, y, cw);
     y += 32;
@@ -243,7 +366,7 @@ export async function renderWordDocToPdf(docData: EditableWordDoc): Promise<Gene
     docData.tableRows.slice(0, 14).forEach((row, rIdx) => {
       if (y > height - 120) return;
       const rh = 54;
-      ctx.fillStyle = rIdx === 0 ? '#2563EB' : rIdx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
+      ctx.fillStyle = rIdx === 0 ? accentCss : rIdx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
       ctx.fillRect(margin, y, cw, rh);
       ctx.strokeStyle = '#CBD5E1';
       ctx.lineWidth = 1.5;
@@ -270,7 +393,7 @@ export async function renderWordDocToPdf(docData: EditableWordDoc): Promise<Gene
     return rasterOut;
   }
 
-  // Produce crisp 100% vector PDF with selectable text while preserving high-res preview images
+  // Produce crisp 100% vector PDF with selectable text while preserving high-res full-color photo
   const vecDoc = await PDFDocument.create();
   const fontReg = await vecDoc.embedFont(StandardFonts.Helvetica);
   const fontBold = await vecDoc.embedFont(StandardFonts.HelveticaBold);
@@ -287,7 +410,26 @@ export async function renderWordDocToPdf(docData: EditableWordDoc): Promise<Gene
     borderWidth: 1,
   });
 
-  let vy = ph - 58;
+  let vy = ph - 46;
+  if (embeddedPhotoInfo) {
+    try {
+      const pic = embeddedPhotoInfo.isPng
+        ? await vecDoc.embedPng(embeddedPhotoInfo.bytes)
+        : await vecDoc.embedJpg(embeddedPhotoInfo.bytes);
+      page.drawImage(pic, {
+        x: (pw - embeddedPhotoInfo.drawW) / 2,
+        y: vy - embeddedPhotoInfo.drawH,
+        width: embeddedPhotoInfo.drawW,
+        height: embeddedPhotoInfo.drawH,
+      });
+      vy -= embeddedPhotoInfo.drawH + 22;
+    } catch {
+      // skip if image embed fails
+    }
+  } else {
+    vy = ph - 58;
+  }
+
   page.drawText(docData.title || 'Untitled Document', {
     x: ptMargin,
     y: vy,
@@ -304,7 +446,7 @@ export async function renderWordDocToPdf(docData: EditableWordDoc): Promise<Gene
       y: vy,
       size: 9.5,
       font: fontBold,
-      color: rgb(0.15, 0.39, 0.92),
+      color: accentRgb,
       maxWidth: maxW,
     });
     vy -= 14;
@@ -360,7 +502,7 @@ export async function renderWordDocToPdf(docData: EditableWordDoc): Promise<Gene
         y: boxY,
         width: maxW,
         height: rh,
-        color: rIdx === 0 ? rgb(0.15, 0.39, 0.92) : rIdx % 2 === 1 ? rgb(0.97, 0.98, 0.99) : rgb(1, 1, 1),
+        color: rIdx === 0 ? accentRgb : rIdx % 2 === 1 ? rgb(0.97, 0.98, 0.99) : rgb(1, 1, 1),
         borderColor: rgb(0.8, 0.84, 0.88),
         borderWidth: 0.75,
       });

@@ -2,6 +2,7 @@ import 'regenerator-runtime/runtime';
 import fontkit from '@pdf-lib/fontkit';
 import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
 import type { PdfStandardFont } from '../types/pdf';
+import { releaseCanvasMemory } from './pdfCanvasCore';
 
 export type UnicodeFontKey =
   | 'devanagari-regular'
@@ -101,6 +102,206 @@ export function isDevanagariCodePoint(cp: number): boolean {
     cp === 0x200c ||
     cp === 0x200d
   );
+}
+
+export function containsDevanagari(text: string): boolean {
+  if (!text) return false;
+  for (let i = 0; i < text.length; i++) {
+    const cp = text.codePointAt(i) ?? 0;
+    if (isDevanagariCodePoint(cp)) return true;
+    if (cp > 0xffff) i++;
+  }
+  return false;
+}
+
+let devanagariFontLoadPromise: Promise<void> | null = null;
+
+/**
+ * Registers bundled offline Noto Sans Devanagari fonts in document.fonts via FontFace API
+ * so both inline browser text editing and 600-DPI HarfBuzz Canvas shaping render crisp Hindi glyphs.
+ */
+export async function ensureBrowserDevanagariFontsLoaded(): Promise<void> {
+  if (typeof document === 'undefined' || typeof FontFace === 'undefined' || !document.fonts) {
+    return;
+  }
+  if (devanagariFontLoadPromise) return devanagariFontLoadPromise;
+
+  devanagariFontLoadPromise = (async () => {
+    const variants: Array<{ key: UnicodeFontKey; weight: string }> = [
+      { key: 'devanagari-regular', weight: '400' },
+      { key: 'devanagari-bold', weight: '700' },
+    ];
+    await Promise.all(
+      variants.map(async ({ key, weight }) => {
+        try {
+          const bytes = await getCachedUnicodeFontBytes(key);
+          if (!bytes) return;
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          const face = new FontFace('Noto Sans Devanagari', copy.buffer, {
+            weight,
+            style: 'normal',
+          });
+          const loaded = await face.load();
+          document.fonts.add(loaded);
+        } catch {
+          // Graceful fallback to OS Indic fonts if unavailable
+        }
+      })
+    );
+  })();
+
+  return devanagariFontLoadPromise;
+}
+
+function buildCanvasFontSpec(
+  fontPx: number,
+  family: PdfStandardFont = 'helvetica',
+  isBold = false,
+  isItalic = false
+): string {
+  const familyList =
+    family === 'times'
+      ? 'Georgia, "Times New Roman", "Noto Sans Devanagari", "Nirmala UI", "Mangal", serif'
+      : family === 'courier'
+        ? '"Courier New", "Noto Sans Mono", "Noto Sans Devanagari", monospace'
+        : 'Inter, Helvetica, Arial, "Noto Sans Devanagari", "Nirmala UI", "Mangal", sans-serif';
+  return `${isItalic ? 'italic ' : ''}${isBold ? '700' : '400'} ${fontPx}px ${familyList}`;
+}
+
+export function measureShapedTextWidthPts(
+  text: string,
+  fontSizePts: number,
+  family: PdfStandardFont = 'helvetica',
+  isBold = false,
+  isItalic = false,
+  letterSpacingEm = 0
+): number {
+  if (typeof document === 'undefined') {
+    return text.length * fontSizePts * 0.54;
+  }
+  const canvas = document.createElement('canvas');
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return text.length * fontSizePts * 0.54;
+    const scale = 4;
+    const pxSize = Math.max(8, fontSizePts * scale);
+    ctx.font = buildCanvasFontSpec(pxSize, family, isBold, isItalic);
+    if ('letterSpacing' in ctx && letterSpacingEm) {
+      (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${letterSpacingEm}em`;
+    }
+    const m = ctx.measureText(text);
+    const widthPx = Math.max(
+      m.width,
+      (m.actualBoundingBoxRight ?? 0) + (m.actualBoundingBoxLeft ?? 0)
+    );
+    return widthPx / scale;
+  } finally {
+    releaseCanvasMemory(canvas);
+  }
+}
+
+export interface ShapedTextSpriteResult {
+  pngBytes: Uint8Array;
+  widthPts: number;
+  heightPts: number;
+  descentPts: number;
+  leftOffsetPts: number;
+}
+
+/**
+ * Renders Devanagari / complex Indic Unicode strings using the browser's full HarfBuzz shaping
+ * engine onto a 600-DPI transparent PNG sprite so pre-base i-matras ("जन्म तिथि") and conjuncts
+ * never suffer pdf-lib CIDFont reordering in PDF viewers.
+ */
+export async function renderShapedTextLinePngBytes(opts: {
+  text: string;
+  fontSizePts: number;
+  family?: PdfStandardFont;
+  isBold?: boolean;
+  isItalic?: boolean;
+  colorHex: string;
+  letterSpacingEm?: number;
+  opacity?: number;
+}): Promise<ShapedTextSpriteResult | null> {
+  if (typeof document === 'undefined' || !opts.text) return null;
+  await ensureBrowserDevanagariFontsLoaded();
+
+  const dpiScale = 600 / 72; // 600 DPI equivalent (~8.333x PDF pt resolution)
+  const pxSize = Math.max(10, opts.fontSizePts * dpiScale);
+  const canvas = document.createElement('canvas');
+
+  try {
+    const measureCtx = canvas.getContext('2d');
+    if (!measureCtx) return null;
+    const fontSpec = buildCanvasFontSpec(
+      pxSize,
+      opts.family || 'helvetica',
+      Boolean(opts.isBold),
+      Boolean(opts.isItalic)
+    );
+    measureCtx.font = fontSpec;
+    if ('letterSpacing' in measureCtx && opts.letterSpacingEm) {
+      (measureCtx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing =
+        `${opts.letterSpacingEm}em`;
+    }
+
+    const metrics = measureCtx.measureText(opts.text);
+    const leftExtra = Math.max(2, Math.ceil(metrics.actualBoundingBoxLeft ?? 2));
+    const rightSpan = Math.max(
+      Math.ceil(metrics.width),
+      Math.ceil(metrics.actualBoundingBoxRight ?? metrics.width)
+    );
+    const ascent = Math.max(
+      Math.ceil(pxSize * 0.85),
+      Math.ceil(metrics.actualBoundingBoxAscent || pxSize * 0.92)
+    );
+    const descent = Math.max(
+      Math.ceil(pxSize * 0.28),
+      Math.ceil(metrics.actualBoundingBoxDescent || pxSize * 0.32)
+    );
+
+    const padX = Math.max(4, Math.ceil(pxSize * 0.08));
+    const padTop = Math.max(3, Math.ceil(pxSize * 0.08));
+    const padBottom = Math.max(3, Math.ceil(pxSize * 0.08));
+
+    const cw = Math.max(8, Math.min(3600, leftExtra + rightSpan + padX * 2));
+    const ch = Math.max(8, Math.min(900, ascent + descent + padTop + padBottom));
+    canvas.width = cw;
+    canvas.height = ch;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.font = fontSpec;
+    if ('letterSpacing' in ctx && opts.letterSpacingEm) {
+      (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing =
+        `${opts.letterSpacingEm}em`;
+    }
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = opts.colorHex || '#111827';
+    ctx.globalAlpha = typeof opts.opacity === 'number' ? Math.max(0, Math.min(1, opts.opacity)) : 1;
+
+    const drawX = padX + leftExtra;
+    const baselineCanvasY = padTop + ascent;
+    ctx.fillText(opts.text, drawX, baselineCanvasY);
+
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((b) => resolve(b), 'image/png', 1)
+    );
+    if (!blob) return null;
+    const pngBytes = new Uint8Array(await blob.arrayBuffer());
+
+    return {
+      pngBytes,
+      widthPts: cw / dpiScale,
+      heightPts: ch / dpiScale,
+      descentPts: (ch - baselineCanvasY) / dpiScale,
+      leftOffsetPts: drawX / dpiScale,
+    };
+  } finally {
+    releaseCanvasMemory(canvas);
+  }
 }
 
 async function fetchFontBytes(url: string): Promise<Uint8Array | null> {
@@ -281,6 +482,11 @@ export function measureMixedScriptTextWidth(
   const lines = text.split(/\r?\n/);
   let maxW = 0;
   for (const line of lines) {
+    if (containsDevanagari(line)) {
+      const shapedW = measureShapedTextWidthPts(line, fontSize, family, isBold);
+      if (shapedW > maxW) maxW = shapedW;
+      continue;
+    }
     const segs = segmentTextByFont(line, latinKey, devKey, unicodeFonts);
     let lineW = 0;
     for (const seg of segs) {

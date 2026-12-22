@@ -25,6 +25,7 @@ import { OfficeEditorShell } from './OfficeEditorShell';
 
 interface WordDocxEditorViewProps {
   onBack: () => void;
+  initialDoc?: EditableWordDoc | null;
 }
 
 const DEFAULT_DOC: EditableWordDoc = {
@@ -39,11 +40,22 @@ const DEFAULT_DOC: EditableWordDoc = {
   ],
 };
 
-export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }) => {
+export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({
+  onBack,
+  initialDoc = null,
+}) => {
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
-  const [history, setHistory] = useState<EditableWordDoc[]>([DEFAULT_DOC]);
+  const [history, setHistory] = useState<EditableWordDoc[]>([initialDoc || DEFAULT_DOC]);
   const [histIdx, setHistIdx] = useState(0);
   const docData = history[histIdx] || DEFAULT_DOC;
+
+  useEffect(() => {
+    if (initialDoc) {
+      setHistory([initialDoc]);
+      setHistIdx(0);
+      setViewMode('canvas');
+    }
+  }, [initialDoc]);
 
   const [zoom, setZoom] = useState(100);
   const [textAlign, setTextAlign] = useState<'left' | 'center' | 'right'>('left');
@@ -331,6 +343,31 @@ export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }
               }`}
               style={{ textAlign }}
             >
+              {docData.headerImageDataUrl && (
+                <div className="mb-5 overflow-hidden rounded-xl border border-slate-200 bg-slate-50/70 p-2">
+                  <div className="mb-1.5 flex items-center justify-between px-1">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Preserved Full-Color Document Photo
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        commitDoc((p) => ({ ...p, headerImageDataUrl: undefined }))
+                      }
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Remove Photo
+                    </button>
+                  </div>
+                  <img
+                    src={docData.headerImageDataUrl}
+                    alt="Document snapshot"
+                    className="mx-auto max-h-64 w-auto rounded-lg object-contain shadow-xs"
+                  />
+                </div>
+              )}
+
               <div className="border-b border-slate-200 pb-4">
                 <input
                   type="text"
@@ -345,8 +382,11 @@ export const WordDocxEditorView: React.FC<WordDocxEditorViewProps> = ({ onBack }
                   value={docData.subtitle}
                   onChange={(e) => commitDoc((p) => ({ ...p, subtitle: e.target.value }))}
                   placeholder="Click to add Subtitle or Reference..."
-                  style={{ textAlign }}
-                  className="mt-1.5 w-full bg-transparent text-sm font-bold text-[#2563EB] outline-none placeholder:text-blue-200 focus:bg-blue-50/30"
+                  style={{
+                    textAlign,
+                    color: docData.accentHex || '#2563EB',
+                  }}
+                  className="mt-1.5 w-full bg-transparent text-sm font-bold outline-none placeholder:text-blue-200 focus:bg-blue-50/30"
                 />
               </div>
 

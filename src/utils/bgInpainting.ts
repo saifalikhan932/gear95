@@ -177,8 +177,21 @@ export function renderInpaintedPatchCanvas(
   }
 
   const refRgb = findSurfaceReferenceRgb(allBandPixels);
-  // Allow subtle tinted waves/stripes (up to Δ~44) while filtering dark ink letters/borders
-  const cleanDistSqThreshold = 46 * 46;
+  // Allow subtle tinted waves/stripes/gradients while rejecting dark ink characters and sharp table lines
+  const cleanDistSqThreshold = 52 * 52;
+
+  // Estimate natural paper/card micro-grain stdDev from exterior pixels near surface tint
+  let grainVarianceSum = 0;
+  let grainCount = 0;
+  for (const p of allBandPixels) {
+    const dSq = colorDistSq(p, refRgb);
+    if (dSq <= cleanDistSqThreshold) {
+      const lumaDiff = ((p[0] - refRgb[0]) * 0.299 + (p[1] - refRgb[1]) * 0.587 + (p[2] - refRgb[2]) * 0.114);
+      grainVarianceSum += lumaDiff * lumaDiff;
+      grainCount++;
+    }
+  }
+  const naturalGrainAmplitude = Math.min(3.2, Math.sqrt(grainVarianceSum / Math.max(1, grainCount)) * 0.45);
 
   const sampleCleanBandPixel = (
     coords: Array<[number, number]>
@@ -256,6 +269,11 @@ export function renderInpaintedPatchCanvas(
       const tPx = topLine[c];
       const bPx = bottomLine[c];
 
+      const edgeDist = Math.min(r, ph - 1 - r, c, pw - 1 - c);
+      // Deterministic lightweight paper/card micro-texture so scanned/textured PDFs don't look plastic-flat
+      const hash = Math.sin((r + 1) * 12.9898 + (c + 1) * 78.233) * 43758.5453;
+      const noiseSigned = ((hash - Math.floor(hash)) - 0.5) * 2 * naturalGrainAmplitude;
+
       const idx = (r * pw + c) * 4;
       for (let chIdx = 0; chIdx < 3; chIdx++) {
         const horiz = oneMinusU * lPx[chIdx] + u * rPx[chIdx];
@@ -267,14 +285,17 @@ export function renderInpaintedPatchCanvas(
           u * v * cBR[chIdx];
 
         const coonsVal = horiz + vert - bilin;
-        // Blend smoothly toward local reference if Coons corner delta shoots outside natural tint range
-        const blended = coonsVal * 0.88 + refRgb[chIdx] * 0.12;
-        dest[idx + chIdx] = clampByte(blended);
+        // Preserve full directional gradient & stripe texture with subtle grain matching
+        dest[idx + chIdx] = clampByte(coonsVal * 0.96 + refRgb[chIdx] * 0.04 + noiseSigned);
       }
 
-      // Soften extreme outer 1px perimeter alpha gently so edges meld invisibly into patterned backgrounds
-      const edgeDist = Math.min(r, ph - 1 - r, c, pw - 1 - c);
-      dest[idx + 3] = edgeDist === 0 && pw > 8 && ph > 8 ? 228 : 255;
+      // Smooth outer 2px feather so edges meld invisibly into any colored/textured card background
+      dest[idx + 3] =
+        edgeDist === 0 && pw > 8 && ph > 8
+          ? 210
+          : edgeDist === 1 && pw > 10 && ph > 10
+            ? 242
+            : 255;
     }
   }
 

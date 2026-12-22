@@ -8,11 +8,13 @@ import {
   Copy,
   Download,
   FileEdit,
+  FileText,
   ImagePlus,
   Loader2,
   ScanText,
   Sparkles,
 } from 'lucide-react';
+import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { isNativeApp } from '../utils/nativeFile';
 import {
   downloadBytes,
@@ -23,13 +25,8 @@ import {
 import { PdfPasswordModal } from './PdfPasswordModal';
 import { applyTargetKbToPdf, htmlOrTextToPdf } from '../utils/pdfTools';
 import { cleanImageDataUrl } from '../utils/indianPdfTools';
-import {
-  A4_CANVAS_PORTRAIT,
-  canvasesToPdfOutput,
-  createCanvas,
-  drawWrappedText,
-  UI_FONT_STACK,
-} from '../utils/pdfCanvasCore';
+import { renderWordDocToPdf, type EditableWordDoc } from '../utils/ooxmlOffice';
+import { releaseCanvasMemory } from '../utils/pdfCanvasCore';
 import { hapticNotify, hapticTap } from '../utils/haptics';
 import { reportSystemError } from '../utils/systemErrorTracker';
 import { useAuth } from '../contexts/AuthContext';
@@ -38,14 +35,58 @@ import { TargetKbSelector } from './TargetKbSelector';
 interface OcrToolViewProps {
   onBack: () => void;
   onOpenInEditor: (bytes: Uint8Array, fileName: string) => void;
+  onOpenInWordEditor?: (doc: EditableWordDoc) => void;
   handwritingMode?: boolean;
 }
 
 type OcrLang = 'eng' | 'hin' | 'eng+hin';
 
+async function sampleDominantAccentHex(dataUrl: string): Promise<string> {
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Image load error'));
+      el.src = dataUrl;
+    });
+    const c = document.createElement('canvas');
+    c.width = 48;
+    c.height = 48;
+    const ctx = c.getContext('2d');
+    if (!ctx) {
+      releaseCanvasMemory(c);
+      return '#2563EB';
+    }
+    ctx.drawImage(img, 0, 0, 48, 48);
+    const data = ctx.getImageData(0, 0, 48, 48).data;
+    releaseCanvasMemory(c);
+    let bestSat = 0;
+    let bestHex = '#2563EB';
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      const sat = max - min;
+      if (sat > bestSat && luma > 30 && luma < 215) {
+        bestSat = sat;
+        bestHex =
+          '#' +
+          [r, g, b].map((v) => v.toString(16).padStart(2, '0')).join('');
+      }
+    }
+    return bestSat >= 35 ? bestHex : '#2563EB';
+  } catch {
+    return '#2563EB';
+  }
+}
+
 export const OcrToolView: React.FC<OcrToolViewProps> = ({
   onBack,
   onOpenInEditor,
+  onOpenInWordEditor,
   handwritingMode = false,
 }) => {
   const { requireAuthForAction, consumeTrialOrRequirePro } = useAuth();
@@ -57,6 +98,7 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
   const [progress, setProgress] = useState(0);
   const [statusLabel, setStatusLabel] = useState('');
   const [extractedText, setExtractedText] = useState('');
+  const [detectedAccentHex, setDetectedAccentHex] = useState('#2563EB');
   const [targetKb, setTargetKb] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -158,14 +200,18 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
       const recognitionInput = enhanceHandwriting
         ? (await cleanImageDataUrl(imageUrl, 'strong-whiten')).cleanedDataUrl
         : imageUrl;
-      const worker = await createWorker(language, 1, {
-        logger: (m) => {
-          if (m.status) setStatusLabel(m.status);
-          if (typeof m.progress === 'number') {
-            setProgress(Math.round(m.progress * 100));
-          }
-        },
-      });
+      const [accent, worker] = await Promise.all([
+        sampleDominantAccentHex(imageUrl),
+        createWorker(language, 1, {
+          logger: (m) => {
+            if (m.status) setStatusLabel(m.status);
+            if (typeof m.progress === 'number') {
+              setProgress(Math.round(m.progress * 100));
+            }
+          },
+        }),
+      ]);
+      setDetectedAccentHex(accent);
       const {
         data: { text },
       } = await worker.recognize(recognitionInput);
@@ -192,6 +238,54 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
     }
   };
 
+  const buildWordDocFromOcr = (): EditableWordDoc => {
+    const rawLines = extractedText
+      .split(/\r?\n/)
+      .map((l) => l.trimEnd())
+      .filter((l) => l.trim().length > 0);
+    const derivedTitle =
+      (handwritingMode ? noteTitle.trim() : '') ||
+      (rawLines[0]?.length <= 64 ? rawLines[0] : 'Camera Document Extract');
+    const bodyLines: string[] = [];
+    const tableRows: string[][] = [];
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const line = rawLines[i];
+      if (i === 0 && line === derivedTitle) continue;
+      const cols = line.split(/\t|\s{3,}/).map((c) => c.trim()).filter(Boolean);
+      if (cols.length >= 2 && cols.length <= 5) {
+        tableRows.push(cols);
+      } else {
+        bodyLines.push(line.trim());
+      }
+    }
+
+    const colWidth = tableRows.length > 0 ? Math.max(...tableRows.map((r) => r.length)) : 3;
+    const normalizedTable =
+      tableRows.length > 0
+        ? tableRows.map((r) => Array.from({ length: colWidth }, (_, idx) => r[idx] || ''))
+        : [
+            ['Extracted Key / Label', 'Value / Notes'],
+            ['Document Date', new Date().toLocaleDateString('en-IN')],
+          ];
+
+    return {
+      title: derivedTitle,
+      subtitle: `Full-Color Document OCR • ${new Date().toLocaleDateString('en-IN')}`,
+      bodyText: bodyLines.join('\n') || extractedText,
+      tableRows: normalizedTable,
+      headerImageDataUrl: imageUrl || undefined,
+      accentHex: detectedAccentHex,
+    };
+  };
+
+  const handleOpenInWordEditor = () => {
+    if (!extractedText || !onOpenInWordEditor) return;
+    hapticTap('medium');
+    if (!requireAuthForAction()) return;
+    onOpenInWordEditor(buildWordDocFromOcr());
+  };
+
   const handleSaveTxt = async () => {
     if (!extractedText) return;
     hapticTap('medium');
@@ -211,11 +305,61 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
     }
   };
 
+  /**
+   * Opens full-color 300-DPI photo directly inside the Live PDF Editor (when an image is loaded)
+   * so background texture cloning, Auto-OCR word clicking, and original colors stay 100% authentic.
+   */
   const handleCreatePdf = async () => {
-    if (!extractedText) return;
+    if (!extractedText && !imageUrl) return;
     hapticTap('medium');
     if (!requireAuthForAction()) return;
     try {
+      if (imageUrl) {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = () => reject(new Error('Image load failed'));
+          el.src = imageUrl;
+        });
+        const nw = Math.max(1, img.naturalWidth || 1200);
+        const nh = Math.max(1, img.naturalHeight || 1600);
+        const maxSidePts = 842;
+        const scale = Math.min(maxSidePts / nw, maxSidePts / nh);
+        const pageW = Math.max(240, nw * scale);
+        const pageH = Math.max(240, nh * scale);
+
+        const doc = await PDFDocument.create();
+        const page = doc.addPage([pageW, pageH]);
+        const isPng = imageUrl.startsWith('data:image/png');
+        const isJpg = imageUrl.startsWith('data:image/jpeg') || imageUrl.startsWith('data:image/jpg');
+        if (isPng || isJpg) {
+          const buf = await fetch(imageUrl).then((r) => r.arrayBuffer());
+          const embedded = isPng ? await doc.embedPng(buf) : await doc.embedJpg(buf);
+          page.drawImage(embedded, { x: 0, y: 0, width: pageW, height: pageH });
+        } else {
+          const c = document.createElement('canvas');
+          c.width = nw;
+          c.height = nh;
+          c.getContext('2d')?.drawImage(img, 0, 0);
+          const jpgBlob = await new Promise<Blob | null>((res) =>
+            c.toBlob((b) => res(b), 'image/jpeg', 0.94)
+          );
+          releaseCanvasMemory(c);
+          if (jpgBlob) {
+            const embedded = await doc.embedJpg(await jpgBlob.arrayBuffer());
+            page.drawImage(embedded, { x: 0, y: 0, width: pageW, height: pageH });
+          }
+        }
+        // Keep a tiny invisible metadata footer if WinAnsi only
+        if (extractedText.trim() && !/[^\x20-\x7E\xA0-\xFF\n]/.test(extractedText.slice(0, 120))) {
+          const f = await doc.embedFont(StandardFonts.Helvetica);
+          page.drawText(' ', { x: 2, y: 2, size: 1, font: f, color: rgb(1, 1, 1), opacity: 0.001 });
+        }
+        const rawBytes = await doc.save({ useObjectStreams: true });
+        onOpenInEditor(rawBytes, `Gear95-ColorPhoto-OCR-${Date.now()}.pdf`);
+        return;
+      }
+
       const bytes = await htmlOrTextToPdf(extractedText, false);
       onOpenInEditor(bytes, `Gear95-OCR-${Date.now()}.pdf`);
     } catch (err) {
@@ -234,38 +378,11 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
     hapticTap('medium');
     if (!(await consumeTrialOrRequirePro())) return;
 
-    const { width, height } = A4_CANVAS_PORTRAIT;
-    const margin = 100;
-    const cw = width - margin * 2;
-    const { canvas, ctx } = createCanvas(width, height, '#FFFFFF');
-    ctx.strokeStyle = '#E2E8F0';
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(48, 48, width - 96, height - 96);
-
-    ctx.fillStyle = '#0F172A';
-    ctx.textAlign = 'left';
-    ctx.font = `900 38px ${UI_FONT_STACK}`;
-    ctx.fillText((noteTitle || 'CLEAN DIGITAL NOTES').toUpperCase(), margin, 128, cw);
-
-    ctx.fillStyle = '#64748B';
-    ctx.font = `600 21px ${UI_FONT_STACK}`;
-    ctx.fillText(`Digitized Offline by Gear95 • ${new Date().toLocaleDateString('en-IN')}`, margin, 168);
-
-    ctx.strokeStyle = '#2563EB';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(margin, 192);
-    ctx.lineTo(width - margin, 192);
-    ctx.stroke();
-
-    ctx.fillStyle = '#1E293B';
-    ctx.font = `500 25px ${UI_FONT_STACK}`;
-    drawWrappedText(ctx, extractedText, margin, 250, cw, 40);
-
     try {
-      const out = await canvasesToPdfOutput([canvas], 'portrait');
+      const docDraft = buildWordDocFromOcr();
+      const out = await renderWordDocToPdf(docDraft);
       const finalBytes = await applyTargetKbToPdf(out.pdfBytes, targetKb);
-      await downloadBytes(finalBytes, `Clean-Digital-Notes-${Date.now()}.pdf`, 'application/pdf', 'converted');
+      await downloadBytes(finalBytes, `Gear95-Color-OCR-300DPI-${Date.now()}.pdf`, 'application/pdf', 'converted');
       hapticNotify('success');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to download clean OCR PDF.';
@@ -463,15 +580,25 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
                   className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>Download Clean PDF</span>
+                  <span>300-DPI Full-Color PDF</span>
                 </button>
+                {onOpenInWordEditor && (
+                  <button
+                    type="button"
+                    onClick={handleOpenInWordEditor}
+                    className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    <span>Edit as Word (.docx)</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleCreatePdf}
                   className="inline-flex items-center gap-1 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white"
                 >
                   <FileEdit className="h-3.5 w-3.5" />
-                  <span>Open in Editor</span>
+                  <span>Open in Live PDF Editor</span>
                 </button>
               </div>
             </div>

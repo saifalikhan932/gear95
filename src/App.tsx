@@ -231,6 +231,7 @@ import {
   subscribeNativeFileSaved,
   type NativeSavedFileInfo,
 } from './utils/nativeFile';
+import type { EditableWordDoc } from './utils/ooxmlOffice';
 import type { EditorTab, EditorToolMode, ToolId } from './types/pdf';
 import {
   APP_DOWNLOADS,
@@ -249,7 +250,7 @@ type AppRoute =
   | { view: 'home' }
   | { view: 'scanner' }
   | { view: 'ocr' }
-  | { view: 'custom-tool'; toolId: ToolId }
+  | { view: 'custom-tool'; toolId: ToolId; initialWordDoc?: EditableWordDoc | null }
   | { view: 'tool'; toolId: ToolId }
   | {
       view: 'editor-picker';
@@ -937,6 +938,14 @@ export function App() {
                     }
                   }}
                   onOpenInEditor={openBytesInEditor}
+                  onOpenInWordEditor={(doc) => {
+                    lastEditorReturnTabRef.current = mobileTab;
+                    setRoute({
+                      view: 'custom-tool',
+                      toolId: 'word-docx-editor',
+                      initialWordDoc: doc,
+                    });
+                  }}
                 />
               </Suspense>
             )}
@@ -969,6 +978,14 @@ export function App() {
                         handwritingMode
                         onBack={handleCustomBack}
                         onOpenInEditor={openBytesInEditor}
+                        onOpenInWordEditor={(doc) => {
+                          lastEditorReturnTabRef.current = mobileTab;
+                          setRoute({
+                            view: 'custom-tool',
+                            toolId: 'word-docx-editor',
+                            initialWordDoc: doc,
+                          });
+                        }}
                       />
                     );
                   case 'booklet-index-maker':
@@ -1022,7 +1039,12 @@ export function App() {
                   case 'photo-bg-remover':
                     return <PhotoBgRemoverView onBack={handleCustomBack} />;
                   case 'word-docx-editor':
-                    return <WordDocxEditorView onBack={handleCustomBack} />;
+                    return (
+                      <WordDocxEditorView
+                        onBack={handleCustomBack}
+                        initialDoc={route.initialWordDoc}
+                      />
+                    );
                   case 'excel-xlsx-editor':
                     return <ExcelSheetEditorView onBack={handleCustomBack} />;
                   case 'pptx-slide-editor':

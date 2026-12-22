@@ -7,6 +7,8 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export { pdfjsLib };
 
+const activeCanvasRenderTasks = new WeakMap<HTMLCanvasElement, pdfjsLib.RenderTask>();
+
 export function isPdfPasswordError(err: unknown): 'need-password' | 'incorrect-password' | null {
   if (!err || typeof err !== 'object') return null;
   const e = err as { name?: string; code?: number; message?: string };
@@ -43,16 +45,36 @@ export async function renderPdfPageToCanvas(
   extraRotation = 0,
   renderDpr?: number
 ): Promise<pdfjsLib.PageViewport> {
+  // Cancel and await any in-flight pdf.js render on this exact canvas so overlapping renders
+  // can never leave a flipped/inverted bottom-up PDF matrix on the 2D context.
+  const priorTask = activeCanvasRenderTasks.get(canvas);
+  if (priorTask) {
+    try {
+      priorTask.cancel();
+      await priorTask.promise;
+    } catch {
+      // Expected RenderingCancelledException
+    }
+    if (activeCanvasRenderTasks.get(canvas) === priorTask) {
+      activeCanvasRenderTasks.delete(canvas);
+    }
+  }
+
   const baseRotation = page.rotate || 0;
   const totalRotation = (baseRotation + extraRotation) % 360;
   const viewport = page.getViewport({ scale, rotation: totalRotation });
-  const dpr =
+  const requestedDpr =
     typeof renderDpr === 'number' && renderDpr > 0
       ? renderDpr
-      : Math.max(3, Math.min(window.devicePixelRatio || 1, 3.5));
+      : Math.max(2.4, Math.min(window.devicePixelRatio || 1, 3.0));
 
-  canvas.width = Math.max(1, Math.floor(viewport.width * dpr));
-  canvas.height = Math.max(1, Math.floor(viewport.height * dpr));
+  // Clamp backing bitmap dimensions safely <= 2800px edge so mobile GPU/WebView never blanks canvas
+  const maxDim = Math.max(1, viewport.width, viewport.height);
+  const maxAllowedDpr = 2800 / maxDim;
+  const effectiveDpr = Math.max(1, Math.min(requestedDpr, maxAllowedDpr));
+
+  canvas.width = Math.max(1, Math.floor(viewport.width * effectiveDpr));
+  canvas.height = Math.max(1, Math.floor(viewport.height * effectiveDpr));
   canvas.style.width = `${Math.floor(viewport.width)}px`;
   canvas.style.height = `${Math.floor(viewport.height)}px`;
 
@@ -61,15 +83,26 @@ export async function renderPdfPageToCanvas(
     throw new Error('Failed to get 2D canvas context');
   }
 
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.save();
+  ctx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, viewport.width, viewport.height);
 
-  await page.render({
+  const renderTask = page.render({
     canvasContext: ctx,
     viewport,
     canvas,
-  }).promise;
+  });
+  activeCanvasRenderTasks.set(canvas, renderTask);
+
+  try {
+    await renderTask.promise;
+  } finally {
+    if (activeCanvasRenderTasks.get(canvas) === renderTask) {
+      activeCanvasRenderTasks.delete(canvas);
+    }
+    ctx.restore();
+  }
 
   return viewport;
 }

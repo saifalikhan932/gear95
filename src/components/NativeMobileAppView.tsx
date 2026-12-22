@@ -26,6 +26,7 @@ import {
   RotateCcw,
   Search,
   Share2,
+  ShieldCheck,
   Star,
   Sun,
   Trash2,
@@ -34,6 +35,7 @@ import {
   X,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
+import { ADMIN_OWNER_EMAIL } from '../lib/firebase';
 import { TOOLS } from '../data/tools';
 import type { ToolDefinition, ToolId } from '../types/pdf';
 import { hapticTap } from '../utils/haptics';
@@ -922,6 +924,30 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
           />
         ) : (
           <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
+            {user?.email?.toLowerCase() === ADMIN_OWNER_EMAIL && onOpenAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('medium');
+                  onOpenAdmin();
+                }}
+                className="mb-3.5 flex w-full items-center justify-between rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-600 to-blue-600 px-4 py-3.5 text-left text-white shadow-md shadow-indigo-600/20 active:scale-[0.99]"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/15">
+                    <ShieldCheck className="h-5 w-5 text-white" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-extrabold">Owner Admin Console</div>
+                    <div className="truncate text-xs text-blue-100">
+                      Manage users, Pro plans, alerts &amp; site banners
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="h-4.5 w-4.5 shrink-0 text-white/90" />
+              </button>
+            )}
+
             <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:divide-slate-800">
               {/* Row 1: Account & Pro Plan (₹19/mo & ₹149/yr) */}
               <button

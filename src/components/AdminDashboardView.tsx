@@ -505,16 +505,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
+    <div className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
       {/* Top Bar */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-7xl flex-col gap-2.5 px-3 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={() => setShowExitWorkspaceConfirm(true)}
               title="Exit Admin Workspace"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 sm:px-3"
             >
               <ArrowLeft className="h-4 w-4" />
               <span>Back to Workspace</span>
@@ -526,9 +526,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
             {isDemoMode && (
-              <span className="rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">
+              <span className="col-span-2 w-fit rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800">
                 Demo Mode
               </span>
             )}
@@ -536,34 +536,34 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               type="button"
               disabled={exportBusy === 'xlsx'}
               onClick={() => void handleExportExcel()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-emerald-700 disabled:opacity-60 sm:px-3 sm:text-xs"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5" />
-              <span>{exportBusy === 'xlsx' ? 'Exporting...' : 'Export Excel (.xlsx)'}</span>
+              <FileSpreadsheet className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{exportBusy === 'xlsx' ? 'Exporting...' : 'Excel (.xlsx)'}</span>
             </button>
             <button
               type="button"
               disabled={exportBusy === 'csv'}
               onClick={() => void handleExportCsv()}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-60 sm:px-3 sm:text-xs"
             >
-              <Download className="h-3.5 w-3.5" />
-              <span>Export CSV</span>
+              <Download className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">Export CSV</span>
             </button>
             <button
               type="button"
               disabled={exportBusy === 'pdf'}
               onClick={() => void handleDownloadAdminPdfReport()}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white shadow-xs hover:bg-[#1D4ED8] disabled:opacity-60"
+              className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-[#1D4ED8] disabled:opacity-60 sm:col-span-1 sm:text-xs"
             >
-              <FileText className="h-3.5 w-3.5" />
+              <FileText className="h-3.5 w-3.5 shrink-0" />
               <span>{exportBusy === 'pdf' ? 'Generating...' : 'Download Admin PDF Report'}</span>
             </button>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 lg:px-8">
+      <main className="mx-auto max-w-7xl space-y-5 px-3 py-4 sm:space-y-6 sm:px-6 sm:py-6 lg:px-8">
         {/* Main Navigation Tabs (Overview vs Live System Alerts) */}
         <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
           <button
@@ -670,7 +670,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           </span>
                         </div>
 
-                        <p className="text-xs font-bold text-rose-800">{alert.errorMessage}</p>
+                        <p className="break-words text-xs font-bold text-rose-800">{alert.errorMessage}</p>
 
                         {alert.stackTrace && (
                           <details className="text-[11px] text-slate-600">
@@ -885,7 +885,151 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
+              {/* Mobile Card View (< md) */}
+              <div className="space-y-3 md:hidden">
+                {filteredUsers.map((u) => {
+                  const isPro = Boolean(u.subscriptionExpiry && u.subscriptionExpiry > now);
+                  const isBusy = busyUid === u.uid;
+                  return (
+                    <div
+                      key={`mob-${u.uid}`}
+                      className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-extrabold text-slate-900">
+                            {u.displayName || 'Gear95 User'}
+                          </div>
+                          <div className="truncate text-[11px] font-medium text-slate-500">
+                            {u.email}
+                          </div>
+                        </div>
+                        {u.isBlocked ? (
+                          <span className="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-extrabold text-rose-700">
+                            BANNED
+                          </span>
+                        ) : isPro ? (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-700">
+                            <Crown className="h-3 w-3" />
+                            PRO ({u.subscriptionPlan === 'monthly_19' ? '₹19/mo' : '₹149/yr'})
+                          </span>
+                        ) : (
+                          <span className="shrink-0 rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-600">
+                            FREE PLAN
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-3 text-[11px] font-semibold text-slate-600">
+                        <span>Trials: {u.trialsUsed ?? 0} / 2</span>
+                        <span>•</span>
+                        <span>Expiry: {formatDate(u.subscriptionExpiry)}</span>
+                      </div>
+
+                      <div className="mt-3 flex flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runUserAction(
+                              u.uid,
+                              () => adminGrantPro(u.uid, 30),
+                              (cur) => ({
+                                ...cur,
+                                subscriptionExpiry: Date.now() + 30 * 86400000,
+                                subscriptionPlan: 'monthly_19' as SubscriptionPlanId,
+                              })
+                            )
+                          }
+                          className="rounded-lg bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-[#2563EB] disabled:opacity-50"
+                        >
+                          +30d Pro
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runUserAction(
+                              u.uid,
+                              () => adminGrantPro(u.uid, 365),
+                              (cur) => ({
+                                ...cur,
+                                subscriptionExpiry: Date.now() + 365 * 86400000,
+                                subscriptionPlan: 'yearly_149' as SubscriptionPlanId,
+                              })
+                            )
+                          }
+                          className="rounded-lg bg-indigo-50 px-2.5 py-1.5 text-[11px] font-bold text-indigo-700 disabled:opacity-50"
+                        >
+                          +365d Pro
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runUserAction(
+                              u.uid,
+                              () => adminResetFreeTrials(u.uid),
+                              (cur) => ({
+                                ...cur,
+                                trialsUsed: 0,
+                                freeUsesRemaining: 2,
+                              })
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-700 disabled:opacity-50"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Reset Trials</span>
+                        </button>
+                        {isPro && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runUserAction(
+                                u.uid,
+                                () => adminRevokePro(u.uid),
+                                (cur) => ({
+                                  ...cur,
+                                  subscriptionExpiry: null,
+                                  subscriptionPlan: null,
+                                })
+                              )
+                            }
+                            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-bold text-slate-700 disabled:opacity-50"
+                          >
+                            Revoke Pro
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            void runUserAction(
+                              u.uid,
+                              () => adminToggleBlock(u.uid, !u.isBlocked),
+                              (cur) => ({ ...cur, isBlocked: !cur.isBlocked })
+                            )
+                          }
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold disabled:opacity-50 ${
+                            u.isBlocked
+                              ? 'bg-emerald-50 text-emerald-700'
+                              : 'bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {u.isBlocked ? 'Unban' : 'Ban'}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {!loadingUsers && filteredUsers.length === 0 && (
+                  <p className="py-6 text-center text-xs text-slate-400">No matching users found.</p>
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
@@ -1070,7 +1214,35 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <h2 className="mb-3 text-base font-extrabold text-slate-900">
                 Recent Razorpay Transactions (Latest 100)
               </h2>
-              <div className="overflow-x-auto">
+
+              {/* Mobile Cards (< md) */}
+              <div className="space-y-2.5 md:hidden">
+                {payments.slice(0, 25).map((p) => (
+                  <div
+                    key={`mob-pay-${p.id}`}
+                    className="rounded-2xl border border-slate-200 bg-slate-50/70 p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-[11px] font-bold text-slate-700">
+                        {p.razorpayPaymentId || p.id}
+                      </span>
+                      <span className="shrink-0 text-sm font-black text-emerald-700">₹{p.amountInr}</span>
+                    </div>
+                    <div className="mt-1 truncate font-semibold text-slate-800">{p.email}</div>
+                    <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500">
+                      <span>{p.planId || (p.amountInr >= 100 ? 'yearly_149' : 'monthly_19')} ({p.method})</span>
+                      <span>{formatDate(p.createdAt)}</span>
+                    </div>
+                  </div>
+                ))}
+                {payments.length === 0 && (
+                  <p className="py-6 text-center text-xs text-slate-400">
+                    No captured transactions recorded yet.
+                  </p>
+                )}
+              </div>
+
+              <div className="hidden overflow-x-auto md:block">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">

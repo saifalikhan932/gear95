@@ -18,10 +18,13 @@ import { generateInpaintedPatchPngBytes } from './bgInpainting';
 import { releaseCanvasMemory } from './pdfCanvasCore';
 import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
 import {
+  containsDevanagari,
   containsNonWinAnsi,
   drawMixedScriptTextLine,
+  ensureBrowserDevanagariFontsLoaded,
   loadUnicodeFontsForDoc,
   measureMixedScriptTextWidth,
+  renderShapedTextLinePngBytes,
   resolveDevanagariFontKey,
   resolveLatinUnicodeFontKey,
   type DocUnicodeFontSet,
@@ -193,6 +196,9 @@ export async function exportEditedPdf(
   const outDoc = await PDFDocument.create();
   const fontMap = await loadFontMap(outDoc);
   const neededUnicodeKeys = collectNeededUnicodeFontKeys(snapshot);
+  if (neededUnicodeKeys.length > 0) {
+    await ensureBrowserDevanagariFontsLoaded();
+  }
   const unicodeFonts: DocUnicodeFontSet =
     neededUnicodeKeys.length > 0
       ? await loadUnicodeFontsForDoc(outDoc, neededUnicodeKeys)
@@ -332,40 +338,71 @@ export async function exportEditedPdf(
           const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
           const baselineY =
             box.y + (1 - (patch.ny + patch.nh * baselineRatio)) * box.height;
-          const inkColor = hexToRgb(patch.textColor || '#111827');
+          const colorHex = patch.textColor || '#111827';
+          const inkColor = hexToRgb(colorHex);
+          const cleanLineText = patch.newText.replace(/\r?\n/g, ' ');
 
-          if (isUnicode && Object.keys(unicodeFonts).length > 0) {
-            drawMixedScriptTextLine({
-              page,
-              text: patch.newText.replace(/\r?\n/g, ' '),
-              x: box.x + patch.nx * box.width,
-              y: baselineY,
-              size: fontSize,
-              family: patch.fontFamily,
-              isBold: patch.isBold,
-              color: inkColor,
-              unicodeFonts,
-            });
-          } else {
-            const safeText = sanitizeWinAnsiText(patch.newText);
-            const charSpacingPts =
-              patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
-                ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
-                : 0;
-
-            if (charSpacingPts !== 0) {
-              page.pushOperators(setCharacterSpacing(charSpacingPts));
+          let drewShapedDevanagari = false;
+          if (containsDevanagari(cleanLineText)) {
+            try {
+              const sprite = await renderShapedTextLinePngBytes({
+                text: cleanLineText,
+                fontSizePts: fontSize,
+                family: patch.fontFamily,
+                isBold: patch.isBold,
+                isItalic: patch.isItalic,
+                colorHex,
+                letterSpacingEm: patch.letterSpacingEm,
+              });
+              if (sprite) {
+                const embeddedSprite = await outDoc.embedPng(sprite.pngBytes);
+                page.drawImage(embeddedSprite, {
+                  x: box.x + patch.nx * box.width - sprite.leftOffsetPts,
+                  y: baselineY - sprite.descentPts,
+                  width: sprite.widthPts,
+                  height: sprite.heightPts,
+                });
+                drewShapedDevanagari = true;
+              }
+            } catch {
+              drewShapedDevanagari = false;
             }
-            page.drawText(safeText, {
-              x: box.x + patch.nx * box.width,
-              y: baselineY,
-              size: fontSize,
-              lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
-              font: winFont,
-              color: inkColor,
-            });
-            if (charSpacingPts !== 0) {
-              page.pushOperators(setCharacterSpacing(0));
+          }
+
+          if (!drewShapedDevanagari) {
+            if (isUnicode && Object.keys(unicodeFonts).length > 0) {
+              drawMixedScriptTextLine({
+                page,
+                text: cleanLineText,
+                x: box.x + patch.nx * box.width,
+                y: baselineY,
+                size: fontSize,
+                family: patch.fontFamily,
+                isBold: patch.isBold,
+                color: inkColor,
+                unicodeFonts,
+              });
+            } else {
+              const safeText = sanitizeWinAnsiText(patch.newText);
+              const charSpacingPts =
+                patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
+                  ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
+                  : 0;
+
+              if (charSpacingPts !== 0) {
+                page.pushOperators(setCharacterSpacing(charSpacingPts));
+              }
+              page.drawText(safeText, {
+                x: box.x + patch.nx * box.width,
+                y: baselineY,
+                size: fontSize,
+                lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
+                font: winFont,
+                color: inkColor,
+              });
+              if (charSpacingPts !== 0) {
+                page.pushOperators(setCharacterSpacing(0));
+              }
             }
           }
         }
@@ -465,10 +502,53 @@ export async function exportEditedPdf(
         const lines = obj.text.split('\n');
         const lineHeight = fontSize * 1.25;
         const startY = objY + objH - fontSize;
-        const inkColor = hexToRgb(obj.color || '#111827');
+        const colorHex = obj.color || '#111827';
+        const inkColor = hexToRgb(colorHex);
         const isUnicodeObj = containsNonWinAnsi(obj.text);
 
-        if (isUnicodeObj && Object.keys(unicodeFonts).length > 0) {
+        if (containsDevanagari(obj.text)) {
+          for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+            const line = lines[lineIdx];
+            if (!line.trim()) continue;
+            const baselineY = startY - lineIdx * lineHeight;
+            let drewSprite = false;
+            try {
+              const sprite = await renderShapedTextLinePngBytes({
+                text: line,
+                fontSizePts: fontSize,
+                family: obj.fontFamily || 'helvetica',
+                isBold: Boolean(obj.isBold),
+                isItalic: Boolean(obj.isItalic),
+                colorHex,
+              });
+              if (sprite) {
+                const embeddedSprite = await outDoc.embedPng(sprite.pngBytes);
+                page.drawImage(embeddedSprite, {
+                  x: objX - sprite.leftOffsetPts,
+                  y: baselineY - sprite.descentPts,
+                  width: sprite.widthPts,
+                  height: sprite.heightPts,
+                });
+                drewSprite = true;
+              }
+            } catch {
+              drewSprite = false;
+            }
+            if (!drewSprite && Object.keys(unicodeFonts).length > 0) {
+              drawMixedScriptTextLine({
+                page,
+                text: line,
+                x: objX,
+                y: baselineY,
+                size: fontSize,
+                family: obj.fontFamily || 'helvetica',
+                isBold: Boolean(obj.isBold),
+                color: inkColor,
+                unicodeFonts,
+              });
+            }
+          }
+        } else if (isUnicodeObj && Object.keys(unicodeFonts).length > 0) {
           lines.forEach((line, lineIdx) => {
             drawMixedScriptTextLine({
               page,
