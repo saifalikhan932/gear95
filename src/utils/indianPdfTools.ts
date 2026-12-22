@@ -1,6 +1,7 @@
 import { PDFDocument, PageSizes } from 'pdf-lib';
 import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
 import { releaseCanvasMemory } from './pdfCanvasCore';
+import { MAX_SAFE_IMAGE_DIM, yieldToUiThread } from './safeImageRuntime';
 
 export interface NormalizedCrop {
   left: number; // 0..0.45
@@ -314,7 +315,7 @@ export async function cleanImageDataUrl(
   mode: ScanCleanMode = 'clean-color'
 ): Promise<{ originalDataUrl: string; cleanedDataUrl: string; pdfBytes: Uint8Array; jpgBlob: Blob }> {
   const img = await loadHtmlImage(dataUrl);
-  const maxDim = 2000;
+  const maxDim = MAX_SAFE_IMAGE_DIM;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
   const cw = Math.max(1, Math.round(img.naturalWidth * scale));
   const ch = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -330,7 +331,9 @@ export async function cleanImageDataUrl(
   cleanCanvas.height = ch;
   cleanCanvas.getContext('2d', { willReadFrequently: true })?.drawImage(origCanvas, 0, 0);
   releaseCanvasMemory(origCanvas);
+  await yieldToUiThread();
   cleanScanCanvas(cleanCanvas, mode);
+  await yieldToUiThread();
 
   const cleanedDataUrl = cleanCanvas.toDataURL('image/jpeg', 0.92);
   const jpgBlob = await new Promise<Blob>((resolve, reject) => {
@@ -371,6 +374,7 @@ export async function cleanPdfAllPages(
   const pages: CleanedPdfResult['pages'] = [];
 
   for (let p = 1; p <= pdf.numPages; p++) {
+    await yieldToUiThread();
     const page = await pdf.getPage(p);
     const vp1 = page.getViewport({ scale: 1 });
     const canvas = document.createElement('canvas');
@@ -406,10 +410,13 @@ async function renderCroppedCardCanvas(
   cleanBg: boolean
 ): Promise<HTMLCanvasElement> {
   const img = await loadHtmlImage(input.dataUrl);
+  const downScale = Math.min(1, MAX_SAFE_IMAGE_DIM / Math.max(1, img.naturalWidth, img.naturalHeight));
+  const drawW = Math.max(1, Math.round(img.naturalWidth * downScale));
+  const drawH = Math.max(1, Math.round(img.naturalHeight * downScale));
   const rotCanvas = document.createElement('canvas');
   const swapped = input.rotation % 180 !== 0;
-  rotCanvas.width = swapped ? img.naturalHeight : img.naturalWidth;
-  rotCanvas.height = swapped ? img.naturalWidth : img.naturalHeight;
+  rotCanvas.width = swapped ? drawH : drawW;
+  rotCanvas.height = swapped ? drawW : drawH;
 
   const rCtx = rotCanvas.getContext('2d');
   if (!rCtx) return rotCanvas;
@@ -417,7 +424,7 @@ async function renderCroppedCardCanvas(
   rCtx.save();
   rCtx.translate(rotCanvas.width / 2, rotCanvas.height / 2);
   rCtx.rotate((input.rotation * Math.PI) / 180);
-  rCtx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  rCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
   rCtx.restore();
 
   const sx = Math.round(input.crop.left * rotCanvas.width);
@@ -558,18 +565,22 @@ export async function resizeImageToExactKb(
   const rot = options?.rotation || 0;
   const fitMode = options?.fitMode || 'cover';
 
-  // Step 1: Rotate source cleanly
+  // Step 1: Rotate source cleanly on <= 1600px bounded canvas
+  const downScale = Math.min(1, MAX_SAFE_IMAGE_DIM / Math.max(1, img.naturalWidth, img.naturalHeight));
+  const boundW = Math.max(1, Math.round(img.naturalWidth * downScale));
+  const boundH = Math.max(1, Math.round(img.naturalHeight * downScale));
   const rotCanvas = document.createElement('canvas');
   const swapped = rot % 180 !== 0;
-  rotCanvas.width = swapped ? img.naturalHeight : img.naturalWidth;
-  rotCanvas.height = swapped ? img.naturalWidth : img.naturalHeight;
+  rotCanvas.width = swapped ? boundH : boundW;
+  rotCanvas.height = swapped ? boundW : boundH;
   const rCtx = rotCanvas.getContext('2d');
   if (!rCtx) throw new Error('Unable to create image canvas.');
   rCtx.save();
   rCtx.translate(rotCanvas.width / 2, rotCanvas.height / 2);
   rCtx.rotate((rot * Math.PI) / 180);
-  rCtx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  rCtx.drawImage(img, -boundW / 2, -boundH / 2, boundW, boundH);
   rCtx.restore();
+  await yieldToUiThread();
 
   // Step 2: Fit into exact target dimensions on crisp white canvas
   const outCanvas = document.createElement('canvas');

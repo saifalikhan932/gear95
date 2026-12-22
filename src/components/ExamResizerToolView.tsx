@@ -15,6 +15,7 @@ import { isNativeApp } from '../utils/nativeFile';
 import { downloadBytes } from '../utils/pdfWorker';
 import { hapticNotify, hapticTap } from '../utils/haptics';
 import { reportSystemError } from '../utils/systemErrorTracker';
+import { MAX_SAFE_IMAGE_DIM, fileToBoundedDataUrl } from '../utils/safeImageRuntime';
 import { resizeImageToExactKb, type ResizedPhotoResult } from '../utils/indianPdfTools';
 
 interface ExamResizerToolViewProps {
@@ -112,10 +113,14 @@ export const ExamResizerToolView: React.FC<ExamResizerToolViewProps> = ({ onBack
     setErrorMsg(null);
     setSourceName(file.name.replace(/\.[^.]+$/, ''));
     setSourceKb(Number((file.size / 1024).toFixed(1)));
-    const reader = new FileReader();
-    reader.onload = () => setSourceUrl(String(reader.result || ''));
-    reader.onerror = () => setErrorMsg('Could not read the selected image.');
-    reader.readAsDataURL(file);
+    try {
+      const boundedUrl = await fileToBoundedDataUrl(file, MAX_SAFE_IMAGE_DIM, 'image/jpeg', 0.94);
+      setSourceUrl(boundedUrl);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not read the selected image.';
+      setErrorMsg(msg);
+      void reportSystemError('Exam Photo Resizer', msg, err instanceof Error ? err.stack : undefined);
+    }
   };
 
   useEffect(() => {

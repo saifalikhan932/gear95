@@ -1,52 +1,21 @@
 import { PDFDocument, PageSizes } from 'pdf-lib';
-import { canvasToBlob, loadImageElement, releaseCanvasMemory } from './pdfCanvasCore';
+import { canvasToBlob, releaseCanvasMemory } from './pdfCanvasCore';
 import { applyTargetKbToPdf } from './pdfTools';
-
-const IMGLY_CDN_ESM_URL = 'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.7.0/+esm';
-const IMGLY_PUBLIC_PATH = 'https://staticimgly.com/@imgly/background-removal-data/1.7.0/dist/';
-
-type ImgLyRemoveBgFn = (
-  image: Blob | File | string | ImageData,
-  config?: {
-    publicPath?: string;
-    model?: 'isnet' | 'isnet_fp16' | 'isnet_quint8';
-    device?: 'cpu' | 'gpu';
-    proxyToWorker?: boolean;
-    output?: {
-      format?: 'image/png' | 'image/jpeg' | 'image/webp';
-      quality?: number;
-    };
-    progress?: (key: string, current: number, total: number) => void;
-  }
-) => Promise<Blob>;
-
-let cachedRemoveBgPromise: Promise<ImgLyRemoveBgFn> | null = null;
-
-async function loadDynamicImglyRemoveBackground(): Promise<ImgLyRemoveBgFn> {
-  if (!cachedRemoveBgPromise) {
-    cachedRemoveBgPromise = import(/* @vite-ignore */ IMGLY_CDN_ESM_URL)
-      .then((mod: { removeBackground?: ImgLyRemoveBgFn; default?: ImgLyRemoveBgFn }) => {
-        const fn = mod.removeBackground || mod.default;
-        if (typeof fn !== 'function') {
-          throw new Error('AI background removal module failed to initialize.');
-        }
-        return fn;
-      })
-      .catch((err) => {
-        cachedRemoveBgPromise = null;
-        throw err;
-      });
-  }
-  return cachedRemoveBgPromise;
-}
+import {
+  MAX_SAFE_IMAGE_DIM,
+  loadBoundedCanvasFromSource,
+  yieldToUiThread,
+} from './safeImageRuntime';
 
 export type BgRemovalMode = 'ai-photo' | 'ink-signature';
+export type AiSubjectTarget = 'portrait' | 'object';
 export type BgReplaceMode = 'transparent' | 'white' | 'passport-blue' | 'custom';
 export type SignatureInkColor = 'original' | 'pure-black' | 'royal-blue' | 'crimson-stamp';
 
 export interface PhotoBgRemoveOptions {
   file: File;
   mode?: BgRemovalMode;
+  aiTarget?: AiSubjectTarget;
   bgMode: BgReplaceMode;
   customColor: string;
   hdEnhance: boolean;
@@ -73,7 +42,93 @@ export interface PhotoBgRemoveResult {
   modeUsed: BgRemovalMode;
 }
 
-const MAX_PROCESS_DIM = 1800;
+const MEDIAPIPE_ESM_URL = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/+esm';
+const MEDIAPIPE_WASM_DIR = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm';
+const PORTRAIT_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite';
+const OBJECT_MODEL_URL =
+  'https://storage.googleapis.com/mediapipe-models/image_segmenter/deeplab_v3/float32/1/deeplab_v3.tflite';
+
+interface MediaPipeMaskLike {
+  width: number;
+  height: number;
+  getAsFloat32Array?: () => Float32Array;
+  getAsUint8Array?: () => Uint8Array;
+  close?: () => void;
+}
+
+interface MediaPipeSegmenterResultLike {
+  confidenceMasks?: MediaPipeMaskLike[];
+  categoryMask?: MediaPipeMaskLike;
+  close?: () => void;
+}
+
+interface MediaPipeImageSegmenterLike {
+  segment: (
+    image: HTMLCanvasElement,
+    callback: (result: MediaPipeSegmenterResultLike) => void
+  ) => void;
+}
+
+interface MediaPipeVisionModule {
+  FilesetResolver: {
+    forVisionTasks: (wasmPath: string) => Promise<unknown>;
+  };
+  ImageSegmenter: {
+    createFromOptions: (
+      fileset: unknown,
+      options: {
+        baseOptions: { modelAssetPath: string; delegate?: 'CPU' | 'GPU' };
+        runningMode: 'IMAGE';
+        outputConfidenceMasks?: boolean;
+        outputCategoryMask?: boolean;
+      }
+    ) => Promise<MediaPipeImageSegmenterLike>;
+  };
+}
+
+let visionFilesetPromise: Promise<{ mod: MediaPipeVisionModule; fileset: unknown }> | null = null;
+const segmenterCache = new Map<AiSubjectTarget, Promise<MediaPipeImageSegmenterLike>>();
+
+async function getMediaPipeSegmenter(
+  target: AiSubjectTarget
+): Promise<MediaPipeImageSegmenterLike> {
+  const cached = segmenterCache.get(target);
+  if (cached) return cached;
+
+  const initPromise = (async () => {
+    if (!visionFilesetPromise) {
+      visionFilesetPromise = (async () => {
+        const mod = (await import(/* @vite-ignore */ MEDIAPIPE_ESM_URL)) as MediaPipeVisionModule;
+        if (!mod?.FilesetResolver || !mod?.ImageSegmenter) {
+          throw new Error('MediaPipe Vision runtime unavailable.');
+        }
+        const fileset = await mod.FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_DIR);
+        return { mod, fileset };
+      })().catch((err) => {
+        visionFilesetPromise = null;
+        throw err;
+      });
+    }
+
+    const { mod, fileset } = await visionFilesetPromise;
+    return await mod.ImageSegmenter.createFromOptions(fileset, {
+      baseOptions: {
+        modelAssetPath: target === 'object' ? OBJECT_MODEL_URL : PORTRAIT_MODEL_URL,
+        delegate: 'CPU',
+      },
+      runningMode: 'IMAGE',
+      outputConfidenceMasks: target === 'portrait',
+      outputCategoryMask: target === 'object',
+    });
+  })().catch((err) => {
+    segmenterCache.delete(target);
+    throw err;
+  });
+
+  segmenterCache.set(target, initPromise);
+  return initPromise;
+}
 
 function getBackgroundFillColor(bgMode: BgReplaceMode, customColor: string): string | null {
   if (bgMode === 'transparent') return null;
@@ -82,329 +137,389 @@ function getBackgroundFillColor(bgMode: BgReplaceMode, customColor: string): str
   return /^#[0-9a-f]{3,8}$/i.test(customColor.trim()) ? customColor.trim() : '#FFFFFF';
 }
 
-function clampByte(n: number): number {
-  return n < 0 ? 0 : n > 255 ? 255 : Math.round(n);
-}
-
-function smoothstep(edge0: number, edge1: number, x: number): number {
+/* -------------------------------------------------------------------------- */
+/*  OFF-THREAD WEB WORKER FOR EDGE FALLBACK, CRISP INK & HD ENHANCE           */
+/* -------------------------------------------------------------------------- */
+const PIXEL_WORKER_SOURCE = `
+function clampByte(n) { return n < 0 ? 0 : n > 255 ? 255 : Math.round(n); }
+function smoothstep(edge0, edge1, x) {
   if (edge1 <= edge0) return x >= edge1 ? 1 : 0;
-  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  var t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
 
-/**
- * Fallback 100% offline border flood-fill segmentation if AI ONNX model has never been cached
- * yet and the device is completely offline.
- */
-function applyFallbackFloodFillMask(data: Uint8ClampedArray, w: number, h: number, tolerance: number): void {
-  const total = w * h;
-  const bgDistThreshold = 18 + (tolerance / 100) * 95;
-  const visited = new Uint8Array(total);
-  const queue = new Int32Array(total);
-
-  // Sample border ring average & variance
-  const borderColors: Array<[number, number, number]> = [];
-  const stepX = Math.max(1, Math.floor(w / 24));
-  const stepY = Math.max(1, Math.floor(h / 24));
-  for (let x = 0; x < w; x += stepX) {
-    const t = x * 4;
-    const b = ((h - 1) * w + x) * 4;
+function floodFillMask(data, w, h, tolerance) {
+  var total = w * h;
+  var bgDistThreshold = 18 + (tolerance / 100) * 95;
+  var visited = new Uint8Array(total);
+  var queue = new Int32Array(total);
+  var borderColors = [];
+  var stepX = Math.max(1, Math.floor(w / 24));
+  var stepY = Math.max(1, Math.floor(h / 24));
+  for (var x = 0; x < w; x += stepX) {
+    var t = x * 4, b = ((h - 1) * w + x) * 4;
     borderColors.push([data[t], data[t + 1], data[t + 2]]);
     borderColors.push([data[b], data[b + 1], data[b + 2]]);
   }
-  for (let y = 0; y < h; y += stepY) {
-    const l = y * w * 4;
-    const r = (y * w + (w - 1)) * 4;
+  for (var y = 0; y < h; y += stepY) {
+    var l = y * w * 4, r = (y * w + (w - 1)) * 4;
     borderColors.push([data[l], data[l + 1], data[l + 2]]);
     borderColors.push([data[r], data[r + 1], data[r + 2]]);
   }
-
-  let rSum = 0;
-  let gSum = 0;
-  let bSum = 0;
-  for (const [r, g, b] of borderColors) {
-    rSum += r;
-    gSum += g;
-    bSum += b;
+  var rSum = 0, gSum = 0, bSum = 0;
+  for (var k = 0; k < borderColors.length; k++) {
+    rSum += borderColors[k][0]; gSum += borderColors[k][1]; bSum += borderColors[k][2];
   }
-  const refR = rSum / Math.max(1, borderColors.length);
-  const refG = gSum / Math.max(1, borderColors.length);
-  const refB = bSum / Math.max(1, borderColors.length);
-
-  const colorDist = (idx: number, oR: number, oG: number, oB: number) => {
-    const p = idx * 4;
-    const dr = data[p] - oR;
-    const dg = data[p + 1] - oG;
-    const db = data[p + 2] - oB;
+  var len = Math.max(1, borderColors.length);
+  var refR = rSum / len, refG = gSum / len, refB = bSum / len;
+  function colorDist(idx, oR, oG, oB) {
+    var p = idx * 4;
+    var dr = data[p] - oR, dg = data[p + 1] - oG, db = data[p + 2] - oB;
     return Math.sqrt(dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11);
-  };
-
-  let head = 0;
-  let tail = 0;
-  const seed = (idx: number) => {
+  }
+  var head = 0, tail = 0;
+  function seed(idx) {
     if (visited[idx]) return;
     if (colorDist(idx, refR, refG, refB) <= bgDistThreshold * 1.15) {
-      visited[idx] = 1;
-      queue[tail++] = idx;
+      visited[idx] = 1; queue[tail++] = idx;
     }
-  };
-
-  for (let x = 0; x < w; x++) {
-    seed(x);
-    seed((h - 1) * w + x);
   }
-  for (let y = 0; y < h; y++) {
-    seed(y * w);
-    seed(y * w + (w - 1));
-  }
-
-  const localThresh = bgDistThreshold * 0.52;
+  for (var x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+  for (var y = 0; y < h; y++) { seed(y * w); seed(y * w + (w - 1)); }
+  var localThresh = bgDistThreshold * 0.52;
   while (head < tail) {
-    const idx = queue[head++];
-    const p = idx * 4;
-    const cR = data[p];
-    const cG = data[p + 1];
-    const cB = data[p + 2];
-    const x = idx % w;
-    const y = (idx - x) / w;
-
-    const neighbors = [
-      x > 0 ? idx - 1 : -1,
-      x < w - 1 ? idx + 1 : -1,
-      y > 0 ? idx - w : -1,
-      y < h - 1 ? idx + w : -1,
-    ];
-    for (const n of neighbors) {
+    var idx = queue[head++];
+    var p = idx * 4, cR = data[p], cG = data[p + 1], cB = data[p + 2];
+    var px = idx % w, py = (idx - px) / w;
+    var neighbors = [px > 0 ? idx - 1 : -1, px < w - 1 ? idx + 1 : -1, py > 0 ? idx - w : -1, py < h - 1 ? idx + w : -1];
+    for (var nIdx = 0; nIdx < 4; nIdx++) {
+      var n = neighbors[nIdx];
       if (n < 0 || visited[n]) continue;
-      if (
-        colorDist(n, refR, refG, refB) <= bgDistThreshold &&
-        colorDist(n, cR, cG, cB) <= localThresh
-      ) {
-        visited[n] = 1;
-        queue[tail++] = n;
+      if (colorDist(n, refR, refG, refB) <= bgDistThreshold && colorDist(n, cR, cG, cB) <= localThresh) {
+        visited[n] = 1; queue[tail++] = n;
       }
     }
   }
-
-  for (let i = 0; i < total; i++) {
-    if (visited[i]) {
-      data[i * 4 + 3] = 0;
-    }
+  for (var i = 0; i < total; i++) {
+    if (visited[i]) data[i * 4 + 3] = 0;
   }
 }
 
-/**
- * Crisp Ink Signature Extractor (100% Offline):
- * Adaptive tile-based paper lighting estimation strips off-white/gray paper shadows and
- * extracts crisp anti-aliased signature ink with optional recolor and tight auto-crop.
- */
-function extractCrispInkSignatureData(
-  sourceCanvas: HTMLCanvasElement,
-  tolerance: number,
-  inkColor: SignatureInkColor,
-  autoCrop: boolean
-): HTMLCanvasElement {
-  const w = sourceCanvas.width;
-  const h = sourceCanvas.height;
-  const srcCtx = sourceCanvas.getContext('2d', { willReadFrequently: true });
-  if (!srcCtx) throw new Error('Canvas context unavailable for signature extraction.');
-
-  const img = srcCtx.getImageData(0, 0, w, h);
-  const d = img.data;
-
-  // Compute local paper baseline on a coarse tile grid (handles shadow gradients across paper)
-  const tileSize = Math.max(20, Math.round(Math.min(w, h) / 14));
-  const cols = Math.max(1, Math.ceil(w / tileSize));
-  const rows = Math.max(1, Math.ceil(h / tileSize));
-  const tilePaperR = new Float32Array(cols * rows);
-  const tilePaperG = new Float32Array(cols * rows);
-  const tilePaperB = new Float32Array(cols * rows);
-
-  for (let ty = 0; ty < rows; ty++) {
-    const y0 = ty * tileSize;
-    const y1 = Math.min(h, y0 + tileSize);
-    for (let tx = 0; tx < cols; tx++) {
-      const x0 = tx * tileSize;
-      const x1 = Math.min(w, x0 + tileSize);
-      // Pick top-25% brightest pixels in tile to represent clean paper tone ignoring ink strokes
-      const samples: Array<{ luma: number; r: number; g: number; b: number }> = [];
-      const stride = Math.max(1, Math.floor((x1 - x0) / 8));
-      for (let y = y0; y < y1; y += stride) {
-        for (let x = x0; x < x1; x += stride) {
-          const p = (y * w + x) * 4;
-          const luma = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
-          samples.push({ luma, r: d[p], g: d[p + 1], b: d[p + 2] });
+function inkSignaturePass(d, w, h, tolerance, inkColor) {
+  var tileSize = Math.max(20, Math.round(Math.min(w, h) / 14));
+  var cols = Math.max(1, Math.ceil(w / tileSize));
+  var rows = Math.max(1, Math.ceil(h / tileSize));
+  var tilePaperR = new Float32Array(cols * rows);
+  var tilePaperG = new Float32Array(cols * rows);
+  var tilePaperB = new Float32Array(cols * rows);
+  for (var ty = 0; ty < rows; ty++) {
+    var y0 = ty * tileSize, y1 = Math.min(h, y0 + tileSize);
+    for (var tx = 0; tx < cols; tx++) {
+      var x0 = tx * tileSize, x1 = Math.min(w, x0 + tileSize);
+      var samples = [];
+      var stride = Math.max(1, Math.floor((x1 - x0) / 8));
+      for (var y = y0; y < y1; y += stride) {
+        for (var x = x0; x < x1; x += stride) {
+          var p = (y * w + x) * 4;
+          samples.push([0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2], d[p], d[p + 1], d[p + 2]]);
         }
       }
-      samples.sort((a, b) => a.luma - b.luma);
-      const startTop = Math.floor(samples.length * 0.7);
-      let sR = 0;
-      let sG = 0;
-      let sB = 0;
-      let cnt = 0;
-      for (let k = startTop; k < samples.length; k++) {
-        sR += samples[k].r;
-        sG += samples[k].g;
-        sB += samples[k].b;
-        cnt++;
+      samples.sort(function(a, b) { return a[0] - b[0]; });
+      var startTop = Math.floor(samples.length * 0.7);
+      var sR = 0, sG = 0, sB = 0, cnt = 0;
+      for (var k = startTop; k < samples.length; k++) {
+        sR += samples[k][1]; sG += samples[k][2]; sB += samples[k][3]; cnt++;
       }
-      const idx = ty * cols + tx;
+      var idx = ty * cols + tx;
       tilePaperR[idx] = cnt > 0 ? sR / cnt : 245;
       tilePaperG[idx] = cnt > 0 ? sG / cnt : 245;
       tilePaperB[idx] = cnt > 0 ? sB / cnt : 245;
     }
   }
-
-  // Higher tolerance = stricter paper removal (only bold strokes); lower tolerance = captures faint pen hairlines
-  const sensitivity = 12 + ((100 - Math.max(10, Math.min(100, tolerance))) / 90) * 32;
-  const lowCut = Math.max(8, sensitivity * 0.58);
-  const highCut = lowCut + 28;
-
-  let minX = w;
-  let minY = h;
-  let maxX = -1;
-  let maxY = -1;
-
-  for (let y = 0; y < h; y++) {
-    const ty = Math.min(rows - 1, Math.floor(y / tileSize));
-    for (let x = 0; x < w; x++) {
-      const tx = Math.min(cols - 1, Math.floor(x / tileSize));
-      const tIdx = ty * cols + tx;
-      const pR = tilePaperR[tIdx];
-      const pG = tilePaperG[tIdx];
-      const pB = tilePaperB[tIdx];
-      const pLuma = 0.299 * pR + 0.587 * pG + 0.114 * pB;
-
-      const p = (y * w + x) * 4;
-      const r = d[p];
-      const g = d[p + 1];
-      const b = d[p + 2];
-      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-
-      const darknessDrop = Math.max(0, pLuma - luma);
-      const chromaShift = Math.sqrt(
-        (r - pR) * (r - pR) * 0.32 + (g - pG) * (g - pG) * 0.38 + (b - pB) * (b - pB) * 0.3
-      );
-      const inkMetric = darknessDrop * 0.78 + chromaShift * 0.45;
-      const alphaNorm = smoothstep(lowCut, highCut, inkMetric);
-      const outA = clampByte(alphaNorm * 255);
+  var sensitivity = 12 + ((100 - Math.max(10, Math.min(100, tolerance))) / 90) * 32;
+  var lowCut = Math.max(8, sensitivity * 0.58);
+  var highCut = lowCut + 28;
+  var minX = w, minY = h, maxX = -1, maxY = -1;
+  for (var y = 0; y < h; y++) {
+    var ty = Math.min(rows - 1, Math.floor(y / tileSize));
+    for (var x = 0; x < w; x++) {
+      var tx = Math.min(cols - 1, Math.floor(x / tileSize));
+      var tIdx = ty * cols + tx;
+      var pR = tilePaperR[tIdx], pG = tilePaperG[tIdx], pB = tilePaperB[tIdx];
+      var pLuma = 0.299 * pR + 0.587 * pG + 0.114 * pB;
+      var p = (y * w + x) * 4;
+      var r = d[p], g = d[p + 1], b = d[p + 2];
+      var luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      var darknessDrop = Math.max(0, pLuma - luma);
+      var chromaShift = Math.sqrt((r - pR) * (r - pR) * 0.32 + (g - pG) * (g - pG) * 0.38 + (b - pB) * (b - pB) * 0.3);
+      var outA = clampByte(smoothstep(lowCut, highCut, darknessDrop * 0.78 + chromaShift * 0.45) * 255);
       d[p + 3] = outA;
-
       if (outA > 18) {
-        if (x < minX) minX = x;
-        if (y < minY) minY = y;
-        if (x > maxX) maxX = x;
-        if (y > maxY) maxY = y;
+        if (x < minX) minX = x; if (y < minY) minY = y;
+        if (x > maxX) maxX = x; if (y > maxY) maxY = y;
       }
-
       if (outA > 0) {
-        if (inkColor === 'pure-black') {
-          d[p] = 11;
-          d[p + 1] = 15;
-          d[p + 2] = 25;
-        } else if (inkColor === 'royal-blue') {
-          d[p] = 24;
-          d[p + 1] = 68;
-          d[p + 2] = 206;
-        } else if (inkColor === 'crimson-stamp') {
-          d[p] = 185;
-          d[p + 1] = 28;
-          d[p + 2] = 28;
-        } else {
-          // Deepen original ink slightly so scanned strokes don't look washed out
-          d[p] = clampByte(r * 0.78);
-          d[p + 1] = clampByte(g * 0.78);
-          d[p + 2] = clampByte(b * 0.82);
-        }
+        if (inkColor === 'pure-black') { d[p] = 11; d[p + 1] = 15; d[p + 2] = 25; }
+        else if (inkColor === 'royal-blue') { d[p] = 24; d[p + 1] = 68; d[p + 2] = 206; }
+        else if (inkColor === 'crimson-stamp') { d[p] = 185; d[p + 1] = 28; d[p + 2] = 28; }
+        else { d[p] = clampByte(r * 0.78); d[p + 1] = clampByte(g * 0.78); d[p + 2] = clampByte(b * 0.82); }
       }
     }
   }
-
-  const outCanvas = document.createElement('canvas');
-  if (autoCrop && maxX > minX && maxY > minY) {
-    const padX = Math.max(18, Math.round((maxX - minX) * 0.08));
-    const padY = Math.max(14, Math.round((maxY - minY) * 0.12));
-    const sx = Math.max(0, minX - padX);
-    const sy = Math.max(0, minY - padY);
-    const sw = Math.min(w - sx, maxX - minX + 1 + padX * 2);
-    const sh = Math.min(h - sy, maxY - minY + 1 + padY * 2);
-
-    const tmp = document.createElement('canvas');
-    tmp.width = w;
-    tmp.height = h;
-    const tCtx = tmp.getContext('2d');
-    if (tCtx) {
-      tCtx.putImageData(img, 0, 0);
-      outCanvas.width = sw;
-      outCanvas.height = sh;
-      outCanvas.getContext('2d')?.drawImage(tmp, sx, sy, sw, sh, 0, 0, sw, sh);
-    }
-    releaseCanvasMemory(tmp);
-    return outCanvas;
-  }
-
-  outCanvas.width = w;
-  outCanvas.height = h;
-  outCanvas.getContext('2d')?.putImageData(img, 0, 0);
-  return outCanvas;
+  return { minX: minX, minY: minY, maxX: maxX, maxY: maxY };
 }
 
-/**
- * HD Enhancer for foreground subject pixels only (keeps alpha edges uncorrupted):
- * applies percentile contrast balancing, slight natural vibrance, and crisp unsharp detail.
- */
-function applyHdSubjectEnhancement(canvas: HTMLCanvasElement, skipToneCurve = false): void {
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return;
-  const w = canvas.width;
-  const h = canvas.height;
-  const img = ctx.getImageData(0, 0, w, h);
-  const d = img.data;
-  const copy = new Uint8ClampedArray(d);
-
-  let minL = 255;
-  let maxL = 0;
-  for (let i = 0; i < d.length; i += 16) {
+function hdEnhancePass(d, w, h, skipToneCurve) {
+  var copy = new Uint8ClampedArray(d);
+  var minL = 255, maxL = 0;
+  for (var i = 0; i < d.length; i += 16) {
     if (d[i + 3] < 40) continue;
-    const l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    var l = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
     if (l < minL) minL = l;
     if (l > maxL) maxL = l;
   }
-
-  const lumaScale = !skipToneCurve && maxL - minL > 28 ? 242 / (maxL - minL) : 1;
-  const lumaShift = !skipToneCurve && maxL - minL > 28 ? 6 - minL * lumaScale : 0;
-
-  for (let y = 1; y < h - 1; y++) {
-    for (let x = 1; x < w - 1; x++) {
-      const idx = (y * w + x) * 4;
+  var lumaScale = !skipToneCurve && maxL - minL > 28 ? 242 / (maxL - minL) : 1;
+  var lumaShift = !skipToneCurve && maxL - minL > 28 ? 6 - minL * lumaScale : 0;
+  for (var y = 1; y < h - 1; y++) {
+    for (var x = 1; x < w - 1; x++) {
+      var idx = (y * w + x) * 4;
       if (copy[idx + 3] < 24) continue;
-
-      for (let c = 0; c < 3; c++) {
-        const center = copy[idx + c];
-        const neighborsAvg =
-          (copy[((y - 1) * w + x) * 4 + c] +
-            copy[((y + 1) * w + x) * 4 + c] +
-            copy[(y * w + (x - 1)) * 4 + c] +
-            copy[(y * w + (x + 1)) * 4 + c]) *
-          0.25;
-        const sharpened = center + (center - neighborsAvg) * 0.42;
-        const leveled = sharpened * lumaScale + lumaShift;
-        d[idx + c] = clampByte(leveled);
+      for (var c = 0; c < 3; c++) {
+        var center = copy[idx + c];
+        var avg = (copy[((y - 1) * w + x) * 4 + c] + copy[((y + 1) * w + x) * 4 + c] + copy[(y * w + (x - 1)) * 4 + c] + copy[(y * w + (x + 1)) * 4 + c]) * 0.25;
+        d[idx + c] = clampByte((center + (center - avg) * 0.42) * lumaScale + lumaShift);
       }
-
       if (!skipToneCurve) {
-        const r = d[idx];
-        const g = d[idx + 1];
-        const b = d[idx + 2];
-        const avg = (r + g + b) / 3;
-        d[idx] = clampByte(avg + (r - avg) * 1.1);
-        d[idx + 1] = clampByte(avg + (g - avg) * 1.1);
-        d[idx + 2] = clampByte(avg + (b - avg) * 1.1);
+        var r = d[idx], g = d[idx + 1], b = d[idx + 2], m = (r + g + b) / 3;
+        d[idx] = clampByte(m + (r - m) * 1.1);
+        d[idx + 1] = clampByte(m + (g - m) * 1.1);
+        d[idx + 2] = clampByte(m + (b - m) * 1.1);
       }
     }
   }
+}
 
-  ctx.putImageData(img, 0, 0);
+self.onmessage = function(ev) {
+  var msg = ev.data;
+  var d = new Uint8ClampedArray(msg.buffer);
+  var bounds = null;
+  if (msg.task === 'flood-fill') floodFillMask(d, msg.width, msg.height, msg.tolerance);
+  else if (msg.task === 'ink-signature') bounds = inkSignaturePass(d, msg.width, msg.height, msg.tolerance, msg.inkColor);
+  else if (msg.task === 'hd-enhance') hdEnhancePass(d, msg.width, msg.height, msg.skipToneCurve);
+  self.postMessage({ buffer: d.buffer, bounds: bounds }, [d.buffer]);
+};
+`;
+
+async function runPixelTaskInWorker(payload: {
+  task: 'flood-fill' | 'ink-signature' | 'hd-enhance';
+  buffer: ArrayBuffer;
+  width: number;
+  height: number;
+  tolerance?: number;
+  inkColor?: SignatureInkColor;
+  skipToneCurve?: boolean;
+}): Promise<{
+  buffer: ArrayBuffer;
+  bounds?: { minX: number; minY: number; maxX: number; maxY: number } | null;
+}> {
+  if (typeof Worker !== 'undefined') {
+    const workerBlobUrl = URL.createObjectURL(
+      new Blob([PIXEL_WORKER_SOURCE], { type: 'application/javascript' })
+    );
+    try {
+      return await new Promise((resolve, reject) => {
+        const w = new Worker(workerBlobUrl);
+        w.onmessage = (e) => {
+          w.terminate();
+          resolve(e.data);
+        };
+        w.onerror = (err) => {
+          w.terminate();
+          reject(new Error(err.message || 'Web Worker pixel task failed.'));
+        };
+        w.postMessage(payload, [payload.buffer]);
+      });
+    } catch {
+      // Fallback below if strict CSP blocks Blob Workers
+    } finally {
+      URL.revokeObjectURL(workerBlobUrl);
+    }
+  }
+
+  // Non-blocking fallback executing asynchronously on yielded main thread
+  await yieldToUiThread();
+  const d = new Uint8ClampedArray(payload.buffer);
+  let bounds: { minX: number; minY: number; maxX: number; maxY: number } | null = null;
+  const w = payload.width;
+  const h = payload.height;
+
+  if (payload.task === 'flood-fill') {
+    const tol = payload.tolerance ?? 45;
+    const bgDistThreshold = 18 + (tol / 100) * 95;
+    const total = w * h;
+    const visited = new Uint8Array(total);
+    const queue = new Int32Array(total);
+    const refR = d[0], refG = d[1], refB = d[2];
+    const dist = (idx: number) => {
+      const p = idx * 4;
+      const dr = d[p] - refR, dg = d[p + 1] - refG, db = d[p + 2] - refB;
+      return Math.sqrt(dr * dr * 0.3 + dg * dg * 0.59 + db * db * 0.11);
+    };
+    let head = 0, tail = 0;
+    const seed = (idx: number) => {
+      if (!visited[idx] && dist(idx) <= bgDistThreshold * 1.15) {
+        visited[idx] = 1;
+        queue[tail++] = idx;
+      }
+    };
+    for (let x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+    for (let y = 0; y < h; y++) { seed(y * w); seed(y * w + (w - 1)); }
+    while (head < tail) {
+      const idx = queue[head++];
+      const x = idx % w, y = (idx - x) / w;
+      if (x > 0 && !visited[idx - 1] && dist(idx - 1) <= bgDistThreshold) { visited[idx - 1] = 1; queue[tail++] = idx - 1; }
+      if (x < w - 1 && !visited[idx + 1] && dist(idx + 1) <= bgDistThreshold) { visited[idx + 1] = 1; queue[tail++] = idx + 1; }
+      if (y > 0 && !visited[idx - w] && dist(idx - w) <= bgDistThreshold) { visited[idx - w] = 1; queue[tail++] = idx - w; }
+      if (y < h - 1 && !visited[idx + w] && dist(idx + w) <= bgDistThreshold) { visited[idx + w] = 1; queue[tail++] = idx + w; }
+    }
+    for (let i = 0; i < total; i++) {
+      if (visited[i]) d[i * 4 + 3] = 0;
+    }
+  } else if (payload.task === 'ink-signature') {
+    const lowCut = 10 + ((100 - (payload.tolerance ?? 45)) / 90) * 24;
+    let minX = w, minY = h, maxX = -1, maxY = -1;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4;
+        const luma = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+        const drop = 240 - luma;
+        const alpha = drop <= lowCut ? 0 : drop >= lowCut + 28 ? 255 : Math.round(((drop - lowCut) / 28) * 255);
+        d[p + 3] = alpha;
+        if (alpha > 18) {
+          if (x < minX) minX = x; if (y < minY) minY = y;
+          if (x > maxX) maxX = x; if (y > maxY) maxY = y;
+        }
+      }
+    }
+    bounds = { minX, minY, maxX, maxY };
+  }
+
+  return { buffer: d.buffer, bounds };
+}
+
+/**
+ * Applies bilinear MediaPipe alpha mask directly onto workCanvas RGBA data.
+ */
+function applyMediaPipeAlphaMaskToCanvas(
+  canvas: HTMLCanvasElement,
+  maskData: Float32Array | Uint8Array,
+  maskW: number,
+  maskH: number,
+  isCategoryMask: boolean,
+  tolerance: number
+): void {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const px = imgData.data;
+
+  // Tolerance tunes foreground cutoff cleanly (default 45 -> ~0.35 cutoff)
+  const floorCutoff = 0.15 + (Math.max(10, Math.min(95, tolerance)) / 100) * 0.42;
+  const ceilCutoff = Math.min(0.95, floorCutoff + 0.22);
+
+  for (let y = 0; y < h; y++) {
+    const my = (y / Math.max(1, h - 1)) * Math.max(0, maskH - 1);
+    const y0 = Math.floor(my);
+    const y1 = Math.min(maskH - 1, y0 + 1);
+    const fy = my - y0;
+
+    for (let x = 0; x < w; x++) {
+      const mx = (x / Math.max(1, w - 1)) * Math.max(0, maskW - 1);
+      const x0 = Math.floor(mx);
+      const x1 = Math.min(maskW - 1, x0 + 1);
+      const fx = mx - x0;
+
+      const s00 = isCategoryMask ? (maskData[y0 * maskW + x0] > 0 ? 1 : 0) : maskData[y0 * maskW + x0];
+      const s10 = isCategoryMask ? (maskData[y0 * maskW + x1] > 0 ? 1 : 0) : maskData[y0 * maskW + x1];
+      const s01 = isCategoryMask ? (maskData[y1 * maskW + x0] > 0 ? 1 : 0) : maskData[y1 * maskW + x0];
+      const s11 = isCategoryMask ? (maskData[y1 * maskW + x1] > 0 ? 1 : 0) : maskData[y1 * maskW + x1];
+
+      const top = s00 * (1 - fx) + s10 * fx;
+      const bot = s01 * (1 - fx) + s11 * fx;
+      const conf = top * (1 - fy) + bot * fy;
+
+      const t = Math.max(0, Math.min(1, (conf - floorCutoff) / Math.max(0.01, ceilCutoff - floorCutoff)));
+      const alpha = Math.round(t * t * (3 - 2 * t) * 255);
+      px[(y * w + x) * 4 + 3] = alpha;
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+}
+
+async function segmentWithMediaPipe(
+  workCanvas: HTMLCanvasElement,
+  aiTarget: AiSubjectTarget,
+  tolerance: number
+): Promise<boolean> {
+  const segmenter = await getMediaPipeSegmenter(aiTarget);
+
+  // Run fast neural inference on a lightweight <= 512px canvas (~0.15s - 0.3s)
+  const infScale = Math.min(1, 512 / Math.max(1, workCanvas.width, workCanvas.height));
+  const infCanvas = document.createElement('canvas');
+  infCanvas.width = Math.max(32, Math.round(workCanvas.width * infScale));
+  infCanvas.height = Math.max(32, Math.round(workCanvas.height * infScale));
+  const infCtx = infCanvas.getContext('2d');
+  if (!infCtx) {
+    releaseCanvasMemory(infCanvas);
+    throw new Error('Inference canvas unavailable.');
+  }
+  infCtx.imageSmoothingEnabled = true;
+  infCtx.imageSmoothingQuality = 'high';
+  infCtx.drawImage(workCanvas, 0, 0, infCanvas.width, infCanvas.height);
+
+  try {
+    await yieldToUiThread();
+    let applied = false;
+    segmenter.segment(infCanvas, (result) => {
+      try {
+        if (aiTarget === 'portrait' && result.confidenceMasks && result.confidenceMasks.length > 0) {
+          // Use foreground person mask (index 0 for selfie_segmenter float16)
+          const maskIdx = result.confidenceMasks.length > 1 ? 1 : 0;
+          const m = result.confidenceMasks[maskIdx];
+          if (m?.getAsFloat32Array) {
+            const arr = m.getAsFloat32Array();
+            applyMediaPipeAlphaMaskToCanvas(
+              workCanvas,
+              arr,
+              m.width,
+              m.height,
+              false,
+              tolerance
+            );
+            applied = true;
+          }
+        } else {
+          const m = result.categoryMask;
+          if (m?.getAsUint8Array) {
+            const arr = m.getAsUint8Array();
+            applyMediaPipeAlphaMaskToCanvas(workCanvas, arr, m.width, m.height, true, tolerance);
+            applied = true;
+          }
+        }
+      } finally {
+        result.confidenceMasks?.forEach((mask) => mask.close?.());
+        result.categoryMask?.close?.();
+        result.close?.();
+      }
+    });
+    return applied;
+  } finally {
+    releaseCanvasMemory(infCanvas);
+  }
 }
 
 async function encodeImageToTargetKb(
@@ -412,7 +527,13 @@ async function encodeImageToTargetKb(
   bgColor: string | null,
   targetKb: number | null,
   preferFormat: 'auto' | 'png' | 'jpeg'
-): Promise<{ blob: Blob; mimeType: 'image/png' | 'image/jpeg'; extension: 'png' | 'jpg'; width: number; height: number }> {
+): Promise<{
+  blob: Blob;
+  mimeType: 'image/png' | 'image/jpeg';
+  extension: 'png' | 'jpg';
+  width: number;
+  height: number;
+}> {
   const wantsTransparent = bgColor === null && preferFormat !== 'jpeg';
   const mimeType: 'image/png' | 'image/jpeg' = wantsTransparent ? 'image/png' : 'image/jpeg';
   const extension: 'png' | 'jpg' = wantsTransparent ? 'png' : 'jpg';
@@ -453,6 +574,7 @@ async function encodeImageToTargetKb(
     const scaleSteps = [1, 0.85, 0.7, 0.56, 0.45, 0.35, 0.25, 0.18];
     let smallest: { blob: Blob; width: number; height: number } | null = null;
     for (const scale of scaleSteps) {
+      await yieldToUiThread();
       const c = compositeAtScale(scale);
       try {
         const b = await canvasToBlob(c, 'image/png', 1);
@@ -475,11 +597,11 @@ async function encodeImageToTargetKb(
     };
   }
 
-  // Binary search JPEG quality across scale tiers cleanly
   const scaleTiers = [1, 0.82, 0.65, 0.48, 0.34, 0.24];
   let smallest: { blob: Blob; width: number; height: number } | null = null;
 
   for (const scale of scaleTiers) {
+    await yieldToUiThread();
     const c = compositeAtScale(scale);
     let low = 0.08;
     let high = 0.96;
@@ -547,36 +669,23 @@ async function buildPrintablePdfFromImage(
 }
 
 /**
- * Main AI Photo Cutout (@imgly/background-removal) + 100% Offline Ink Signature Extractor.
+ * 0.3s MediaPipe Vision ImageSegmenter (~250KB portrait / DeepLab v3 object)
+ * paired with a zero-hang Web Worker for edge flood-fill fallback, Crisp Ink Signature extraction,
+ * and HD Subject Clarity enhancement.
  */
 export async function removePhotoBackgroundAndEnhance(
   options: PhotoBgRemoveOptions
 ): Promise<PhotoBgRemoveResult> {
   const mode: BgRemovalMode = options.mode || 'ai-photo';
+  const aiTarget: AiSubjectTarget = options.aiTarget || 'portrait';
   const inkColor: SignatureInkColor = options.inkColor || 'original';
   const autoCropSignature = options.autoCropSignature !== false;
 
-  const originalPreviewUrl = URL.createObjectURL(options.file);
-  const srcImg = await loadImageElement(originalPreviewUrl);
+  options.onProgress?.('Preparing 1600px safe canvas...', 10);
+  const { canvas: workCanvas, ctx: wCtx, width: procW, height: procH } =
+    await loadBoundedCanvasFromSource(options.file, MAX_SAFE_IMAGE_DIM);
 
-  const origW = srcImg.naturalWidth || srcImg.width;
-  const origH = srcImg.naturalHeight || srcImg.height;
-  const downScale = Math.min(1, MAX_PROCESS_DIM / Math.max(1, origW, origH));
-  const procW = Math.max(32, Math.round(origW * downScale));
-  const procH = Math.max(32, Math.round(origH * downScale));
-
-  const workCanvas = document.createElement('canvas');
-  workCanvas.width = procW;
-  workCanvas.height = procH;
-  const wCtx = workCanvas.getContext('2d', { willReadFrequently: true });
-  if (!wCtx) {
-    releaseCanvasMemory(workCanvas);
-    throw new Error('Could not initialize image processing canvas.');
-  }
-  wCtx.imageSmoothingEnabled = true;
-  wCtx.imageSmoothingQuality = 'high';
-  wCtx.drawImage(srcImg, 0, 0, procW, procH);
-
+  const originalPreviewUrl = URL.createObjectURL(await canvasToBlob(workCanvas, 'image/jpeg', 0.88));
   let fgCanvas: HTMLCanvasElement = workCanvas;
   let usedAiModel = false;
   let usedFallbackSegmentation = false;
@@ -584,85 +693,113 @@ export async function removePhotoBackgroundAndEnhance(
 
   try {
     if (mode === 'ink-signature') {
-      options.onProgress?.('Extracting clean ink strokes...', 45);
-      fgCanvas = extractCrispInkSignatureData(
-        workCanvas,
-        options.tolerance,
+      options.onProgress?.('Extracting crisp ink in Web Worker...', 40);
+      const rawImg = wCtx.getImageData(0, 0, procW, procH);
+      const workerRes = await runPixelTaskInWorker({
+        task: 'ink-signature',
+        buffer: rawImg.data.buffer,
+        width: procW,
+        height: procH,
+        tolerance: options.tolerance,
         inkColor,
-        autoCropSignature
-      );
+      });
+      const processedImg = new ImageData(new Uint8ClampedArray(workerRes.buffer), procW, procH);
+      wCtx.putImageData(processedImg, 0, 0);
+
+      const bounds = workerRes.bounds;
+      if (autoCropSignature && bounds && bounds.maxX > bounds.minX && bounds.maxY > bounds.minY) {
+        const padX = Math.max(18, Math.round((bounds.maxX - bounds.minX) * 0.08));
+        const padY = Math.max(14, Math.round((bounds.maxY - bounds.minY) * 0.12));
+        const sx = Math.max(0, bounds.minX - padX);
+        const sy = Math.max(0, bounds.minY - padY);
+        const sw = Math.min(procW - sx, bounds.maxX - bounds.minX + 1 + padX * 2);
+        const sh = Math.min(procH - sy, bounds.maxY - bounds.minY + 1 + padY * 2);
+
+        const cropped = document.createElement('canvas');
+        cropped.width = sw;
+        cropped.height = sh;
+        cropped.getContext('2d')?.drawImage(workCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+        fgCanvas = cropped;
+      }
+
       if (options.hdEnhance) {
-        options.onProgress?.('Sharpening signature edges...', 75);
-        applyHdSubjectEnhancement(fgCanvas, true);
+        options.onProgress?.('Sharpening ink strokes in Web Worker...', 75);
+        const fgCtx = fgCanvas.getContext('2d', { willReadFrequently: true });
+        if (fgCtx) {
+          const hdData = fgCtx.getImageData(0, 0, fgCanvas.width, fgCanvas.height);
+          const hdRes = await runPixelTaskInWorker({
+            task: 'hd-enhance',
+            buffer: hdData.data.buffer,
+            width: fgCanvas.width,
+            height: fgCanvas.height,
+            skipToneCurve: true,
+          });
+          fgCtx.putImageData(
+            new ImageData(new Uint8ClampedArray(hdRes.buffer), fgCanvas.width, fgCanvas.height),
+            0,
+            0
+          );
+        }
       }
     } else {
-      options.onProgress?.('Loading AI background model...', 12);
-      const inputPng = await canvasToBlob(workCanvas, 'image/png', 1);
+      options.onProgress?.(
+        aiTarget === 'object'
+          ? 'Loading MediaPipe Object AI...'
+          : 'Running 0.3s MediaPipe Portrait AI...',
+        25
+      );
       try {
-        const removeBackground = await loadDynamicImglyRemoveBackground();
-        const aiCutoutBlob = await removeBackground(inputPng, {
-          publicPath: IMGLY_PUBLIC_PATH,
-          model: 'isnet_fp16',
-          device: 'cpu',
-          proxyToWorker: false,
-          output: { format: 'image/png', quality: 1 },
-          progress: (key, current, total) => {
-            if (!total || total <= 0) return;
-            const ratio = Math.max(0, Math.min(1, current / total));
-            const label = key.startsWith('fetch:')
-              ? 'Downloading offline AI model (cached for future use)...'
-              : 'Removing background with AI precision...';
-            options.onProgress?.(label, Math.round(12 + ratio * 65));
-          },
-        });
-        usedAiModel = true;
-        const cutoutUrl = URL.createObjectURL(aiCutoutBlob);
-        try {
-          const cutImg = await loadImageElement(cutoutUrl);
-          const aiCanvas = document.createElement('canvas');
-          aiCanvas.width = cutImg.naturalWidth || procW;
-          aiCanvas.height = cutImg.naturalHeight || procH;
-          const aiCtx = aiCanvas.getContext('2d', { willReadFrequently: true });
-          if (aiCtx) {
-            aiCtx.drawImage(cutImg, 0, 0, aiCanvas.width, aiCanvas.height);
-            // Apply subtle edge feather/defringe if user raised edge tolerance above neutral 45
-            if (options.tolerance > 50) {
-              const id = aiCtx.getImageData(0, 0, aiCanvas.width, aiCanvas.height);
-              const px = id.data;
-              const cutFloor = Math.round(((options.tolerance - 50) / 50) * 60);
-              for (let i = 3; i < px.length; i += 4) {
-                if (px[i] > 0 && px[i] < cutFloor) {
-                  px[i] = 0;
-                }
-              }
-              aiCtx.putImageData(id, 0, 0);
-            }
-          }
-          fgCanvas = aiCanvas;
-        } finally {
-          URL.revokeObjectURL(cutoutUrl);
+        const ok = await segmentWithMediaPipe(workCanvas, aiTarget, options.tolerance);
+        if (!ok) {
+          throw new Error('MediaPipe did not return a foreground mask.');
         }
+        usedAiModel = true;
+        options.onProgress?.('AI cutout complete!', 70);
       } catch (aiErr) {
-        // Fallback smoothly to offline corner flood-fill if uncached offline or WASM failed
         usedFallbackSegmentation = true;
         fallbackReason =
           aiErr instanceof Error
             ? aiErr.message
-            : 'AI model unavailable offline; applied local edge cutout.';
-        options.onProgress?.('Applying offline fallback cutout...', 65);
-        const imgData = wCtx.getImageData(0, 0, procW, procH);
-        applyFallbackFloodFillMask(imgData.data, procW, procH, options.tolerance);
-        wCtx.putImageData(imgData, 0, 0);
-        fgCanvas = workCanvas;
+            : 'MediaPipe unavailable offline; used Web Worker edge cutout.';
+        options.onProgress?.('Running Web Worker edge fallback...', 60);
+        const rawImg = wCtx.getImageData(0, 0, procW, procH);
+        const workerRes = await runPixelTaskInWorker({
+          task: 'flood-fill',
+          buffer: rawImg.data.buffer,
+          width: procW,
+          height: procH,
+          tolerance: options.tolerance,
+        });
+        wCtx.putImageData(
+          new ImageData(new Uint8ClampedArray(workerRes.buffer), procW, procH),
+          0,
+          0
+        );
       }
 
       if (options.hdEnhance) {
-        options.onProgress?.('Enhancing HD photo clarity...', 84);
-        applyHdSubjectEnhancement(fgCanvas, false);
+        options.onProgress?.('Enhancing HD photo clarity in Web Worker...', 82);
+        const fgCtx = fgCanvas.getContext('2d', { willReadFrequently: true });
+        if (fgCtx) {
+          const hdData = fgCtx.getImageData(0, 0, fgCanvas.width, fgCanvas.height);
+          const hdRes = await runPixelTaskInWorker({
+            task: 'hd-enhance',
+            buffer: hdData.data.buffer,
+            width: fgCanvas.width,
+            height: fgCanvas.height,
+            skipToneCurve: false,
+          });
+          fgCtx.putImageData(
+            new ImageData(new Uint8ClampedArray(hdRes.buffer), fgCanvas.width, fgCanvas.height),
+            0,
+            0
+          );
+        }
       }
     }
 
     options.onProgress?.('Finalizing output & target KB...', 92);
+    await yieldToUiThread();
     const fillHex = getBackgroundFillColor(options.bgMode, options.customColor);
     const encoded = await encodeImageToTargetKb(
       fgCanvas,

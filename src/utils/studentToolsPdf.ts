@@ -13,9 +13,11 @@ import {
   drawRoundedRectPath,
   drawWrappedText,
   loadImageElement,
+  releaseCanvasMemory,
   type GeneratedDocOutput,
 } from './pdfCanvasCore';
 import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
+import { MAX_SAFE_IMAGE_DIM, loadBoundedCanvasFromSource, yieldToUiThread } from './safeImageRuntime';
 
 /* -------------------------------------------------------------------------- */
 /*  1. EXAM PHOTO NAME & DATE (DOP) MAKER                                     */
@@ -872,35 +874,30 @@ export async function generateBookletWithIndex(opts: {
   }
 
   for (const entry of measured) {
+    await yieldToUiThread();
     if (entry.item.kind === 'image') {
       const page = outDoc.addPage(PageSizes.A4);
       const { width, height } = page.getSize();
       const copyBlob = new Blob([entry.item.bytes.slice().buffer]);
-      const dataUrl = await new Promise<string>((res) => {
-        const fr = new FileReader();
-        fr.onload = () => res(String(fr.result || ''));
-        fr.readAsDataURL(copyBlob);
-      });
-      const img = await loadImageElement(dataUrl);
-      const c = document.createElement('canvas');
-      c.width = img.naturalWidth;
-      c.height = img.naturalHeight;
-      const ctx = c.getContext('2d');
-      ctx?.drawImage(img, 0, 0);
-      if (opts.cleanScannedPages) cleanScanCanvas(c, 'clean-color');
-      const jpgBlob = await canvasToBlob(c, 'image/jpeg', 0.92);
-      const emb = await outDoc.embedJpg(await jpgBlob.arrayBuffer());
-      const availW = width - 72;
-      const availH = height - 110;
-      const s = Math.min(availW / emb.width, availH / emb.height);
-      const dw = emb.width * s;
-      const dh = emb.height * s;
-      page.drawImage(emb, {
-        x: (width - dw) / 2,
-        y: (height - dh) / 2,
-        width: dw,
-        height: dh,
-      });
+      const { canvas: c } = await loadBoundedCanvasFromSource(copyBlob, MAX_SAFE_IMAGE_DIM);
+      try {
+        if (opts.cleanScannedPages) cleanScanCanvas(c, 'clean-color');
+        const jpgBlob = await canvasToBlob(c, 'image/jpeg', 0.92);
+        const emb = await outDoc.embedJpg(await jpgBlob.arrayBuffer());
+        const availW = width - 72;
+        const availH = height - 110;
+        const s = Math.min(availW / emb.width, availH / emb.height);
+        const dw = emb.width * s;
+        const dh = emb.height * s;
+        page.drawImage(emb, {
+          x: (width - dw) / 2,
+          y: (height - dh) / 2,
+          width: dw,
+          height: dh,
+        });
+      } finally {
+        releaseCanvasMemory(c);
+      }
     } else {
       const src = await PDFDocument.load(entry.item.bytes, { ignoreEncryption: true });
       const copied = await outDoc.copyPages(src, src.getPageIndices());

@@ -20,6 +20,11 @@ import { applyTargetKbToPdf } from '../utils/pdfTools';
 import { downloadBytes } from '../utils/pdfWorker';
 import { hapticTap } from '../utils/haptics';
 import { reportSystemError } from '../utils/systemErrorTracker';
+import {
+  MAX_SAFE_IMAGE_DIM,
+  fileToBoundedDataUrl,
+  yieldToUiThread,
+} from '../utils/safeImageRuntime';
 import { useAuth } from '../contexts/AuthContext';
 import { TargetKbSelector } from './TargetKbSelector';
 
@@ -50,7 +55,7 @@ async function processScannedImage(
     img.onerror = () => reject(new Error('Failed to decode scanned image'));
   });
 
-  const maxDim = 1800;
+  const maxDim = MAX_SAFE_IMAGE_DIM;
   const scale = Math.min(1, maxDim / Math.max(img.naturalWidth, img.naturalHeight));
   const srcW = Math.max(1, Math.round(img.naturalWidth * scale));
   const srcH = Math.max(1, Math.round(img.naturalHeight * scale));
@@ -177,13 +182,9 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
     setErrorMsg(null);
     try {
       for (const file of Array.from(fileList)) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(reader.result as string);
-          reader.onerror = () => reject(new Error('Failed to read image'));
-          reader.readAsDataURL(file);
-        });
+        const dataUrl = await fileToBoundedDataUrl(file, MAX_SAFE_IMAGE_DIM, 'image/jpeg', 0.92);
         await addDataUrlAsPage(dataUrl);
+        await yieldToUiThread();
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load image.';
@@ -212,13 +213,15 @@ export const DocumentScannerView: React.FC<DocumentScannerViewProps> = ({
     if (pages.length === 0) return;
     setBusy(true);
     try {
-      const updated = await Promise.all(
-        pages.map(async (p) => ({
+      const updated: ScannedPage[] = [];
+      for (const p of pages) {
+        await yieldToUiThread();
+        updated.push({
           ...p,
           filter,
           processedDataUrl: await processScannedImage(p.originalDataUrl, filter, p.rotation),
-        }))
-      );
+        });
+      }
       setPages(updated);
     } finally {
       setBusy(false);

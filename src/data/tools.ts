@@ -1,4 +1,89 @@
-import type { ToolCategory, ToolDefinition, ToolId } from '../types/pdf';
+import type { SuperAppPillarId, ToolCategory, ToolDefinition, ToolId } from '../types/pdf';
+
+export interface SuperAppPillarMeta {
+  id: Exclude<SuperAppPillarId, 'all'>;
+  title: string;
+  shortLabel: string;
+  tagline: string;
+  gradientClass: string;
+  pillActiveClass: string;
+}
+
+export const SUPER_APP_PILLARS: SuperAppPillarMeta[] = [
+  {
+    id: 'pdf-office',
+    title: '1. PDF & Office Pro',
+    shortLabel: 'PDF & Office Pro',
+    tagline: 'Edit PDF, Sign, Merge, Compress + Live Word, Excel & PPT Studio',
+    gradientClass: 'from-[#2563EB] to-indigo-600',
+    pillActiveClass: 'bg-gradient-to-r from-[#2563EB] to-indigo-600 text-white shadow-sm',
+  },
+  {
+    id: 'student',
+    title: '2. Student Hub',
+    shortLabel: 'Student Hub',
+    tagline: '75% Attendance, CGPA & Timetable, Exam Photos & Study Notes',
+    gradientClass: 'from-purple-600 to-violet-600',
+    pillActiveClass: 'bg-gradient-to-r from-purple-600 to-violet-600 text-white shadow-sm',
+  },
+  {
+    id: 'dukaan-csc',
+    title: '3. Dukaan & CSC',
+    shortLabel: 'Dukaan & CSC',
+    tagline: 'Profit Margin, Quotation, Excel Charts, QR/Barcode, GST & MP Online',
+    gradientClass: 'from-emerald-600 to-teal-600',
+    pillActiveClass: 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-sm',
+  },
+  {
+    id: 'photo-studio',
+    title: '4. Photo Studio',
+    shortLabel: 'Photo Studio',
+    tagline: '0.3s MediaPipe BG Remover, Blur & EXIF, Collage, YT Thumb & Diff',
+    gradientClass: 'from-rose-500 to-orange-500',
+    pillActiveClass: 'bg-gradient-to-r from-rose-500 to-orange-500 text-white shadow-sm',
+  },
+];
+
+export const toolMatchesSuperPillar = (
+  tool: ToolDefinition,
+  pillar: SuperAppPillarId
+): boolean => {
+  if (pillar === 'all') return true;
+  if (pillar === 'pdf-office') {
+    return tool.category === 'office-pdf-core' || tool.id === 'text-diff-checker';
+  }
+  if (pillar === 'student') {
+    return (
+      (tool.category === 'student-exam' &&
+        tool.id !== 'photo-bg-remover' &&
+        tool.id !== 'privacy-blur-exif' &&
+        tool.id !== 'collage-invite-thumb') ||
+      ['fee-receipt-student-id', 'resume-biodata-maker', 'document-restorer'].includes(tool.id)
+    );
+  }
+  if (pillar === 'dukaan-csc') {
+    return (
+      tool.category === 'mp-online-csc' ||
+      tool.category === 'shop-business' ||
+      tool.category === 'forms-legal'
+    );
+  }
+  // 'photo-studio'
+  return [
+    'photo-bg-remover',
+    'privacy-blur-exif',
+    'collage-invite-thumb',
+    'text-diff-checker',
+    'passport-photo-sheet',
+    'exam-dop-photo',
+    'exam-resizer',
+    'bulk-photo-grid-a4',
+    'clean-scan',
+    'scan-pdf',
+    'document-restorer',
+    'gov-card-a4-print',
+  ].includes(tool.id);
+};
 
 export const TOOL_CATEGORIES: Array<{
   id: ToolCategory;
@@ -38,15 +123,76 @@ export const TOOLS: ToolDefinition[] = [
   /* ------------------------------------------------------------------------ */
   {
     id: 'photo-bg-remover',
-    name: '1-Click Photo Background Remover & HD Enhancer',
-    shortDesc: 'Remove photo backgrounds offline with Transparent, White, Passport Blue or Custom BG + HD Sharpness & Target KB.',
+    name: '0.3s AI Photo Background Remover & HD Enhancer',
+    shortDesc: 'MediaPipe Vision AI (~250KB fast model) + Web Worker Ink Signature extractor with Target KB.',
     category: 'student-exam',
     categoryLabel: 'Student & Exam',
     accentBg: 'bg-purple-50 dark:bg-purple-950/60',
     accentText: 'text-purple-600 dark:text-purple-400',
     iconName: 'Wand2',
     acceptedFiles: 'image/*',
-    badge: 'HD + Target KB',
+    badge: '0.3s AI Cutout',
+  },
+  {
+    id: 'attendance-predictor',
+    name: '75% Attendance Predictor & Bunk Planner',
+    shortDesc: 'Calculate classes needed for 75% criteria or safely bunkable lectures with shareable card.',
+    category: 'student-exam',
+    categoryLabel: 'Student & Exam',
+    accentBg: 'bg-violet-50 dark:bg-violet-950/60',
+    accentText: 'text-violet-600 dark:text-violet-400',
+    iconName: 'CalendarCheck2',
+    acceptedFiles: '.pdf',
+    badge: '75% Rule',
+  },
+  {
+    id: 'cgpa-timetable',
+    name: 'CGPA / SGPA Percentage & Study Timetable Maker',
+    shortDesc: 'CBSE/VTU/Mumbai CGPA-to-% converter plus printable weekly Daily Study Timetable PDF.',
+    category: 'student-exam',
+    categoryLabel: 'Student & Exam',
+    accentBg: 'bg-blue-50 dark:bg-blue-950/60',
+    accentText: 'text-[#2563EB] dark:text-blue-400',
+    iconName: 'Calculator',
+    acceptedFiles: '.pdf',
+    badge: 'CGPA + Plan',
+  },
+  {
+    id: 'privacy-blur-exif',
+    name: 'Face & Number Blur + EXIF Metadata Stripper',
+    shortDesc: 'Pixelate/blur faces, Aadhaar numbers & strip hidden GPS/camera EXIF tags 100% offline.',
+    category: 'student-exam',
+    categoryLabel: 'Student & Exam',
+    accentBg: 'bg-rose-50 dark:bg-rose-950/60',
+    accentText: 'text-rose-600 dark:text-rose-400',
+    iconName: 'Shield',
+    acceptedFiles: 'image/*',
+    badge: 'Blur + EXIF',
+  },
+  {
+    id: 'collage-invite-thumb',
+    name: 'Photo Collage, Invitation Card & YouTube Thumbnail',
+    shortDesc: 'Build multi-photo collages, Hindi/English invites & crisp 1280×720 16:9 YouTube thumbnails.',
+    category: 'student-exam',
+    categoryLabel: 'Student & Exam',
+    accentBg: 'bg-orange-50 dark:bg-orange-950/60',
+    accentText: 'text-orange-600 dark:text-orange-400',
+    iconName: 'LayoutTemplate',
+    acceptedFiles: 'image/*',
+    multiple: true,
+    badge: '3-in-1 Studio',
+  },
+  {
+    id: 'text-diff-checker',
+    name: 'Text & Document Difference Checker',
+    shortDesc: 'Compare two text drafts side-by-side with color-highlighted additions, deletions & PDF diff report.',
+    category: 'student-exam',
+    categoryLabel: 'Student & Exam',
+    accentBg: 'bg-amber-50 dark:bg-amber-950/60',
+    accentText: 'text-amber-600 dark:text-amber-400',
+    iconName: 'GitCompare',
+    acceptedFiles: '.txt',
+    badge: 'Live Diff',
   },
   {
     id: 'passport-photo-sheet',
@@ -327,6 +473,42 @@ export const TOOLS: ToolDefinition[] = [
     iconName: 'IdCard',
     acceptedFiles: 'image/*',
     badge: 'Fee + ID',
+  },
+  {
+    id: 'profit-quotation',
+    name: 'Business Profit Margin & Quotation Maker',
+    shortDesc: 'Calculate net profit, GST margin % & markup, and export crisp Customer Quotation PDFs.',
+    category: 'shop-business',
+    categoryLabel: 'Shop & Business',
+    accentBg: 'bg-emerald-50 dark:bg-emerald-950/60',
+    accentText: 'text-emerald-600 dark:text-emerald-400',
+    iconName: 'TrendingUp',
+    acceptedFiles: '.pdf',
+    badge: 'Quote + Margin',
+  },
+  {
+    id: 'excel-data-charts',
+    name: 'Excel / CSV Data Analyzer & Auto-Charts',
+    shortDesc: 'Upload .xlsx/.csv to compute totals, averages & generate crisp Bar/Pie Chart PDF reports.',
+    category: 'shop-business',
+    categoryLabel: 'Shop & Business',
+    accentBg: 'bg-teal-50 dark:bg-teal-950/60',
+    accentText: 'text-teal-600 dark:text-teal-400',
+    iconName: 'BarChart3',
+    acceptedFiles: '.xlsx,.csv',
+    badge: 'Auto Charts',
+  },
+  {
+    id: 'qr-barcode-studio',
+    name: 'QR Code Studio & Product Barcode Sheet',
+    shortDesc: 'Create WhatsApp, Wi-Fi, vCard, UPI QRs and 24-up/40-up EAN/Code-128 barcode label sheets.',
+    category: 'shop-business',
+    categoryLabel: 'Shop & Business',
+    accentBg: 'bg-indigo-50 dark:bg-indigo-950/60',
+    accentText: 'text-indigo-600 dark:text-indigo-400',
+    iconName: 'ScanBarcode',
+    acceptedFiles: '.pdf',
+    badge: 'QR + Barcode',
   },
   {
     id: 'batch-watermark-stamp',
@@ -866,24 +1048,25 @@ export const getToolById = (id: ToolId): ToolDefinition => {
 
 export const FEATURED_UTILITY_IDS: ToolId[] = [
   'photo-bg-remover',
+  'attendance-predictor',
+  'profit-quotation',
+  'excel-data-charts',
+  'qr-barcode-studio',
+  'privacy-blur-exif',
+  'collage-invite-thumb',
   'mpesb-vyapam-template',
-  'edistrict-bundle-formatter',
-  'passport-photo-sheet',
   'shop-invoice-bill',
-  'word-docx-editor',
-  'excel-xlsx-editor',
-  'pptx-slide-editor',
-  'gov-card-a4-print',
 ];
 
 export const STUDENT_ID_TOOL_IDS: ToolId[] = [
   'photo-bg-remover',
+  'attendance-predictor',
+  'cgpa-timetable',
   'passport-photo-sheet',
   'exam-dop-photo',
   'exam-resizer',
-  'mpesb-vyapam-template',
+  'privacy-blur-exif',
   'gov-card-a4-print',
-  'pdf-to-excel',
 ];
 
 export const STUDENT_ID_TOOLS: ToolDefinition[] = STUDENT_ID_TOOL_IDS.map(getToolById);

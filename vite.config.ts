@@ -81,26 +81,12 @@ export default defineConfig(({ mode }) => {
               },
             },
             {
-              urlPattern: /^https:\/\/(?:staticimgly\.com|.*\.staticimgly\.com)\/@imgly\/background-removal-data\/.*/i,
+              urlPattern: /^https:\/\/storage\.googleapis\.com\/mediapipe-models\/.*/i,
               handler: 'CacheFirst',
               options: {
-                cacheName: 'gear95-ai-models',
+                cacheName: 'gear95-mediapipe-models',
                 expiration: {
-                  maxEntries: 80,
-                  maxAgeSeconds: 60 * 60 * 24 * 180,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /^https:\/\/(?:unpkg\.com|cdn\.jsdelivr\.net\/npm)\/(?:@imgly|onnxruntime-web)\/.*/i,
-              handler: 'CacheFirst',
-              options: {
-                cacheName: 'gear95-ai-runtime',
-                expiration: {
-                  maxEntries: 40,
+                  maxEntries: 20,
                   maxAgeSeconds: 60 * 60 * 24 * 180,
                 },
                 cacheableResponse: {

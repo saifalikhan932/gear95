@@ -23,6 +23,7 @@ import { TargetKbSelector } from '../TargetKbSelector';
 import { ToolPageShell } from './ToolPageShell';
 import {
   removePhotoBackgroundAndEnhance,
+  type AiSubjectTarget,
   type BgRemovalMode,
   type BgReplaceMode,
   type PhotoBgRemoveResult,
@@ -41,6 +42,7 @@ export const PhotoBgRemoverView: React.FC<PhotoBgRemoverViewProps> = ({ onBack }
   const [file, setFile] = useState<File | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [mode, setMode] = useState<BgRemovalMode>('ai-photo');
+  const [aiTarget, setAiTarget] = useState<AiSubjectTarget>('portrait');
   const [bgMode, setBgMode] = useState<BgReplaceMode>('transparent');
   const [customColor, setCustomColor] = useState('#F1F5F9');
   const [hdEnhance, setHdEnhance] = useState(true);
@@ -92,6 +94,7 @@ export const PhotoBgRemoverView: React.FC<PhotoBgRemoverViewProps> = ({ onBack }
       const processed = await removePhotoBackgroundAndEnhance({
         file,
         mode,
+        aiTarget,
         bgMode,
         customColor,
         hdEnhance,
@@ -128,6 +131,7 @@ export const PhotoBgRemoverView: React.FC<PhotoBgRemoverViewProps> = ({ onBack }
   }, [
     file,
     mode,
+    aiTarget,
     bgMode,
     customColor,
     hdEnhance,
@@ -238,11 +242,11 @@ export const PhotoBgRemoverView: React.FC<PhotoBgRemoverViewProps> = ({ onBack }
 
   return (
     <ToolPageShell
-      title="AI Photo BG Remover & Crisp Ink Signature"
-      subtitle="True ONNX AI background cutout for portraits & products, plus offline Crisp Ink Signature extractor with HD Enhance & exact Target KB control."
+      title="0.3s AI Photo BG Remover & Crisp Ink Signature"
+      subtitle="Lightweight MediaPipe Vision AI background cutout (~250KB fast portrait & object models) plus Web Worker Crisp Ink Signature extractor with Target KB."
       icon={Wand2}
       accentClass="bg-violet-50 text-violet-600"
-      badgeText="ONNX AI Cutout + Offline Ink Mode • Cached Offline After 1st Run"
+      badgeText="MediaPipe AI + Web Worker Ink • Cached Offline After 1st Run"
       onBack={onBack}
     >
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -286,6 +290,38 @@ export const PhotoBgRemoverView: React.FC<PhotoBgRemoverViewProps> = ({ onBack }
                 <span>Crisp Ink Signature</span>
               </button>
             </div>
+            {mode === 'ai-photo' && (
+              <div className="mt-2 grid grid-cols-2 gap-1.5 rounded-xl bg-slate-50 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    setAiTarget('portrait');
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    aiTarget === 'portrait'
+                      ? 'bg-white text-violet-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Portrait / ID (0.3s)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    setAiTarget('object');
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+                    aiTarget === 'object'
+                      ? 'bg-white text-violet-700 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  Product / Object AI
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Upload Box */}

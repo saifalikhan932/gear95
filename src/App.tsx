@@ -145,6 +145,44 @@ const ExcelSheetEditorView = lazy(() =>
 const PptxSlideEditorView = lazy(() =>
   import('./components/tools/PptxSlideEditorView').then((m) => ({ default: m.PptxSlideEditorView }))
 );
+const AttendancePredictorView = lazy(() =>
+  import('./components/tools/AttendancePredictorView').then((m) => ({
+    default: m.AttendancePredictorView,
+  }))
+);
+const CgpaTimetableView = lazy(() =>
+  import('./components/tools/CgpaTimetableView').then((m) => ({ default: m.CgpaTimetableView }))
+);
+const ProfitQuotationView = lazy(() =>
+  import('./components/tools/ProfitQuotationView').then((m) => ({
+    default: m.ProfitQuotationView,
+  }))
+);
+const ExcelDataChartsView = lazy(() =>
+  import('./components/tools/ExcelDataChartsView').then((m) => ({
+    default: m.ExcelDataChartsView,
+  }))
+);
+const QrBarcodeStudioView = lazy(() =>
+  import('./components/tools/QrBarcodeStudioView').then((m) => ({
+    default: m.QrBarcodeStudioView,
+  }))
+);
+const PrivacyBlurExifView = lazy(() =>
+  import('./components/tools/PrivacyBlurExifView').then((m) => ({
+    default: m.PrivacyBlurExifView,
+  }))
+);
+const CollageInviteThumbnailView = lazy(() =>
+  import('./components/tools/CollageInviteThumbnailView').then((m) => ({
+    default: m.CollageInviteThumbnailView,
+  }))
+);
+const TextDiffCheckerView = lazy(() =>
+  import('./components/tools/TextDiffCheckerView').then((m) => ({
+    default: m.TextDiffCheckerView,
+  }))
+);
 const AdminDashboardView = lazy(() =>
   import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
 );
@@ -262,6 +300,14 @@ const CUSTOM_TOOL_IDS = new Set<ToolId>([
   'word-docx-editor',
   'excel-xlsx-editor',
   'pptx-slide-editor',
+  'attendance-predictor',
+  'cgpa-timetable',
+  'profit-quotation',
+  'excel-data-charts',
+  'qr-barcode-studio',
+  'privacy-blur-exif',
+  'collage-invite-thumb',
+  'text-diff-checker',
 ]);
 
 export function App() {
@@ -995,6 +1041,22 @@ export function App() {
                     return <ExcelSheetEditorView onBack={handleCustomBack} />;
                   case 'pptx-slide-editor':
                     return <PptxSlideEditorView onBack={handleCustomBack} />;
+                  case 'attendance-predictor':
+                    return <AttendancePredictorView onBack={handleCustomBack} />;
+                  case 'cgpa-timetable':
+                    return <CgpaTimetableView onBack={handleCustomBack} />;
+                  case 'profit-quotation':
+                    return <ProfitQuotationView onBack={handleCustomBack} />;
+                  case 'excel-data-charts':
+                    return <ExcelDataChartsView onBack={handleCustomBack} />;
+                  case 'qr-barcode-studio':
+                    return <QrBarcodeStudioView onBack={handleCustomBack} />;
+                  case 'privacy-blur-exif':
+                    return <PrivacyBlurExifView onBack={handleCustomBack} />;
+                  case 'collage-invite-thumb':
+                    return <CollageInviteThumbnailView onBack={handleCustomBack} />;
+                  case 'text-diff-checker':
+                    return <TextDiffCheckerView onBack={handleCustomBack} />;
                   default:
                     return null;
                 }

@@ -5,6 +5,7 @@ import mammoth from 'mammoth';
 import JSZip from 'jszip';
 import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
 import { releaseCanvasMemory } from './pdfCanvasCore';
+import { MAX_SAFE_IMAGE_DIM, yieldToUiThread } from './safeImageRuntime';
 
 function sanitizeWinAnsi(text: string): string {
   return text
@@ -50,6 +51,7 @@ export async function pdfToPlainText(bytes: Uint8Array): Promise<string> {
   const pagesText: string[] = [];
 
   for (let p = 1; p <= pdf.numPages; p++) {
+    await yieldToUiThread();
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
     const items = content.items.filter((it): it is typeof it & { str: string; transform: number[] } => 'str' in it);
@@ -88,6 +90,7 @@ export async function pdfToWordDocx(bytes: Uint8Array): Promise<Blob> {
   const children: Paragraph[] = [];
 
   for (let p = 1; p <= pdf.numPages; p++) {
+    await yieldToUiThread();
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
 
@@ -197,6 +200,7 @@ export async function pdfToCsvTables(bytes: Uint8Array): Promise<{
   const allRows: string[][] = [];
 
   for (let p = 1; p <= pdf.numPages; p++) {
+    await yieldToUiThread();
     const page = await pdf.getPage(p);
     const content = await page.getTextContent();
     const rawItems: Array<{ x: number; y: number; w: number; h: number; str: string }> = [];
@@ -333,6 +337,7 @@ export async function pdfToImages(
   const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
 
   for (let p = 1; p <= pdf.numPages; p++) {
+    await yieldToUiThread();
     const page = await pdf.getPage(p);
     const canvas = document.createElement('canvas');
     await renderPdfPageToCanvas(page, canvas, scale);
@@ -367,6 +372,7 @@ export async function imagesToPdf(
   const doc = await PDFDocument.create();
 
   for (const file of files) {
+    await yieldToUiThread();
     const buffer = await file.arrayBuffer();
     let img;
     const isPng = file.type === 'image/png' || file.name.toLowerCase().endsWith('.png');
@@ -390,9 +396,13 @@ export async function imagesToPdf(
           htmlImg.onload = () => res();
           htmlImg.onerror = () => rej(new Error(`Could not decode image ${file.name}`));
         });
-        canvas.width = htmlImg.naturalWidth;
-        canvas.height = htmlImg.naturalHeight;
-        canvas.getContext('2d')?.drawImage(htmlImg, 0, 0);
+        const downScale = Math.min(
+          1,
+          MAX_SAFE_IMAGE_DIM / Math.max(1, htmlImg.naturalWidth, htmlImg.naturalHeight)
+        );
+        canvas.width = Math.max(1, Math.round(htmlImg.naturalWidth * downScale));
+        canvas.height = Math.max(1, Math.round(htmlImg.naturalHeight * downScale));
+        canvas.getContext('2d')?.drawImage(htmlImg, 0, 0, canvas.width, canvas.height);
         const pngBytes = await fetch(canvas.toDataURL('image/png')).then((r) => r.arrayBuffer());
         img = await doc.embedPng(pngBytes);
       } finally {
@@ -587,6 +597,7 @@ export async function htmlOrTextToPdf(content: string, isHtml: boolean): Promise
 export async function mergePdfs(fileBuffers: Uint8Array[]): Promise<Uint8Array> {
   const merged = await PDFDocument.create();
   for (const buf of fileBuffers) {
+    await yieldToUiThread();
     const src = await PDFDocument.load(buf, { ignoreEncryption: true });
     const copied = await merged.copyPages(src, src.getPageIndices());
     copied.forEach((p) => merged.addPage(p));
@@ -606,6 +617,7 @@ export async function splitPdf(
 
   if (mode === 'all') {
     for (let i = 0; i < total; i++) {
+      await yieldToUiThread();
       const out = await PDFDocument.create();
       const [page] = await out.copyPages(src, [i]);
       out.addPage(page);
@@ -621,6 +633,7 @@ export async function splitPdf(
       .filter(Boolean);
     let idx = 1;
     for (const grp of groups) {
+      await yieldToUiThread();
       const indices = parsePageRange(grp, total);
       if (indices.length === 0) continue;
       const out = await PDFDocument.create();
@@ -719,6 +732,7 @@ export async function compressPdf(
     const quality = level === 'balanced' ? 0.72 : 0.48;
     const rendered: Array<{ canvas: HTMLCanvasElement; widthPts: number; heightPts: number }> = [];
     for (let p = 1; p <= pdf.numPages; p++) {
+      await yieldToUiThread();
       const page = await pdf.getPage(p);
       const vp = page.getViewport({ scale: 1 });
       const canvas = document.createElement('canvas');
@@ -760,6 +774,7 @@ export async function compressPdf(
   for (const scale of scaleTiers) {
     const rendered: Array<{ canvas: HTMLCanvasElement; widthPts: number; heightPts: number }> = [];
     for (let p = 1; p <= pdf.numPages; p++) {
+      await yieldToUiThread();
       const page = await pdf.getPage(p);
       const vp = page.getViewport({ scale: 1 });
       const canvas = document.createElement('canvas');

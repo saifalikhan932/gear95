@@ -1,3 +1,10 @@
+export type SuperAppPillarId =
+  | 'all'
+  | 'pdf-office'
+  | 'student'
+  | 'dukaan-csc'
+  | 'photo-studio';
+
 export type ToolCategory =
   | 'student-exam'
   | 'mp-online-csc'
@@ -76,7 +83,15 @@ export type ToolId =
   | 'word-docx-editor'
   | 'excel-xlsx-editor'
   | 'pptx-slide-editor'
-  | 'photo-bg-remover';
+  | 'photo-bg-remover'
+  | 'attendance-predictor'
+  | 'cgpa-timetable'
+  | 'profit-quotation'
+  | 'excel-data-charts'
+  | 'qr-barcode-studio'
+  | 'privacy-blur-exif'
+  | 'collage-invite-thumb'
+  | 'text-diff-checker';
 
 export interface ToolDefinition {
   id: ToolId;

@@ -58,6 +58,14 @@ import {
   FolderArchive,
   Wand2,
   File,
+  CalendarCheck2,
+  Calculator,
+  TrendingUp,
+  BarChart3,
+  ScanBarcode,
+  Shield,
+  LayoutTemplate,
+  GitCompare,
 } from 'lucide-react';
 
 const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
@@ -118,6 +126,14 @@ const ICON_MAP: Record<string, React.ComponentType<{ className?: string }>> = {
   Presentation,
   FolderArchive,
   Wand2,
+  CalendarCheck2,
+  Calculator,
+  TrendingUp,
+  BarChart3,
+  ScanBarcode,
+  Shield,
+  LayoutTemplate,
+  GitCompare,
 };
 
 export const ToolIcon: React.FC<{ name: string; className?: string }> = ({

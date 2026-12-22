@@ -17,6 +17,7 @@ import { isNativeApp } from '../utils/nativeFile';
 import { applyTargetKbToPdf } from '../utils/pdfTools';
 import { hapticTap } from '../utils/haptics';
 import { reportSystemError } from '../utils/systemErrorTracker';
+import { MAX_SAFE_IMAGE_DIM, fileToBoundedDataUrl } from '../utils/safeImageRuntime';
 import { exportToolBlobSafely, exportToolPdfSafely } from '../utils/toolExportHelper';
 import { TargetKbSelector } from './TargetKbSelector';
 import {
@@ -32,13 +33,8 @@ interface IdCardPrintToolViewProps {
 
 const DEFAULT_CROP: NormalizedCrop = { left: 0, top: 0, right: 0, bottom: 0 };
 
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(new Error('Failed to read selected image file.'));
-    reader.readAsDataURL(file);
-  });
+async function readFileAsDataUrl(file: File): Promise<string> {
+  return await fileToBoundedDataUrl(file, MAX_SAFE_IMAGE_DIM, 'image/jpeg', 0.94);
 }
 
 export const IdCardPrintToolView: React.FC<IdCardPrintToolViewProps> = ({ onBack }) => {

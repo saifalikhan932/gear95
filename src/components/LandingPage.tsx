@@ -18,8 +18,15 @@ import {
   FileText,
   FolderOpen,
 } from 'lucide-react';
-import { FEATURED_UTILITY_IDS, TOOL_CATEGORIES, TOOLS, getToolById } from '../data/tools';
-import type { ToolCategory, ToolDefinition, ToolId } from '../types/pdf';
+import {
+  FEATURED_UTILITY_IDS,
+  SUPER_APP_PILLARS,
+  TOOL_CATEGORIES,
+  TOOLS,
+  getToolById,
+  toolMatchesSuperPillar,
+} from '../data/tools';
+import type { SuperAppPillarId, ToolCategory, ToolDefinition, ToolId } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { SeoSections } from './SeoSections';
 import { APP_DOWNLOADS, getDownloadAnchorProps, type DownloadPlatformId } from '../config/downloads';
@@ -56,6 +63,8 @@ interface PdfGearThemeStyle {
 function getPdfGearTheme(tool: ToolDefinition): PdfGearThemeStyle {
   if (
     tool.id === 'photo-bg-remover' ||
+    tool.id === 'privacy-blur-exif' ||
+    tool.id === 'collage-invite-thumb' ||
     tool.id === 'jpg-to-pdf' ||
     tool.id === 'png-to-pdf' ||
     tool.id === 'pdf-to-jpg' ||
@@ -280,6 +289,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
   const { user, requireAuthForAction, setShowReferralModal, openAuthModal } = useAuth();
   const [dragging, setDragging] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [activePillar, setActivePillar] = useState<SuperAppPillarId>('all');
   const [activeCategory, setActiveCategory] = useState<'all' | ToolCategory>('all');
   const [favoriteIds, setFavoriteIds] = useState<ToolId[]>(() => getFavoriteToolIds());
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -329,6 +339,56 @@ export const LandingPage: React.FC<LandingPageProps> = ({
     setFavoriteIds(toggleFavoriteToolId(toolId));
   };
 
+  const handleSelectPillar = (pillar: SuperAppPillarId) => {
+    hapticTap('light');
+    setActivePillar(pillar);
+    setActiveCategory('all');
+    if (!isNative && pillar !== 'all') {
+      window.setTimeout(() => {
+        document.getElementById('all-tools')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 40);
+    }
+  };
+
+  const renderSuperAppSwitcher = (compact = false) => (
+    <div
+      className={`rounded-2xl border border-slate-200/90 bg-slate-50/90 p-1.5 shadow-2xs dark:border-slate-800 dark:bg-slate-900/80 ${
+        compact ? 'mb-3' : 'mx-auto mb-6 max-w-4xl'
+      }`}
+    >
+      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto">
+        <button
+          type="button"
+          onClick={() => handleSelectPillar('all')}
+          className={`shrink-0 whitespace-nowrap rounded-xl px-3 py-2 text-xs font-extrabold transition-all ${
+            activePillar === 'all'
+              ? 'bg-slate-900 text-white shadow-xs'
+              : 'bg-white text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          All Tools ({TOOLS.length})
+        </button>
+        {SUPER_APP_PILLARS.map((p) => {
+          const active = activePillar === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => handleSelectPillar(p.id)}
+              className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-2 text-xs font-extrabold transition-all ${
+                active
+                  ? p.pillActiveClass
+                  : 'bg-white text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              {compact ? p.title : p.title}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
   return (
     <main className={isNative ? 'pb-24' : ''}>
       {/* Hero Section (Compact PDFgear-Style Multi-Color Studio on Mobile/Native, Full SaaS Hero on Desktop) */}
@@ -342,6 +402,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             className="hidden"
           />
           <div className="rounded-3xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            {renderSuperAppSwitcher(true)}
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-50 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
                 <Sparkles className="h-3 w-3" />
@@ -442,6 +503,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         />
 
         <div className="relative z-10 mx-auto max-w-4xl px-4 text-center sm:px-6 lg:px-8">
+          {renderSuperAppSwitcher(false)}
           <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-blue-200 bg-blue-50/90 px-4 py-1.5 text-xs font-semibold text-blue-700 dark:border-blue-800/80 dark:bg-blue-950/70 dark:text-blue-300">
             <ShieldCheck className="h-4 w-4 text-[#2563EB] dark:text-blue-400" />
             <span>100% Browser-Based • Files Never Leave Your Device</span>
@@ -677,18 +739,21 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             </div>
           </section>
 
-          {/* If Category Chip or Search is active on Mobile Home, show instant 2-column native grid */}
-          {(activeCategory !== 'all' || normalizedQuery.length > 0) ? (
+          {/* If Super-App Pillar, Category Chip or Search is active on Mobile Home, show instant 2-column native grid */}
+          {(activePillar !== 'all' || activeCategory !== 'all' || normalizedQuery.length > 0) ? (
             <section className="mx-auto max-w-4xl px-4 pb-6">
               <div className="mb-3 flex items-center justify-between">
                 <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                  {activeCategory === 'all'
-                    ? 'Search Results'
-                    : TOOL_CATEGORIES.find((c) => c.id === activeCategory)?.title}
+                  {activePillar !== 'all'
+                    ? SUPER_APP_PILLARS.find((p) => p.id === activePillar)?.title
+                    : activeCategory === 'all'
+                      ? 'Search Results'
+                      : TOOL_CATEGORIES.find((c) => c.id === activeCategory)?.title}
                 </h2>
                 <button
                   type="button"
                   onClick={() => {
+                    setActivePillar('all');
                     setActiveCategory('all');
                     setSearchQuery('');
                   }}
@@ -700,6 +765,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 {TOOLS.filter(
                   (t) =>
+                    toolMatchesSuperPillar(t, activePillar) &&
                     (activeCategory === 'all' || t.category === activeCategory) &&
                     (!normalizedQuery ||
                       t.name.toLowerCase().includes(normalizedQuery) ||
@@ -896,14 +962,18 @@ export const LandingPage: React.FC<LandingPageProps> = ({
           </button>
         </div>
 
-        {/* Filter & Search Bar Right Above Tool Grid */}
+        {/* 4-in-1 Super-App Mode Switcher + Category Filter & Search */}
+        {renderSuperAppSwitcher(true)}
         <div className="mb-8 flex flex-col-reverse items-stretch justify-between gap-4 rounded-2xl border border-slate-200/80 bg-slate-50/70 p-4 sm:flex-row sm:items-center dark:border-slate-800 dark:bg-slate-900/60">
           <div className="no-scrollbar flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0">
             <button
               type="button"
-              onClick={() => setActiveCategory('all')}
+              onClick={() => {
+                setActivePillar('all');
+                setActiveCategory('all');
+              }}
               className={`shrink-0 whitespace-nowrap rounded-xl px-3.5 py-1.5 text-xs font-bold transition-colors ${
-                activeCategory === 'all'
+                activeCategory === 'all' && activePillar === 'all'
                   ? 'bg-gradient-to-r from-[#2563EB] to-indigo-600 text-white shadow-xs'
                   : 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
               }`}
@@ -939,7 +1009,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
         </div>
 
         {/* Highlighted Featured Indian Utilities Strip Right at Top */}
-        {activeCategory === 'all' && !normalizedQuery && (
+        {activePillar === 'all' && activeCategory === 'all' && !normalizedQuery && (
           <div className="mb-10">
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -978,6 +1048,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({
             const catTools = TOOLS.filter(
               (t) =>
                 t.category === cat.id &&
+                toolMatchesSuperPillar(t, activePillar) &&
                 (!normalizedQuery ||
                   t.name.toLowerCase().includes(normalizedQuery) ||
                   t.shortDesc.toLowerCase().includes(normalizedQuery))
