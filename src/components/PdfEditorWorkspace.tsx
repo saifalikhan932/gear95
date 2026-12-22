@@ -48,19 +48,23 @@ import { SignatureModal } from './SignatureModal';
 import { PhotoReplaceModal } from './PhotoReplaceModal';
 import { StampGeneratorModal } from './StampGeneratorModal';
 import { TargetKbSelector } from './TargetKbSelector';
+import { PdfPasswordModal } from './PdfPasswordModal';
 import { cleanScanCanvas, type ScanCleanMode } from '../utils/indianPdfTools';
 import {
   downloadBytes,
   formatFileSize,
+  isPdfPasswordError,
   loadPdfJsDocument,
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
-import { applyTargetKbToPdf } from '../utils/pdfTools';
+import { applyTargetKbToPdf, unlockPdfWithPassword } from '../utils/pdfTools';
 import { isNativeApp } from '../utils/nativeFile';
 import { releaseCanvasMemory } from '../utils/pdfCanvasCore';
 import { reportSystemError } from '../utils/systemErrorTracker';
 import { useAuth } from '../contexts/AuthContext';
 import { extractEditableTextSpans } from '../utils/textDetection';
+import { extractOcrEditableTextSpans, type AutoOcrLang } from '../utils/ocrTextDetection';
+import { generateInpaintedPatchDataUrl } from '../utils/bgInpainting';
 import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
 import type {
@@ -294,6 +298,9 @@ interface EditorPageViewProps {
   onSetPageCrop: (crop: CropRect | undefined) => void;
   onOpenPhotoReplace: (frame: DetectedImageFrame, aspectRatio: number, bgColor: string) => void;
   registerPageRef: (el: HTMLDivElement | null) => void;
+  ocrLang: AutoOcrLang;
+  ocrCacheRef: React.MutableRefObject<Map<string, DetectedTextSpan[]>>;
+  onOcrPageInfo?: (info: { pageIndex: number; running: boolean; count: number; isOcr: boolean }) => void;
 }
 
 const EditorPageView: React.FC<EditorPageViewProps> = ({
@@ -319,9 +326,17 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
   onSetPageCrop,
   onOpenPhotoReplace,
   registerPageRef,
+  ocrLang,
+  ocrCacheRef,
+  onOcrPageInfo,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const lastViewportRef = useRef<pdfjsLib.PageViewport | null>(null);
+  const lastNativeCountRef = useRef<number>(-1);
+  const patchTextureCacheRef = useRef<Map<string, string>>(new Map());
+  const [canvasRenderSeq, setCanvasRenderSeq] = useState(0);
+  const [ocrScanning, setOcrScanning] = useState(false);
   const [pageSize, setPageSize] = useState({ width: 612, height: 792 });
   const [detectedSpans, setDetectedSpans] = useState<DetectedTextSpan[]>([]);
   const [detectedImages, setDetectedImages] = useState<DetectedImageFrame[]>([]);
@@ -362,15 +377,31 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           pageState.rotationDelta
         );
         if (cancelled) return;
+        lastViewportRef.current = vp;
+        patchTextureCacheRef.current.clear();
         setPageSize({ width: vp.width, height: vp.height });
+        setCanvasRenderSeq((s) => s + 1);
 
         const [spans, imgFrames] = await Promise.all([
           extractEditableTextSpans(page, pageState.originalPageIndex, canvasRef.current, vp),
           extractEmbeddedImageFrames(page, pageState.originalPageIndex, vp),
         ]);
         if (!cancelled) {
-          setDetectedSpans(spans);
+          lastNativeCountRef.current = spans.length;
           setDetectedImages(imgFrames);
+          if (spans.length > 0) {
+            setDetectedSpans(spans);
+            onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: spans.length, isOcr: false });
+          } else {
+            const cacheKey = `${pageState.originalPageIndex}:${pageState.rotationDelta}:${ocrLang}`;
+            const cachedOcr = ocrCacheRef.current.get(cacheKey);
+            if (cachedOcr) {
+              setDetectedSpans(cachedOcr);
+              onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: cachedOcr.length, isOcr: true });
+            } else {
+              setDetectedSpans([]);
+            }
+          }
         }
       } catch (err) {
         console.error('Page render error:', err);
@@ -385,7 +416,63 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, zoom]);
+  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, zoom, ocrLang, ocrCacheRef, onOcrPageInfo]);
+
+  // Auto-OCR fallback for flattened "Print-to-PDF" & scanned image-only PDFs (runs once per page+lang cleanly)
+  useEffect(() => {
+    if (toolMode !== 'edit-text') return;
+    if (canvasRenderSeq === 0 || lastNativeCountRef.current !== 0) return;
+    const canvas = canvasRef.current;
+    const vp = lastViewportRef.current;
+    if (!canvas || !vp) return;
+
+    const cacheKey = `${pageState.originalPageIndex}:${pageState.rotationDelta}:${ocrLang}`;
+    const existing = ocrCacheRef.current.get(cacheKey);
+    if (existing) {
+      setDetectedSpans(existing);
+      onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: existing.length, isOcr: true });
+      return;
+    }
+
+    let cancelled = false;
+    setOcrScanning(true);
+    onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: true, count: 0, isOcr: true });
+
+    (async () => {
+      try {
+        const page = await pdfDoc.getPage(pageState.originalPageIndex + 1);
+        if (cancelled) return;
+        const ocrSpans = await extractOcrEditableTextSpans({
+          page,
+          pageIndex: pageState.originalPageIndex,
+          rotationDelta: pageState.rotationDelta,
+          displayCanvas: canvas,
+          displayViewport: vp,
+          lang: ocrLang,
+        });
+        if (!cancelled) {
+          ocrCacheRef.current.set(cacheKey, ocrSpans);
+          setDetectedSpans(ocrSpans);
+          onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: ocrSpans.length, isOcr: true });
+        }
+      } catch (err) {
+        if (!cancelled) {
+          onOcrPageInfo?.({ pageIndex: pageState.originalPageIndex, running: false, count: 0, isOcr: true });
+          void reportSystemError(
+            'PDF Editor Auto-OCR',
+            err instanceof Error ? err.message : 'Auto-OCR failed',
+            err instanceof Error ? err.stack : undefined
+          );
+        }
+      } finally {
+        if (!cancelled) setOcrScanning(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, toolMode, ocrLang, canvasRenderSeq, ocrCacheRef, onOcrPageInfo]);
 
   const getNormCoords = (clientX: number, clientY: number) => {
     const el = overlayRef.current;
@@ -635,6 +722,13 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
       {/* Underlying PDF Canvas */}
       <canvas ref={canvasRef} className="block" />
 
+      {ocrScanning && (
+        <div className="pointer-events-none absolute right-3 top-3 z-40 inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-white/95 px-3 py-1 text-[11px] font-bold text-[#2563EB] shadow-md">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <span>Detecting editable text (Auto-OCR)...</span>
+        </div>
+      )}
+
       {/* Cleaned Scan Background Layer (underneath text patches & objects) */}
       {pageObjects
         .filter((o) => o.id.startsWith('clean-bg-') && o.imageDataUrl)
@@ -689,6 +783,31 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             Math.floor(pageSize.width * (1 - span.nx) - 6)
           );
 
+          // Seamless pixel-level texture cloning behind edited text (zero flat white box on Voter ID / Aadhaar!)
+          let patchTextureBg: string | undefined;
+          if ((isModified || isEditingThis) && canvasRef.current && canvasRenderSeq > 0) {
+            const estTextNormW =
+              (Math.max(span.str.length, displayText.length) * fontSizePx * 0.68 + 10) /
+              Math.max(1, pageSize.width);
+            const coverNw = Math.max(span.nw, Math.min(1 - span.nx, estTextNormW));
+            const qNw = Math.ceil(coverNw * 80) / 80;
+            const texKey = `${canvasRenderSeq}:${span.id}:${qNw}`;
+            const cached = patchTextureCacheRef.current.get(texKey);
+            if (cached) {
+              patchTextureBg = cached;
+            } else {
+              const generated = generateInpaintedPatchDataUrl(
+                canvasRef.current,
+                span.nx,
+                span.ny,
+                qNw,
+                span.nh
+              );
+              patchTextureCacheRef.current.set(texKey, generated);
+              patchTextureBg = generated;
+            }
+          }
+
           return (
             <div
               key={span.id}
@@ -707,7 +826,16 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 maxWidth: `${maxEditableWidthPx}px`,
                 minHeight: `${spanHeightPx}px`,
                 paddingTop: `${baselinePadTop}px`,
-                backgroundColor: isModified || isEditingThis ? bgColor : 'transparent',
+                ...(isModified || isEditingThis
+                  ? patchTextureBg
+                    ? {
+                        backgroundImage: `url(${patchTextureBg})`,
+                        backgroundSize: '100% 100%',
+                        backgroundRepeat: 'no-repeat',
+                        backgroundColor: 'transparent',
+                      }
+                    : { backgroundColor: bgColor }
+                  : { backgroundColor: 'transparent' }),
               }}
               className={`absolute leading-none ${
                 showAsClickable ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
@@ -783,7 +911,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                       letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                       lineHeight: 1,
                       color: textColor,
-                      backgroundColor: bgColor,
+                      backgroundColor: 'transparent',
                       minWidth: `${originalWidthPx}px`,
                     }}
                     className="col-start-1 row-start-1 w-full border-none px-0.5 outline-none"
@@ -1188,9 +1316,22 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   registerBackHandler,
 }) => {
   const { consumeTrialOrRequirePro, isProActive, setShowUpgradeModal } = useAuth();
+  const [workingBytes, setWorkingBytes] = useState<Uint8Array>(pdfBytes);
+  const [passwordPrompt, setPasswordPrompt] = useState<{
+    incorrect: boolean;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(true);
   const [docError, setDocError] = useState<string | null>(null);
+  const [ocrLang, setOcrLang] = useState<AutoOcrLang>('eng');
+  const [ocrStatusInfo, setOcrStatusInfo] = useState<{
+    running: boolean;
+    count: number;
+    isOcr: boolean;
+  }>({ running: false, count: 0, isOcr: false });
+  const ocrCacheRef = useRef<Map<string, DetectedTextSpan[]>>(new Map());
 
   const [activeTab, setActiveTab] = useState<EditorTab>(initialTab);
   const [toolMode, setToolMode] = useState<EditorToolMode>(initialMode);
@@ -1262,12 +1403,19 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     [historyIdx]
   );
 
+  useEffect(() => {
+    setWorkingBytes(pdfBytes);
+    setPasswordPrompt(null);
+    ocrCacheRef.current.clear();
+    setOcrStatusInfo({ running: false, count: 0, isOcr: false });
+  }, [pdfBytes]);
+
   // Load PDF document via pdfjs-dist
   useEffect(() => {
     let cancelled = false;
     setLoadingDoc(true);
     setDocError(null);
-    loadPdfJsDocument(pdfBytes)
+    loadPdfJsDocument(workingBytes)
       .then(async (doc) => {
         if (cancelled) return;
         setPdfDoc(doc);
@@ -1301,6 +1449,16 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       })
       .catch((err) => {
         if (cancelled) return;
+        const pwdErr = isPdfPasswordError(err);
+        if (pwdErr) {
+          setLoadingDoc(false);
+          setPasswordPrompt({
+            incorrect: pwdErr === 'incorrect-password',
+            busy: false,
+            error: null,
+          });
+          return;
+        }
         const msg = err?.message || 'Unable to open this PDF file.';
         setDocError(msg);
         setLoadingDoc(false);
@@ -1310,7 +1468,37 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfBytes]);
+  }, [workingBytes]);
+
+  const handlePasswordUnlock = async (enteredPassword: string) => {
+    setPasswordPrompt((prev) => (prev ? { ...prev, busy: true, error: null, incorrect: false } : null));
+    try {
+      // Validate password with pdfjs-dist first
+      const testDoc = await loadPdfJsDocument(workingBytes, enteredPassword);
+      await testDoc.cleanup?.();
+      await testDoc.destroy?.();
+      // Unlock cleanly at full vector / 300-DPI quality so editing & export are completely unlocked
+      const unlocked = await unlockPdfWithPassword(workingBytes, enteredPassword);
+      setPasswordPrompt(null);
+      setWorkingBytes(unlocked);
+    } catch (err) {
+      const pwdErr = isPdfPasswordError(err);
+      if (pwdErr === 'incorrect-password' || pwdErr === 'need-password') {
+        setPasswordPrompt({
+          incorrect: true,
+          busy: false,
+          error: 'Incorrect password. Please check and try again.',
+        });
+      } else {
+        const msg = err instanceof Error ? err.message : 'Unable to unlock this PDF file.';
+        setPasswordPrompt({
+          incorrect: false,
+          busy: false,
+          error: msg,
+        });
+      }
+    }
+  };
 
   const canUndo = historyIdx > 0;
   const canRedo = historyIdx < history.length - 1;
@@ -1562,7 +1750,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     if (!(await consumeTrialOrRequirePro())) return;
     setExporting(true);
     try {
-      const rawOutBytes = await exportEditedPdf(pdfBytes, snapshot);
+      const rawOutBytes = await exportEditedPdf(workingBytes, snapshot);
       const outBytes = await applyTargetKbToPdf(rawOutBytes, selectedTargetKb);
       const outName = fileName.toLowerCase().endsWith('.pdf')
         ? fileName.replace(/\.pdf$/i, '-gear95-edited.pdf')
@@ -2363,9 +2551,24 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             )}
 
             {toolMode === 'edit-text' && !activeSpan && (
-              <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                Click any existing word or line on the PDF to edit inline with automatic background matching
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {ocrStatusInfo.running
+                    ? 'Auto-OCR scanning Print/Image PDF words...'
+                    : ocrStatusInfo.isOcr
+                      ? `Print/Scan PDF: ${ocrStatusInfo.count} editable words detected`
+                      : 'Click any word or line to edit seamlessly with cloned card background'}
+                </span>
+                {ocrStatusInfo.isOcr && !ocrStatusInfo.running && (
+                  <button
+                    type="button"
+                    onClick={() => setOcrLang((l) => (l === 'eng' ? 'eng+hin' : 'eng'))}
+                    className="rounded-lg border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-bold text-[#2563EB] hover:bg-blue-100"
+                  >
+                    {ocrLang === 'eng' ? 'Include Hindi OCR' : 'Hindi + Eng Active'}
+                  </button>
+                )}
+              </div>
             )}
 
             {toolMode === 'replace-image' && (
@@ -2835,6 +3038,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 registerPageRef={(el) => {
                   pageRefs.current[p.id] = el;
                 }}
+                ocrLang={ocrLang}
+                ocrCacheRef={ocrCacheRef}
+                onOcrPageInfo={(info) => {
+                  if (info.pageIndex === (snapshot.pages[activePageIndex]?.originalPageIndex ?? 0)) {
+                    setOcrStatusInfo({ running: info.running, count: info.count, isOcr: info.isOcr });
+                  }
+                }}
               />
             ))}
           </div>
@@ -3086,6 +3296,20 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           <Check className="h-4 w-4" />
           <span>{downloadToast}</span>
         </div>
+      )}
+
+      {passwordPrompt && (
+        <PdfPasswordModal
+          fileName={fileName}
+          incorrectPassword={passwordPrompt.incorrect}
+          busy={passwordPrompt.busy}
+          errorMessage={passwordPrompt.error}
+          onSubmit={(pwd) => void handlePasswordUnlock(pwd)}
+          onCancel={() => {
+            setPasswordPrompt(null);
+            onExit();
+          }}
+        />
       )}
     </div>
   );

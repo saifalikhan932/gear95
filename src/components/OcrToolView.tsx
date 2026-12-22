@@ -14,7 +14,13 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { isNativeApp } from '../utils/nativeFile';
-import { downloadBytes, loadPdfJsDocument, renderPdfPageToCanvas } from '../utils/pdfWorker';
+import {
+  downloadBytes,
+  isPdfPasswordError,
+  loadPdfJsDocument,
+  renderPdfPageToCanvas,
+} from '../utils/pdfWorker';
+import { PdfPasswordModal } from './PdfPasswordModal';
 import { applyTargetKbToPdf, htmlOrTextToPdf } from '../utils/pdfTools';
 import { cleanImageDataUrl } from '../utils/indianPdfTools';
 import {
@@ -54,6 +60,13 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
   const [targetKb, setTargetKb] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lockedPdf, setLockedPdf] = useState<{
+    name: string;
+    bytes: Uint8Array;
+    incorrect: boolean;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleCaptureCamera = async () => {
@@ -95,14 +108,27 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
     setExtractedText('');
 
     if (file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')) {
+      const buf = new Uint8Array(await file.arrayBuffer());
       try {
-        const buf = new Uint8Array(await file.arrayBuffer());
         const doc = await loadPdfJsDocument(buf);
         const page = await doc.getPage(1);
         const canvas = document.createElement('canvas');
-        await renderPdfPageToCanvas(page, canvas, 2);
+        await renderPdfPageToCanvas(page, canvas, 2.4);
         setImageUrl(canvas.toDataURL('image/png'));
+        canvas.width = 0;
+        canvas.height = 0;
       } catch (err) {
+        const pwdErr = isPdfPasswordError(err);
+        if (pwdErr) {
+          setLockedPdf({
+            name: file.name,
+            bytes: buf,
+            incorrect: pwdErr === 'incorrect-password',
+            busy: false,
+            error: null,
+          });
+          return;
+        }
         const msg = err instanceof Error ? err.message : 'Could not render PDF page for OCR.';
         setErrorMsg(msg);
         void reportSystemError(
@@ -470,6 +496,46 @@ export const OcrToolView: React.FC<OcrToolViewProps> = ({
           </div>
         )}
       </div>
+
+      {lockedPdf && (
+        <PdfPasswordModal
+          fileName={lockedPdf.name}
+          incorrectPassword={lockedPdf.incorrect}
+          busy={lockedPdf.busy}
+          errorMessage={lockedPdf.error}
+          onCancel={() => setLockedPdf(null)}
+          onSubmit={async (pwd) => {
+            setLockedPdf((prev) => (prev ? { ...prev, busy: true, incorrect: false, error: null } : null));
+            const canvas = document.createElement('canvas');
+            try {
+              const doc = await loadPdfJsDocument(lockedPdf.bytes, pwd);
+              const page = await doc.getPage(1);
+              await renderPdfPageToCanvas(page, canvas, 2.4);
+              setImageUrl(canvas.toDataURL('image/png'));
+              setLockedPdf(null);
+            } catch (err) {
+              const pwdErr = isPdfPasswordError(err);
+              setLockedPdf((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      busy: false,
+                      incorrect: Boolean(pwdErr),
+                      error: pwdErr
+                        ? 'Incorrect password. Please check carefully and try again.'
+                        : err instanceof Error
+                          ? err.message
+                          : 'Could not unlock PDF.',
+                    }
+                  : null
+              );
+            } finally {
+              canvas.width = 0;
+              canvas.height = 0;
+            }
+          }}
+        />
+      )}
     </main>
   );
 };

@@ -15,6 +15,7 @@ import {
   formatInr,
   generateQrDataUrl,
   loadImageElement,
+  releaseCanvasMemory,
   type GeneratedDocOutput,
 } from './pdfCanvasCore';
 import { createStampPngDataUrl, type StampShape } from './stampRenderer';
@@ -604,7 +605,10 @@ export function getDefaultGovCardCrops(cardType: GovCardType): {
   }
 }
 
-export async function extractGovCardFileAsImages(file: File): Promise<{
+export async function extractGovCardFileAsImages(
+  file: File,
+  password?: string
+): Promise<{
   frontDataUrl: string;
   backDataUrl: string | null;
 }> {
@@ -620,20 +624,27 @@ export async function extractGovCardFileAsImages(file: File): Promise<{
   }
 
   const buf = new Uint8Array(await file.arrayBuffer());
-  const pdf = await loadPdfJsDocument(buf);
-  const p1 = await pdf.getPage(1);
+  const pdf = await loadPdfJsDocument(buf, password);
   const c1 = document.createElement('canvas');
-  await renderPdfPageToCanvas(p1, c1, 2.2);
-  const frontDataUrl = c1.toDataURL('image/png');
+  const c2 = document.createElement('canvas');
+  try {
+    const p1 = await pdf.getPage(1);
+    await renderPdfPageToCanvas(p1, c1, 2.8, 0, 1);
+    const frontDataUrl = c1.toDataURL('image/png');
 
-  let backDataUrl: string | null = frontDataUrl;
-  if (pdf.numPages >= 2) {
-    const p2 = await pdf.getPage(2);
-    const c2 = document.createElement('canvas');
-    await renderPdfPageToCanvas(p2, c2, 2.2);
-    backDataUrl = c2.toDataURL('image/png');
+    let backDataUrl: string | null = frontDataUrl;
+    if (pdf.numPages >= 2) {
+      const p2 = await pdf.getPage(2);
+      await renderPdfPageToCanvas(p2, c2, 2.8, 0, 1);
+      backDataUrl = c2.toDataURL('image/png');
+    }
+    return { frontDataUrl, backDataUrl };
+  } finally {
+    releaseCanvasMemory(c1);
+    releaseCanvasMemory(c2);
+    await pdf.cleanup?.();
+    await pdf.destroy?.();
   }
-  return { frontDataUrl, backDataUrl };
 }
 
 async function renderNormalizedCardCanvas(

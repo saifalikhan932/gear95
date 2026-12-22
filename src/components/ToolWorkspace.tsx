@@ -23,10 +23,12 @@ import * as pdfjsLib from 'pdfjs-dist';
 import type { ToolDefinition } from '../types/pdf';
 import { ToolIcon } from './ToolIcon';
 import { TargetKbSelector } from './TargetKbSelector';
+import { PdfPasswordModal } from './PdfPasswordModal';
 import {
   createSamplePdf,
   downloadBytes,
   formatFileSize,
+  isPdfPasswordError,
   loadPdfJsDocument,
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
@@ -283,7 +285,13 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
   const [allowPrint, setAllowPrint] = useState(true);
   const [allowCopy, setAllowCopy] = useState(true);
   const [allowModify, setAllowModify] = useState(true);
-
+  const [lockedPdfQueue, setLockedPdfQueue] = useState<Array<{
+    file: File;
+    bytes: Uint8Array;
+    incorrect: boolean;
+    busy: boolean;
+    error: string | null;
+  }>>([]);
   const [generatedPdf, setGeneratedPdf] = useState<{
     bytes: Uint8Array;
     name: string;
@@ -337,6 +345,13 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
     if (!confirmLargeFileOnMobile(list)) return;
 
     const loaded: LoadedFileItem[] = [];
+    const needUnlock: Array<{
+      file: File;
+      bytes: Uint8Array;
+      incorrect: boolean;
+      busy: boolean;
+      error: string | null;
+    }> = [];
     for (const f of list) {
       const buf = new Uint8Array(await f.arrayBuffer());
       let pageCount: number | undefined;
@@ -355,23 +370,56 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
               }))
             );
           }
-        } catch {
-          // Could be password locked for unlock-pdf
+          loaded.push({
+            id: `${f.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            name: f.name,
+            size: f.size,
+            bytes: buf,
+            file: f,
+            pageCount,
+          });
+        } catch (err) {
+          const pwdErr = isPdfPasswordError(err);
+          if (pwdErr && tool.id !== 'unlock-pdf') {
+            needUnlock.push({
+              file: f,
+              bytes: buf,
+              incorrect: pwdErr === 'incorrect-password',
+              busy: false,
+              error: null,
+            });
+          } else if (tool.id === 'unlock-pdf') {
+            loaded.push({
+              id: `${f.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: f.name,
+              size: f.size,
+              bytes: buf,
+              file: f,
+              pageCount,
+            });
+          } else {
+            const msg = err instanceof Error ? err.message : `Unable to open ${f.name}`;
+            setErrorMsg(msg);
+          }
         }
+      } else {
+        loaded.push({
+          id: `${f.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: f.name,
+          size: f.size,
+          bytes: buf,
+          file: f,
+          pageCount,
+        });
       }
-      loaded.push({
-        id: `${f.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        name: f.name,
-        size: f.size,
-        bytes: buf,
-        file: f,
-        pageCount,
-      });
+    }
+    if (needUnlock.length > 0) {
+      setLockedPdfQueue((prev) => [...prev, ...needUnlock]);
     }
 
     if (tool.multiple) {
-      setFiles((prev) => [...prev, ...loaded]);
-    } else {
+      if (loaded.length > 0) setFiles((prev) => [...prev, ...loaded]);
+    } else if (loaded[0]) {
       setFiles([loaded[0]]);
     }
 
@@ -693,13 +741,30 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
         }
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'An unexpected error occurred.';
-      setErrorMsg(msg);
-      void reportSystemError(
-        tool.name,
-        msg,
-        err instanceof Error ? err.stack : undefined
-      );
+      const pwdErr = isPdfPasswordError(err);
+      if (pwdErr && primaryFile) {
+        if (tool.id === 'unlock-pdf') {
+          setErrorMsg('Incorrect PDF password. Please check the password and try again.');
+        } else {
+          setLockedPdfQueue([
+            {
+              file: primaryFile.file,
+              bytes: primaryFile.bytes,
+              incorrect: pwdErr === 'incorrect-password',
+              busy: false,
+              error: null,
+            },
+          ]);
+        }
+      } else {
+        const msg = err instanceof Error ? err.message : 'An unexpected error occurred.';
+        setErrorMsg(msg);
+        void reportSystemError(
+          tool.name,
+          msg,
+          err instanceof Error ? err.stack : undefined
+        );
+      }
     } finally {
       setProcessing(false);
     }
@@ -1726,6 +1791,73 @@ export const ToolWorkspace: React.FC<ToolWorkspaceProps> = ({
           </div>
         )}
       </div>
+
+      {lockedPdfQueue.length > 0 && (
+        <PdfPasswordModal
+          fileName={lockedPdfQueue[0].file.name}
+          incorrectPassword={lockedPdfQueue[0].incorrect}
+          busy={lockedPdfQueue[0].busy}
+          errorMessage={lockedPdfQueue[0].error}
+          onCancel={() => setLockedPdfQueue((prev) => prev.slice(1))}
+          onSubmit={async (pwd) => {
+            const head = lockedPdfQueue[0];
+            if (!head) return;
+            setLockedPdfQueue((prev) =>
+              prev.map((item, idx) =>
+                idx === 0 ? { ...item, busy: true, incorrect: false, error: null } : item
+              )
+            );
+            try {
+              const testDoc = await loadPdfJsDocument(head.bytes, pwd);
+              await testDoc.cleanup?.();
+              await testDoc.destroy?.();
+              const unlocked = await unlockPdfWithPassword(head.bytes, pwd);
+              const doc = await loadPdfJsDocument(unlocked);
+              const item: LoadedFileItem = {
+                id: `${head.file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                name: head.file.name,
+                size: unlocked.length,
+                bytes: unlocked,
+                file: new File([unlocked.slice()], head.file.name, { type: 'application/pdf' }),
+                pageCount: doc.numPages,
+              };
+              if (isVisualPageTool) {
+                setPdfJsDoc(doc);
+                setPageTiles(
+                  Array.from({ length: doc.numPages }, (_, i) => ({
+                    id: `tile-${i}-${Date.now()}`,
+                    originalIndex: i,
+                    rotationDelta: 0,
+                    selected: false,
+                  }))
+                );
+              }
+              setFiles((prev) => (tool.multiple ? [...prev, item] : [item]));
+              setErrorMsg(null);
+              setStatusMsg(`Unlocked "${head.file.name}" cleanly and ready to process.`);
+              setLockedPdfQueue((prev) => prev.slice(1));
+            } catch (err) {
+              const pwdErr = isPdfPasswordError(err);
+              setLockedPdfQueue((prev) =>
+                prev.map((item, idx) =>
+                  idx === 0
+                    ? {
+                        ...item,
+                        busy: false,
+                        incorrect: Boolean(pwdErr),
+                        error: pwdErr
+                          ? 'Incorrect password. Please check carefully and try again.'
+                          : err instanceof Error
+                            ? err.message
+                            : 'Unable to unlock PDF.',
+                      }
+                    : item
+                )
+              );
+            }
+          }}
+        />
+      )}
     </main>
   );
 };

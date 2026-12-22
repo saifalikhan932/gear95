@@ -7,6 +7,25 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 export { pdfjsLib };
 
+export function isPdfPasswordError(err: unknown): 'need-password' | 'incorrect-password' | null {
+  if (!err || typeof err !== 'object') return null;
+  const e = err as { name?: string; code?: number; message?: string };
+  const msg = String(e.message || '');
+  const isPwdName =
+    e.name === 'PasswordException' ||
+    /no password given|incorrect password|password/i.test(msg);
+  if (!isPwdName && e.code !== 1 && e.code !== 2) {
+    return null;
+  }
+  if (e.code === 2 || /incorrect password|wrong password|invalid password/i.test(msg)) {
+    return 'incorrect-password';
+  }
+  if (e.code === 1 || e.name === 'PasswordException' || /no password given|password required|encrypted/i.test(msg)) {
+    return 'need-password';
+  }
+  return null;
+}
+
 export async function loadPdfJsDocument(data: Uint8Array, password?: string) {
   const copy = data.slice();
   const loadingTask = pdfjsLib.getDocument({

@@ -7,6 +7,8 @@ import { resizeImageToExactKb, type ResizedPhotoResult } from '../../utils/india
 import { extractGovCardFileAsImages } from '../../utils/businessToolsPdf';
 import { generateMaskedAadhaarPrintPdf } from '../../utils/mpCscToolsPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
+import { PdfPasswordModal } from '../PdfPasswordModal';
+import { isPdfPasswordError } from '../../utils/pdfWorker';
 
 interface MaskedAadhaarViewProps {
   onBack: () => void;
@@ -27,6 +29,13 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
   const [cleanBg, setCleanBg] = useState(true);
   const [targetKb, setTargetKb] = useState<number | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lockedFile, setLockedFile] = useState<{
+    file: File;
+    target: 'front' | 'back';
+    incorrect: boolean;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const [cardOutput, setCardOutput] = useState<
     Awaited<ReturnType<typeof generateMaskedAadhaarPrintPdf>> | null
@@ -51,6 +60,17 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
         setBackUrl(backDataUrl);
       }
     } catch (err) {
+      const pwdErr = isPdfPasswordError(err);
+      if (pwdErr) {
+        setLockedFile({
+          file,
+          target: 'front',
+          incorrect: pwdErr === 'incorrect-password',
+          busy: false,
+          error: null,
+        });
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Unable to read ID card photo/PDF.';
       setErrorMsg(msg);
       void reportSystemError('Masked Aadhaar & Biometric', msg, err instanceof Error ? err.stack : undefined);
@@ -341,6 +361,46 @@ export const MaskedAadhaarView: React.FC<MaskedAadhaarViewProps> = ({ onBack }) 
             </div>
           )}
         </div>
+      )}
+
+      {lockedFile && (
+        <PdfPasswordModal
+          fileName={lockedFile.file.name}
+          incorrectPassword={lockedFile.incorrect}
+          busy={lockedFile.busy}
+          errorMessage={lockedFile.error}
+          onCancel={() => setLockedFile(null)}
+          onSubmit={async (pwd) => {
+            setLockedFile((prev) => (prev ? { ...prev, busy: true, incorrect: false, error: null } : null));
+            try {
+              const { frontDataUrl, backDataUrl } = await extractGovCardFileAsImages(
+                lockedFile.file,
+                pwd
+              );
+              setFrontUrl(frontDataUrl);
+              if (backDataUrl && backDataUrl !== frontDataUrl) {
+                setBackUrl(backDataUrl);
+              }
+              setLockedFile(null);
+            } catch (err) {
+              const pwdErr = isPdfPasswordError(err);
+              setLockedFile((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      busy: false,
+                      incorrect: Boolean(pwdErr),
+                      error: pwdErr
+                        ? 'Incorrect password. Please check carefully and try again.'
+                        : err instanceof Error
+                          ? err.message
+                          : 'Could not unlock PDF.',
+                    }
+                  : null
+              );
+            }
+          }}
+        />
       )}
     </ToolPageShell>
   );

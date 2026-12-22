@@ -1,0 +1,217 @@
+import { createWorker, type Worker } from 'tesseract.js';
+import * as pdfjsLib from 'pdfjs-dist';
+import type { DetectedTextSpan, PdfStandardFont } from '../types/pdf';
+import { releaseCanvasMemory } from './pdfCanvasCore';
+import { yieldToUiThread } from './safeImageRuntime';
+import { sampleColorsFromCanvas } from './textDetection';
+
+export type AutoOcrLang = 'eng' | 'eng+hin';
+
+let activeWorker: Worker | null = null;
+let activeWorkerLang: AutoOcrLang | null = null;
+let workerInitPromise: Promise<Worker> | null = null;
+
+async function getOcrWorker(lang: AutoOcrLang): Promise<Worker> {
+  if (activeWorker && activeWorkerLang === lang) {
+    return activeWorker;
+  }
+  if (workerInitPromise) {
+    const existing = await workerInitPromise;
+    if (activeWorkerLang === lang) return existing;
+  }
+  if (activeWorker) {
+    try {
+      await activeWorker.terminate();
+    } catch {
+      // ignore termination failure
+    }
+    activeWorker = null;
+    activeWorkerLang = null;
+  }
+
+  workerInitPromise = (async () => {
+    const worker = await createWorker(lang, 1);
+    activeWorker = worker;
+    activeWorkerLang = lang;
+    return worker;
+  })();
+
+  try {
+    return await workerInitPromise;
+  } finally {
+    workerInitPromise = null;
+  }
+}
+
+function classifyOcrFont(
+  ocrFontName: string | undefined,
+  avgInkDensity: number
+): { fontFamily: PdfStandardFont; isBold: boolean; isItalic: boolean } {
+  const lower = (ocrFontName || '').toLowerCase();
+  const isItalic = /italic|oblique/.test(lower);
+  const isBold = /bold|black|heavy|semibold/.test(lower) || avgInkDensity > 0.36;
+  let fontFamily: PdfStandardFont = 'helvetica';
+  if (/times|serif|georgia|cambria|garamond/.test(lower)) fontFamily = 'times';
+  else if (/courier|mono|consolas|typewriter/.test(lower)) fontFamily = 'courier';
+  return { fontFamily, isBold, isItalic };
+}
+
+/**
+ * Automatically extracts clickable & inline-editable word/line spans from image-only,
+ * scanned, or flattened "Print to PDF" pages where pdfjs getTextContent() returns no items.
+ */
+export async function extractOcrEditableTextSpans(opts: {
+  page: pdfjsLib.PDFPageProxy;
+  pageIndex: number;
+  rotationDelta: number;
+  displayCanvas: HTMLCanvasElement;
+  displayViewport: pdfjsLib.PageViewport;
+  lang?: AutoOcrLang;
+}): Promise<DetectedTextSpan[]> {
+  const { page, pageIndex, rotationDelta, displayCanvas, displayViewport, lang = 'eng' } = opts;
+
+  const baseRotation = ((page.rotate || 0) + rotationDelta) % 360;
+  const vp1 = page.getViewport({ scale: 1, rotation: baseRotation });
+  // Render crisp recognition bitmap (up to ~2100px max side so small card text stays razor clear without spiking RAM)
+  const ocrScale = Math.max(1.2, Math.min(2.6, 2100 / Math.max(1, vp1.width, vp1.height)));
+  const ocrVp = page.getViewport({ scale: ocrScale, rotation: baseRotation });
+
+  const ocrCanvas = document.createElement('canvas');
+  ocrCanvas.width = Math.max(16, Math.floor(ocrVp.width));
+  ocrCanvas.height = Math.max(16, Math.floor(ocrVp.height));
+  const ocrCtx = ocrCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ocrCtx) {
+    releaseCanvasMemory(ocrCanvas);
+    return [];
+  }
+
+  ocrCtx.fillStyle = '#FFFFFF';
+  ocrCtx.fillRect(0, 0, ocrCanvas.width, ocrCanvas.height);
+
+  try {
+    await page.render({ canvasContext: ocrCtx, viewport: ocrVp, canvas: ocrCanvas }).promise;
+    await yieldToUiThread();
+
+    const worker = await getOcrWorker(lang);
+    const result = await worker.recognize(ocrCanvas, undefined, { blocks: true });
+    const blocks = result.data.blocks || [];
+
+    const displayCtx = displayCanvas.getContext('2d', { willReadFrequently: true });
+    const dpr = displayCanvas.width / Math.max(1, displayViewport.width);
+    const ow = Math.max(1, ocrCanvas.width);
+    const oh = Math.max(1, ocrCanvas.height);
+
+    interface RawOcrSegment {
+      str: string;
+      nx0: number;
+      ny0: number;
+      nx1: number;
+      ny1: number;
+      fontName: string;
+      baselineRatio: number;
+    }
+
+    const segments: RawOcrSegment[] = [];
+
+    for (const block of blocks) {
+      for (const para of block.paragraphs || []) {
+        for (const line of para.lines || []) {
+          const validWords = (line.words || []).filter((w) => {
+            const clean = w.text.trim();
+            if (!clean || w.confidence < 22) return false;
+            const bw = (w.bbox.x1 - w.bbox.x0) / ow;
+            const bh = (w.bbox.y1 - w.bbox.y0) / oh;
+            return bw > 0.002 && bh > 0.003 && !(bw > 0.9 && bh > 0.3);
+          });
+          if (validWords.length === 0) continue;
+
+          // Group adjacent words within normal spacing into single inline-editable phrases
+          // while splitting across wide tabular / ID column gaps so each field stays distinct.
+          let cur: RawOcrSegment | null = null;
+          for (const w of validWords) {
+            const x0 = Math.max(0, w.bbox.x0 / ow);
+            const y0 = Math.max(0, w.bbox.y0 / oh);
+            const x1 = Math.min(1, w.bbox.x1 / ow);
+            const y1 = Math.min(1, w.bbox.y1 / oh);
+            const wText = w.text.trim();
+
+            if (cur) {
+              const curH = Math.max(0.004, cur.ny1 - cur.ny0);
+              const gap = x0 - cur.nx1;
+              if (gap >= -curH * 0.25 && gap <= curH * 1.15) {
+                cur.str = `${cur.str} ${wText}`;
+                cur.nx1 = Math.max(cur.nx1, x1);
+                cur.ny0 = Math.min(cur.ny0, y0);
+                cur.ny1 = Math.max(cur.ny1, y1);
+                continue;
+              }
+              segments.push(cur);
+            }
+
+            const hPx = Math.max(6, w.bbox.y1 - w.bbox.y0);
+            const baseY = line.baseline?.y0 ?? w.bbox.y1 - hPx * 0.14;
+            const rawRatio = (baseY - w.bbox.y0) / hPx;
+            cur = {
+              str: wText,
+              nx0: x0,
+              ny0: y0,
+              nx1: x1,
+              ny1: y1,
+              fontName: w.font_name || '',
+              baselineRatio: Math.max(0.72, Math.min(0.95, rawRatio)),
+            };
+          }
+          if (cur) segments.push(cur);
+        }
+      }
+    }
+
+    const spans: DetectedTextSpan[] = [];
+    for (let idx = 0; idx < segments.length; idx++) {
+      if (idx > 0 && idx % 40 === 0) {
+        await yieldToUiThread();
+      }
+      const seg = segments[idx];
+      const nw = Math.max(0.006, seg.nx1 - seg.nx0);
+      const nh = Math.max(0.006, seg.ny1 - seg.ny0);
+      const cssX = seg.nx0 * displayViewport.width;
+      const cssY = seg.ny0 * displayViewport.height;
+      const cssW = nw * displayViewport.width;
+      const cssH = nh * displayViewport.height;
+
+      const sampled = displayCtx
+        ? sampleColorsFromCanvas(displayCtx, dpr, cssX, cssY, cssW, cssH)
+        : { bgColor: '#ffffff', textColor: '#111827', inkRatio: 0.25 };
+
+      const { fontFamily, isBold, isItalic } = classifyOcrFont(
+        seg.fontName,
+        sampled.inkRatio
+      );
+      const boxHeightPts = nh * vp1.height;
+      const fontSizePts = Number(Math.max(6, Math.min(72, boxHeightPts * 0.86)).toFixed(1));
+
+      spans.push({
+        id: `p${pageIndex}-ocr-${idx}`,
+        pageIndex,
+        str: seg.str,
+        nx: seg.nx0,
+        ny: seg.ny0,
+        nw,
+        nh,
+        fontSizePts,
+        fontFamily,
+        isBold,
+        isItalic,
+        textColor: sampled.textColor,
+        bgColor: sampled.bgColor,
+        baselineOffsetRatio: seg.baselineRatio,
+        letterSpacingEm: 0,
+        lineHeightRatio: 1.08,
+      });
+    }
+
+    return spans;
+  } finally {
+    releaseCanvasMemory(ocrCanvas);
+  }
+}

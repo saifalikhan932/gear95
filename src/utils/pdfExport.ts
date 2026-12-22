@@ -14,6 +14,9 @@ import type {
   PdfStandardFont,
 } from '../types/pdf';
 import { yieldToUiThread } from './safeImageRuntime';
+import { generateInpaintedPatchPngBytes } from './bgInpainting';
+import { releaseCanvasMemory } from './pdfCanvasCore';
+import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
 import {
   containsNonWinAnsi,
   drawMixedScriptTextLine,
@@ -199,7 +202,17 @@ export async function exportEditedPdf(
   const copiedPages = await outDoc.copyPages(srcDoc, pageIndices);
 
   const totalOutPages = copiedPages.length;
+  const hasInlinePatches = Object.keys(snapshot.textPatches).length > 0;
+  let pdfJsDoc: Awaited<ReturnType<typeof loadPdfJsDocument>> | null = null;
+  if (hasInlinePatches) {
+    try {
+      pdfJsDoc = await loadPdfJsDocument(originalBytes);
+    } catch {
+      pdfJsDoc = null;
+    }
+  }
 
+  try {
   for (let i = 0; i < copiedPages.length; i++) {
     if (i > 0) {
       await yieldToUiThread();
@@ -225,93 +238,141 @@ export async function exportEditedPdf(
       await drawImageObjectOnPage(outDoc, page, box, bgObj);
     }
 
-    // 1. Apply inline text edit patches for this originalPageIndex
+    // 1. Apply inline text edit patches with seamless 300-DPI background texture cloning
     const patches = Object.values(snapshot.textPatches).filter(
       (p) => p.pageIndex === pageState.originalPageIndex
     );
 
-    for (const patch of patches) {
-      const fontSize = Math.max(5, patch.fontSizePts);
-      const isUnicode = !patch.deleted && containsNonWinAnsi(patch.newText);
-      const winFont = pickFont(fontMap, patch.fontFamily, patch.isBold, patch.isItalic);
+    let hiResPageCanvas: HTMLCanvasElement | null = null;
+    if (patches.length > 0 && pdfJsDoc) {
+      try {
+        const pageJs = await pdfJsDoc.getPage(pageState.originalPageIndex + 1);
+        const vp1 = pageJs.getViewport({ scale: 1 });
+        // Render page at 300 DPI (bounded cleanly <= 3400px edge for mobile RAM safety)
+        const dpiScale = Math.max(2.2, Math.min(300 / 72, 3400 / Math.max(1, vp1.width, vp1.height)));
+        hiResPageCanvas = document.createElement('canvas');
+        await renderPdfPageToCanvas(pageJs, hiResPageCanvas, dpiScale, 0, 1);
+      } catch {
+        releaseCanvasMemory(hiResPageCanvas);
+        hiResPageCanvas = null;
+      }
+    }
 
-      let newTextWidthPts = patch.nw * box.width;
-      if (!patch.deleted && patch.newText.trim().length > 0) {
-        if (isUnicode) {
-          newTextWidthPts = measureMixedScriptTextWidth(
-            patch.newText,
-            fontSize,
-            patch.fontFamily,
-            patch.isBold,
-            unicodeFonts
-          );
-        } else {
+    try {
+      for (const patch of patches) {
+        const fontSize = Math.max(5, patch.fontSizePts);
+        const isUnicode = !patch.deleted && containsNonWinAnsi(patch.newText);
+        const winFont = pickFont(fontMap, patch.fontFamily, patch.isBold, patch.isItalic);
+
+        let newTextWidthPts = patch.nw * box.width;
+        if (!patch.deleted && patch.newText.trim().length > 0) {
+          if (isUnicode) {
+            newTextWidthPts = measureMixedScriptTextWidth(
+              patch.newText,
+              fontSize,
+              patch.fontFamily,
+              patch.isBold,
+              unicodeFonts
+            );
+          } else {
+            try {
+              newTextWidthPts = winFont.widthOfTextAtSize(patch.newText, fontSize);
+            } catch {
+              newTextWidthPts = patch.nw * box.width;
+            }
+          }
+        }
+
+        const padX = 0.8;
+        const padY = 0.5;
+        const rectX = Math.max(box.x, box.x + patch.nx * box.width - padX);
+        const coverW = Math.max(patch.nw * box.width + padX * 2, newTextWidthPts + padX * 2);
+        const rectW = Math.min(box.x + box.width - rectX, Math.max(4, coverW));
+        const rectH = Math.max(4, patch.nh * box.height + padY * 2);
+        const rectY = box.y + (1 - (patch.ny + patch.nh)) * box.height - padY;
+
+        let drewTexturePatch = false;
+        if (hiResPageCanvas) {
           try {
-            newTextWidthPts = winFont.widthOfTextAtSize(patch.newText, fontSize);
+            const normX = Math.max(0, (rectX - box.x) / Math.max(1, box.width));
+            const normY = Math.max(0, 1 - (rectY + rectH - box.y) / Math.max(1, box.height));
+            const normW = Math.min(1 - normX, rectW / Math.max(1, box.width));
+            const normH = Math.min(1 - normY, rectH / Math.max(1, box.height));
+            const patchPng = await generateInpaintedPatchPngBytes(
+              hiResPageCanvas,
+              normX,
+              normY,
+              normW,
+              normH
+            );
+            const embeddedPatch = await outDoc.embedPng(patchPng);
+            page.drawImage(embeddedPatch, {
+              x: rectX,
+              y: rectY,
+              width: rectW,
+              height: rectH,
+            });
+            drewTexturePatch = true;
           } catch {
-            newTextWidthPts = patch.nw * box.width;
+            drewTexturePatch = false;
+          }
+        }
+
+        if (!drewTexturePatch) {
+          page.drawRectangle({
+            x: rectX,
+            y: rectY,
+            width: rectW,
+            height: rectH,
+            color: hexToRgb(patch.bgColor || '#ffffff'),
+          });
+        }
+
+        if (!patch.deleted && patch.newText.trim().length > 0) {
+          const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
+          const baselineY =
+            box.y + (1 - (patch.ny + patch.nh * baselineRatio)) * box.height;
+          const inkColor = hexToRgb(patch.textColor || '#111827');
+
+          if (isUnicode && Object.keys(unicodeFonts).length > 0) {
+            drawMixedScriptTextLine({
+              page,
+              text: patch.newText.replace(/\r?\n/g, ' '),
+              x: box.x + patch.nx * box.width,
+              y: baselineY,
+              size: fontSize,
+              family: patch.fontFamily,
+              isBold: patch.isBold,
+              color: inkColor,
+              unicodeFonts,
+            });
+          } else {
+            const safeText = sanitizeWinAnsiText(patch.newText);
+            const charSpacingPts =
+              patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
+                ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
+                : 0;
+
+            if (charSpacingPts !== 0) {
+              page.pushOperators(setCharacterSpacing(charSpacingPts));
+            }
+            page.drawText(safeText, {
+              x: box.x + patch.nx * box.width,
+              y: baselineY,
+              size: fontSize,
+              lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
+              font: winFont,
+              color: inkColor,
+            });
+            if (charSpacingPts !== 0) {
+              page.pushOperators(setCharacterSpacing(0));
+            }
           }
         }
       }
-
-      // Keep vertical padding ultra-tight so table rules stay untouched; cover old glyphs + any extended text
-      const padX = 0.6;
-      const padY = 0.4;
-      const rectX = Math.max(box.x, box.x + patch.nx * box.width - padX);
-      const coverW = Math.max(patch.nw * box.width + padX * 2, newTextWidthPts + padX * 2);
-      const rectW = Math.min(box.x + box.width - rectX, Math.max(4, coverW));
-      const rectH = Math.max(4, patch.nh * box.height + padY * 2);
-      const rectY = box.y + (1 - (patch.ny + patch.nh)) * box.height - padY;
-
-      page.drawRectangle({
-        x: rectX,
-        y: rectY,
-        width: rectW,
-        height: rectH,
-        color: hexToRgb(patch.bgColor || '#ffffff'),
-      });
-
-      if (!patch.deleted && patch.newText.trim().length > 0) {
-        const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
-        const baselineY =
-          box.y + (1 - (patch.ny + patch.nh * baselineRatio)) * box.height;
-        const inkColor = hexToRgb(patch.textColor || '#111827');
-
-        if (isUnicode && Object.keys(unicodeFonts).length > 0) {
-          drawMixedScriptTextLine({
-            page,
-            text: patch.newText.replace(/\r?\n/g, ' '),
-            x: box.x + patch.nx * box.width,
-            y: baselineY,
-            size: fontSize,
-            family: patch.fontFamily,
-            isBold: patch.isBold,
-            color: inkColor,
-            unicodeFonts,
-          });
-        } else {
-          const safeText = sanitizeWinAnsiText(patch.newText);
-          const charSpacingPts =
-            patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
-              ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
-              : 0;
-
-          if (charSpacingPts !== 0) {
-            page.pushOperators(setCharacterSpacing(charSpacingPts));
-          }
-          page.drawText(safeText, {
-            x: box.x + patch.nx * box.width,
-            y: baselineY,
-            size: fontSize,
-            lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
-            font: winFont,
-            color: inkColor,
-          });
-          if (charSpacingPts !== 0) {
-            page.pushOperators(setCharacterSpacing(0));
-          }
-        }
-      }
+    } finally {
+      releaseCanvasMemory(hiResPageCanvas);
+      hiResPageCanvas = null;
     }
 
     // 2. Apply placed objects (text, images, signatures, shapes, drawings, whiteouts, redactions)
@@ -546,4 +607,8 @@ export async function exportEditedPdf(
   }
 
   return await outDoc.save();
+  } finally {
+    await pdfJsDoc?.cleanup?.();
+    await pdfJsDoc?.destroy?.();
+  }
 }

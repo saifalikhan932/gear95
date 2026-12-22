@@ -866,19 +866,32 @@ export async function unlockPdfWithPassword(
     copied.forEach((p) => clean.addPage(p));
     return await clean.save();
   } catch {
-    // Fallback via pdfjs-dist if cipher variant isn't directly supported
+    // Fallback via pdfjs-dist at full 300-DPI quality if cipher variant isn't directly supported
     const pdf = await loadPdfJsDocument(bytes, password);
     const out = await PDFDocument.create();
-    for (let p = 1; p <= pdf.numPages; p++) {
-      const page = await pdf.getPage(p);
-      const vp1 = page.getViewport({ scale: 1 });
-      const canvas = document.createElement('canvas');
-      await renderPdfPageToCanvas(page, canvas, 2);
-      const pngBytes = await fetch(canvas.toDataURL('image/png')).then((r) => r.arrayBuffer());
-      releaseCanvasMemory(canvas);
-      const img = await out.embedPng(pngBytes);
-      const outPage = out.addPage([vp1.width, vp1.height]);
-      outPage.drawImage(img, { x: 0, y: 0, width: vp1.width, height: vp1.height });
+    try {
+      for (let p = 1; p <= pdf.numPages; p++) {
+        await yieldToUiThread();
+        const page = await pdf.getPage(p);
+        const vp1 = page.getViewport({ scale: 1 });
+        // True 300 DPI (300/72 = 4.1667x), safely bounded <= 3400px max edge for mobile stability
+        const dpiScale = Math.max(2, Math.min(300 / 72, 3400 / Math.max(1, vp1.width, vp1.height)));
+        const canvas = document.createElement('canvas');
+        try {
+          await renderPdfPageToCanvas(page, canvas, dpiScale, 0, 1);
+          const pngBlob = await new Promise<Blob>((res, rej) =>
+            canvas.toBlob((b) => (b ? res(b) : rej(new Error('PNG encode failed'))), 'image/png', 1)
+          );
+          const img = await out.embedPng(await pngBlob.arrayBuffer());
+          const outPage = out.addPage([vp1.width, vp1.height]);
+          outPage.drawImage(img, { x: 0, y: 0, width: vp1.width, height: vp1.height });
+        } finally {
+          releaseCanvasMemory(canvas);
+        }
+      }
+    } finally {
+      await pdf.cleanup?.();
+      await pdf.destroy?.();
     }
     return await out.save();
   }

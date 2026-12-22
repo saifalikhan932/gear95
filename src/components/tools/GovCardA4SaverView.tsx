@@ -11,6 +11,8 @@ import {
   type GovCardType,
 } from '../../utils/businessToolsPdf';
 import { DocPreviewCard, ToolPageShell } from './ToolPageShell';
+import { PdfPasswordModal } from '../PdfPasswordModal';
+import { isPdfPasswordError } from '../../utils/pdfWorker';
 
 interface GovCardA4SaverViewProps {
   onBack: () => void;
@@ -35,6 +37,12 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
     Awaited<ReturnType<typeof generateGovCardsA4PrintSheet>> | null
   >(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [lockedFile, setLockedFile] = useState<{
+    file: File;
+    incorrect: boolean;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const handleUpload = async (fileList: FileList | null) => {
@@ -48,23 +56,39 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
       const count = Math.min(slotsLeft, fileList.length);
       for (let i = 0; i < count; i++) {
         const f = fileList[i];
-        const { frontDataUrl, backDataUrl } = await extractGovCardFileAsImages(f);
-        const defaults = getDefaultGovCardCrops(activeType);
-        added.push({
-          id: `gov-${Date.now()}-${i}`,
-          label: f.name.replace(/\.[^.]+$/, ''),
-          cardType: activeType,
-          frontDataUrl,
-          backDataUrl,
-          frontCrop: defaults.frontCrop,
-          backCrop: defaults.backCrop,
-          cleanBackground: true,
-        });
+        try {
+          const { frontDataUrl, backDataUrl } = await extractGovCardFileAsImages(f);
+          const defaults = getDefaultGovCardCrops(activeType);
+          added.push({
+            id: `gov-${Date.now()}-${i}`,
+            label: f.name.replace(/\.[^.]+$/, ''),
+            cardType: activeType,
+            frontDataUrl,
+            backDataUrl,
+            frontCrop: defaults.frontCrop,
+            backCrop: defaults.backCrop,
+            cleanBackground: true,
+          });
+        } catch (fileErr) {
+          const pwdErr = isPdfPasswordError(fileErr);
+          if (pwdErr) {
+            setLockedFile({
+              file: f,
+              incorrect: pwdErr === 'incorrect-password',
+              busy: false,
+              error: null,
+            });
+          } else {
+            throw fileErr;
+          }
+        }
       }
       if (fileList.length > slotsLeft) {
         setErrorMsg('Maximum 5 Front+Back card pairs fit cleanly on one A4 print sheet.');
       }
-      setCards((prev) => [...prev, ...added]);
+      if (added.length > 0) {
+        setCards((prev) => [...prev, ...added]);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to extract card pages.';
       setErrorMsg(msg);
@@ -316,6 +340,56 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
           />
         </div>
       </div>
+
+      {lockedFile && (
+        <PdfPasswordModal
+          fileName={lockedFile.file.name}
+          incorrectPassword={lockedFile.incorrect}
+          busy={lockedFile.busy}
+          errorMessage={lockedFile.error}
+          onCancel={() => setLockedFile(null)}
+          onSubmit={async (pwd) => {
+            setLockedFile((prev) => (prev ? { ...prev, busy: true, incorrect: false, error: null } : null));
+            try {
+              const { frontDataUrl, backDataUrl } = await extractGovCardFileAsImages(
+                lockedFile.file,
+                pwd
+              );
+              const defaults = getDefaultGovCardCrops(activeType);
+              setCards((prev) => [
+                ...prev,
+                {
+                  id: `gov-${Date.now()}`,
+                  label: lockedFile.file.name.replace(/\.[^.]+$/, ''),
+                  cardType: activeType,
+                  frontDataUrl,
+                  backDataUrl,
+                  frontCrop: defaults.frontCrop,
+                  backCrop: defaults.backCrop,
+                  cleanBackground: true,
+                },
+              ]);
+              setLockedFile(null);
+            } catch (err) {
+              const pwdErr = isPdfPasswordError(err);
+              setLockedFile((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      busy: false,
+                      incorrect: Boolean(pwdErr),
+                      error: pwdErr
+                        ? 'Incorrect password. Please check carefully and try again.'
+                        : err instanceof Error
+                          ? err.message
+                          : 'Could not unlock PDF.',
+                    }
+                  : null
+              );
+            }
+          }}
+        />
+      )}
     </ToolPageShell>
   );
 };

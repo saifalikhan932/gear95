@@ -83,14 +83,14 @@ function dominantBackgroundRgb(pixels: Array<[number, number, number]>): [number
  * so anti-aliased glyph halos and nearby table grid lines never contaminate paper/card tints,
  * then extracts dominant ink color from interior pixels.
  */
-function sampleColorsFromCanvas(
+export function sampleColorsFromCanvas(
   ctx: CanvasRenderingContext2D,
   dpr: number,
   cssX: number,
   cssY: number,
   cssW: number,
   cssH: number
-): { bgColor: string; textColor: string } {
+): { bgColor: string; textColor: string; inkRatio: number } {
   const canvasW = ctx.canvas.width;
   const canvasH = ctx.canvas.height;
 
@@ -107,7 +107,7 @@ function sampleColorsFromCanvas(
   const rh = Math.min(canvasH - ry, ph + outerPad * 2);
 
   if (rw <= 0 || rh <= 0) {
-    return { bgColor: '#ffffff', textColor: '#0f172a' };
+    return { bgColor: '#ffffff', textColor: '#0f172a', inkRatio: 0.2 };
   }
 
   const imgData = ctx.getImageData(rx, ry, rw, rh).data;
@@ -154,9 +154,11 @@ function sampleColorsFromCanvas(
   const bestPixels: Array<{ dist: number; rgb: [number, number, number] }> = [];
   const step = Math.max(1, Math.floor((pw * ph) / 1200));
   let counter = 0;
+  let totalSampled = 0;
   for (let row = Math.max(0, innerTop); row < Math.min(rh, innerBottom); row++) {
     for (let col = Math.max(0, innerLeft); col < Math.min(rw, innerRight); col++) {
       if (counter++ % step !== 0) continue;
+      totalSampled++;
       const idx = (row * rw + col) * 4;
       const pxRgb: [number, number, number] = [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
       const dist = colorDistSq(pxRgb, bgRgb);
@@ -182,6 +184,7 @@ function sampleColorsFromCanvas(
   return {
     bgColor: rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]),
     textColor: rgbToHex(textRgb[0], textRgb[1], textRgb[2]),
+    inkRatio: totalSampled > 0 ? bestPixels.length / totalSampled : 0.2,
   };
 }
 
