@@ -108,9 +108,10 @@ function interpolateScanline(
 }
 
 /**
- * Clones the exact surrounding background texture, card tint, gradient, and horizontal/vertical
- * pattern lines around a text bounding box using outlier-filtered 4-band Coons patch inpainting
- * directly on source canvas pixels. Never flattens patterned card backgrounds into white boxes.
+ * Multi-directional neighborhood texture cloning for seamless inline PDF text replacement:
+ * Detects ONLY the old text glyph strokes inside the box (leaving untouched card background pixels,
+ * gradients, horizontal bars, and diagonal guilloche lines transparent/intact), then reconstructs
+ * erased stroke pixels via 8-direction (0°, 90°, +45°, -45°) nearest clean neighbor cloning.
  */
 export function renderInpaintedPatchCanvas(
   srcCanvas: HTMLCanvasElement,
@@ -134,15 +135,14 @@ export function renderInpaintedPatchCanvas(
   const oCtx = out.getContext('2d');
   if (!srcCtx || !oCtx || cw < 4 || ch < 4) {
     if (oCtx) {
-      oCtx.fillStyle = '#FFFFFF';
-      oCtx.fillRect(0, 0, pw, ph);
+      oCtx.clearRect(0, 0, pw, ph);
     }
     return { canvas: out, fallbackColor: '#FFFFFF' };
   }
 
-  // Separate exterior band by a tiny haloGap so anti-aliased dark glyph fringes aren't cloned
-  const haloGap = Math.max(1, Math.min(4, Math.round(ph * 0.07)));
-  const bandDepth = Math.max(3, Math.min(10, Math.round(ph * 0.24)));
+  // Separate exterior band by a small haloGap so glyph edge bleed never seeds exterior background tint
+  const haloGap = Math.max(1, Math.min(3, Math.round(ph * 0.05)));
+  const bandDepth = Math.max(4, Math.min(10, Math.round(ph * 0.25)));
 
   const rx = Math.max(0, px - haloGap - bandDepth);
   const ry = Math.max(0, py - haloGap - bandDepth);
@@ -159,7 +159,7 @@ export function renderInpaintedPatchCanvas(
     return [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
   };
 
-  // Pass 1: Gather exterior pixels to find authentic card/paper surface tint
+  // Pass 1: Gather exterior perimeter samples to establish authentic background surface cluster
   const allBandPixels: Array<[number, number, number]> = [];
   for (let c = 0; c < pw; c += Math.max(1, Math.floor(pw / 48))) {
     const absX = px + c;
@@ -177,21 +177,7 @@ export function renderInpaintedPatchCanvas(
   }
 
   const refRgb = findSurfaceReferenceRgb(allBandPixels);
-  // Allow subtle tinted waves/stripes/gradients while rejecting dark ink characters and sharp table lines
-  const cleanDistSqThreshold = 52 * 52;
-
-  // Estimate natural paper/card micro-grain stdDev from exterior pixels near surface tint
-  let grainVarianceSum = 0;
-  let grainCount = 0;
-  for (const p of allBandPixels) {
-    const dSq = colorDistSq(p, refRgb);
-    if (dSq <= cleanDistSqThreshold) {
-      const lumaDiff = ((p[0] - refRgb[0]) * 0.299 + (p[1] - refRgb[1]) * 0.587 + (p[2] - refRgb[2]) * 0.114);
-      grainVarianceSum += lumaDiff * lumaDiff;
-      grainCount++;
-    }
-  }
-  const naturalGrainAmplitude = Math.min(3.2, Math.sqrt(grainVarianceSum / Math.max(1, grainCount)) * 0.45);
+  const cleanDistSqThreshold = 58 * 58;
 
   const sampleCleanBandPixel = (
     coords: Array<[number, number]>
@@ -214,7 +200,7 @@ export function renderInpaintedPatchCanvas(
     return [sumR / count, sumG / count, sumB / count];
   };
 
-  // Pass 2: Extract outlier-filtered top, bottom, left, right perimeter scanlines
+  // Pass 2: Extract row/column exterior clean lines (preserving gradients & horizontal/vertical waves)
   const topRaw: Array<[number, number, number] | null> = new Array(pw);
   const bottomRaw: Array<[number, number, number] | null> = new Array(pw);
   for (let c = 0; c < pw; c++) {
@@ -248,54 +234,161 @@ export function renderInpaintedPatchCanvas(
   const leftLine = interpolateScanline(leftRaw, refRgb);
   const rightLine = interpolateScanline(rightRaw, refRgb);
 
-  const cTL = topLine[0];
-  const cTR = topLine[pw - 1];
-  const cBL = bottomLine[0];
-  const cBR = bottomLine[pw - 1];
+  // Estimate dominant ink contrast intensity inside the text box
+  const srcInside = new Uint8Array(pw * ph * 3);
+  let maxInnerDist = 0;
+  for (let r = 0; r < ph; r++) {
+    for (let c = 0; c < pw; c++) {
+      const p = getPx(px + c, py + r);
+      const baseOff = (r * pw + c) * 3;
+      srcInside[baseOff] = p[0];
+      srcInside[baseOff + 1] = p[1];
+      srcInside[baseOff + 2] = p[2];
+      const dSq = Math.min(
+        colorDistSq(p, refRgb),
+        colorDistSq(p, topLine[c]),
+        colorDistSq(p, leftLine[r])
+      );
+      if (dSq > maxInnerDist) maxInnerDist = dSq;
+    }
+  }
 
-  // Pass 3: Directional Coons Patch reconstruction (H + V - B) preserving gradients, horizontal card bands & vertical stripes
+  // Adaptive ink threshold: catches dark or colored glyphs without stripping subtle card waves/stripes
+  const inkDistSqThresh = Math.max(28 * 28, Math.min(54 * 54, maxInnerDist * 0.16));
+  const rawInk = new Uint8Array(pw * ph);
+
+  for (let r = 0; r < ph; r++) {
+    const lPx = leftLine[r];
+    const rPx = rightLine[r];
+    for (let c = 0; c < pw; c++) {
+      const off = (r * pw + c) * 3;
+      const p: [number, number, number] = [srcInside[off], srcInside[off + 1], srcInside[off + 2]];
+      const minSurfaceDist = Math.min(
+        colorDistSq(p, refRgb),
+        colorDistSq(p, topLine[c]),
+        colorDistSq(p, bottomLine[c]),
+        colorDistSq(p, lPx),
+        colorDistSq(p, rPx)
+      );
+      if (minSurfaceDist > inkDistSqThresh) {
+        rawInk[r * pw + c] = 1;
+      }
+    }
+  }
+
+  // Dilate ink mask slightly to absorb soft anti-aliased glyph halos without blotting out surrounding waves
+  const dilateR = ph > 36 ? 2 : 1;
+  const inkMask = new Uint8Array(pw * ph);
+  for (let r = 0; r < ph; r++) {
+    for (let c = 0; c < pw; c++) {
+      if (rawInk[r * pw + c]) {
+        inkMask[r * pw + c] = 2; // solid ink core
+        continue;
+      }
+      let nearInk = false;
+      for (let dy = -dilateR; dy <= dilateR && !nearInk; dy++) {
+        const nyIdx = r + dy;
+        if (nyIdx < 0 || nyIdx >= ph) continue;
+        for (let dx = -dilateR; dx <= dilateR; dx++) {
+          const nxIdx = c + dx;
+          if (nxIdx >= 0 && nxIdx < pw && rawInk[nyIdx * pw + nxIdx]) {
+            nearInk = true;
+            break;
+          }
+        }
+      }
+      if (nearInk) {
+        inkMask[r * pw + c] = 1; // fringe halo
+      }
+    }
+  }
+
+  // Pass 3: Multi-directional (0°, 90°, +45°, -45°) clean neighborhood cloning strictly over ink pixels
   const patchImageData = oCtx.createImageData(pw, ph);
   const dest = patchImageData.data;
+  const dirs: ReadonlyArray<[number, number]> = [
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 1],
+    [-1, -1],
+    [1, -1],
+    [-1, 1],
+  ];
+  const maxRayDist = Math.max(12, Math.min(pw, Math.round(ph * 1.15)));
 
   for (let r = 0; r < ph; r++) {
     const v = (r + 0.5) / ph;
-    const oneMinusV = 1 - v;
-    const lPx = leftLine[r];
-    const rPx = rightLine[r];
+    const rowSurf: [number, number, number] = [
+      leftLine[r][0] * 0.5 + rightLine[r][0] * 0.5,
+      leftLine[r][1] * 0.5 + rightLine[r][1] * 0.5,
+      leftLine[r][2] * 0.5 + rightLine[r][2] * 0.5,
+    ];
 
     for (let c = 0; c < pw; c++) {
-      const u = (c + 0.5) / pw;
-      const oneMinusU = 1 - u;
-      const tPx = topLine[c];
-      const bPx = bottomLine[c];
+      const idx4 = (r * pw + c) * 4;
+      const maskState = inkMask[r * pw + c];
 
-      const edgeDist = Math.min(r, ph - 1 - r, c, pw - 1 - c);
-      // Deterministic lightweight paper/card micro-texture so scanned/textured PDFs don't look plastic-flat
-      const hash = Math.sin((r + 1) * 12.9898 + (c + 1) * 78.233) * 43758.5453;
-      const noiseSigned = ((hash - Math.floor(hash)) - 0.5) * 2 * naturalGrainAmplitude;
-
-      const idx = (r * pw + c) * 4;
-      for (let chIdx = 0; chIdx < 3; chIdx++) {
-        const horiz = oneMinusU * lPx[chIdx] + u * rPx[chIdx];
-        const vert = oneMinusV * tPx[chIdx] + v * bPx[chIdx];
-        const bilin =
-          oneMinusU * oneMinusV * cTL[chIdx] +
-          u * oneMinusV * cTR[chIdx] +
-          oneMinusU * v * cBL[chIdx] +
-          u * v * cBR[chIdx];
-
-        const coonsVal = horiz + vert - bilin;
-        // Preserve full directional gradient & stripe texture with subtle grain matching
-        dest[idx + chIdx] = clampByte(coonsVal * 0.96 + refRgb[chIdx] * 0.04 + noiseSigned);
+      if (maskState === 0) {
+        // Untouched clean background pixel (diagonal lines, texture, card gradient) stays 100% transparent!
+        dest[idx4] = 0;
+        dest[idx4 + 1] = 0;
+        dest[idx4 + 2] = 0;
+        dest[idx4 + 3] = 0;
+        continue;
       }
 
-      // Smooth outer 2px feather so edges meld invisibly into any colored/textured card background
-      dest[idx + 3] =
-        edgeDist === 0 && pw > 8 && ph > 8
-          ? 210
-          : edgeDist === 1 && pw > 10 && ph > 10
-            ? 242
-            : 255;
+      let wSumR = 0;
+      let wSumG = 0;
+      let wSumB = 0;
+      let wTotal = 0;
+
+      for (const [dx, dy] of dirs) {
+        for (let step = 1; step <= maxRayDist; step++) {
+          const nc = c + dx * step;
+          const nr = r + dy * step;
+          if (nc < 0 || nc >= pw || nr < 0 || nr >= ph) {
+            const boundPx = getPx(px + nc, py + nr);
+            if (colorDistSq(boundPx, refRgb) <= cleanDistSqThreshold * 1.35) {
+              const weight = 1 / Math.pow(step + 0.6, 1.45);
+              wSumR += boundPx[0] * weight;
+              wSumG += boundPx[1] * weight;
+              wSumB += boundPx[2] * weight;
+              wTotal += weight;
+            }
+            break;
+          }
+          if (inkMask[nr * pw + nc] === 0) {
+            const off3 = (nr * pw + nc) * 3;
+            const weight = 1 / Math.pow(step + 0.4, 1.5);
+            wSumR += srcInside[off3] * weight;
+            wSumG += srcInside[off3 + 1] * weight;
+            wSumB += srcInside[off3 + 2] * weight;
+            wTotal += weight;
+            break;
+          }
+        }
+      }
+
+      if (wTotal > 0) {
+        dest[idx4] = clampByte(wSumR / wTotal);
+        dest[idx4 + 1] = clampByte(wSumG / wTotal);
+        dest[idx4 + 2] = clampByte(wSumB / wTotal);
+      } else {
+        const u = (c + 0.5) / pw;
+        const colSurf: [number, number, number] = [
+          topLine[c][0] * (1 - v) + bottomLine[c][0] * v,
+          topLine[c][1] * (1 - v) + bottomLine[c][1] * v,
+          topLine[c][2] * (1 - v) + bottomLine[c][2] * v,
+        ];
+        dest[idx4] = clampByte(colSurf[0] * 0.6 + rowSurf[0] * 0.4 * (1 - u) + refRgb[0] * 0.4 * u);
+        dest[idx4 + 1] = clampByte(colSurf[1] * 0.6 + rowSurf[1] * 0.4 * (1 - u) + refRgb[1] * 0.4 * u);
+        dest[idx4 + 2] = clampByte(colSurf[2] * 0.6 + rowSurf[2] * 0.4 * (1 - u) + refRgb[2] * 0.4 * u);
+      }
+
+      // Full opacity over core old glyph strokes, smooth feather over 1px outer fringe
+      dest[idx4 + 3] = maskState === 2 ? 255 : 225;
     }
   }
 

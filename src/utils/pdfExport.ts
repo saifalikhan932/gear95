@@ -244,9 +244,12 @@ export async function exportEditedPdf(
       await drawImageObjectOnPage(outDoc, page, box, bgObj);
     }
 
-    // 1. Apply inline text edit patches with seamless 300-DPI background texture cloning
+    // 1. Apply inline text edit patches ONLY to spans the user actually modified/deleted
+    //    (leaves untouched Hindi/English PDF lines like "जन्म तिथि" 100% intact)
     const patches = Object.values(snapshot.textPatches).filter(
-      (p) => p.pageIndex === pageState.originalPageIndex
+      (p) =>
+        p.pageIndex === pageState.originalPageIndex &&
+        (p.deleted || p.newText !== p.originalText)
     );
 
     let hiResPageCanvas: HTMLCanvasElement | null = null;
@@ -270,30 +273,12 @@ export async function exportEditedPdf(
         const isUnicode = !patch.deleted && containsNonWinAnsi(patch.newText);
         const winFont = pickFont(fontMap, patch.fontFamily, patch.isBold, patch.isItalic);
 
-        let newTextWidthPts = patch.nw * box.width;
-        if (!patch.deleted && patch.newText.trim().length > 0) {
-          if (isUnicode) {
-            newTextWidthPts = measureMixedScriptTextWidth(
-              patch.newText,
-              fontSize,
-              patch.fontFamily,
-              patch.isBold,
-              unicodeFonts
-            );
-          } else {
-            try {
-              newTextWidthPts = winFont.widthOfTextAtSize(patch.newText, fontSize);
-            } catch {
-              newTextWidthPts = patch.nw * box.width;
-            }
-          }
-        }
-
         const padX = 0.8;
         const padY = 0.5;
         const rectX = Math.max(box.x, box.x + patch.nx * box.width - padX);
-        const coverW = Math.max(patch.nw * box.width + padX * 2, newTextWidthPts + padX * 2);
-        const rectW = Math.min(box.x + box.width - rectX, Math.max(4, coverW));
+        // Scope erase patch strictly to the original text box so adjacent patterns remain untouched
+        const origEraseW = patch.nw * box.width + padX * 2;
+        const rectW = Math.min(box.x + box.width - rectX, Math.max(4, origEraseW));
         const rectH = Math.max(4, patch.nh * box.height + padY * 2);
         const rectY = box.y + (1 - (patch.ny + patch.nh)) * box.height - padY;
 

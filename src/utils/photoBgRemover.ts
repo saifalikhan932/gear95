@@ -427,10 +427,96 @@ async function runPixelTaskInWorker(payload: {
 }
 
 /**
+ * Retains primary foreground connected component(s) via iterative 4-neighbor BFS
+ * and removes stray disconnected background blobs near shoulders, ears, or borders.
+ */
+function retainMainSubjectComponents(
+  alphaBuf: Uint8Array,
+  w: number,
+  h: number,
+  aiTarget: AiSubjectTarget
+): void {
+  const total = w * h;
+  const visited = new Uint8Array(total);
+  const queue = new Int32Array(total);
+
+  interface CompRecord {
+    pixels: number[];
+    area: number;
+  }
+  const components: CompRecord[] = [];
+  let maxArea = 0;
+
+  for (let i = 0; i < total; i++) {
+    if (visited[i] || alphaBuf[i] < 28) continue;
+    let head = 0;
+    let tail = 0;
+    visited[i] = 1;
+    queue[tail++] = i;
+    const pixels: number[] = [];
+
+    while (head < tail) {
+      const idx = queue[head++];
+      pixels.push(idx);
+      const x = idx % w;
+      const y = (idx - x) / w;
+      if (x > 0) {
+        const l = idx - 1;
+        if (!visited[l] && alphaBuf[l] >= 28) {
+          visited[l] = 1;
+          queue[tail++] = l;
+        }
+      }
+      if (x < w - 1) {
+        const r = idx + 1;
+        if (!visited[r] && alphaBuf[r] >= 28) {
+          visited[r] = 1;
+          queue[tail++] = r;
+        }
+      }
+      if (y > 0) {
+        const u = idx - w;
+        if (!visited[u] && alphaBuf[u] >= 28) {
+          visited[u] = 1;
+          queue[tail++] = u;
+        }
+      }
+      if (y < h - 1) {
+        const d = idx + w;
+        if (!visited[d] && alphaBuf[d] >= 28) {
+          visited[d] = 1;
+          queue[tail++] = d;
+        }
+      }
+    }
+
+    const area = pixels.length;
+    if (area > maxArea) maxArea = area;
+    components.push({ pixels, area });
+  }
+
+  if (components.length <= 1 || maxArea < 120) return;
+
+  // In portrait mode, strip all disconnected stray blobs smaller than 22% of the main person
+  // In object mode, allow secondary product elements >= 10% of the largest object
+  const minKeepRatio = aiTarget === 'portrait' ? 0.22 : 0.1;
+  const minKeepArea = Math.max(240, Math.round(maxArea * minKeepRatio));
+
+  for (const comp of components) {
+    if (comp.area < minKeepArea) {
+      for (let k = 0; k < comp.pixels.length; k++) {
+        alphaBuf[comp.pixels[k]] = 0;
+      }
+    }
+  }
+}
+
+/**
  * Applies bilinear MediaPipe alpha mask onto workCanvas RGBA data, followed by:
  * 1) Low-confidence tensor border artifact stripping (eliminates inner rectangular frames),
  * 2) Morphological mask erosion along transition fringes (removes background halos),
- * 3) Separable 2D Gaussian edge feathering for natural hair, clothing, and object edges.
+ * 3) Largest-connected-component cleanup (removes stray blobs near shoulders/ears),
+ * 4) Separable 2D Gaussian edge feathering for natural hair, clothing, and object edges.
  */
 function applyMediaPipeAlphaMaskToCanvas(
   canvas: HTMLCanvasElement,
@@ -438,7 +524,8 @@ function applyMediaPipeAlphaMaskToCanvas(
   maskW: number,
   maskH: number,
   isCategoryMask: boolean,
-  tolerance: number
+  tolerance: number,
+  aiTarget: AiSubjectTarget
 ): void {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   if (!ctx) return;
@@ -527,6 +614,9 @@ function applyMediaPipeAlphaMaskToCanvas(
       }
     }
   }
+
+  // Pass 2b: Connected-component cleanup strips stray blobs near shoulders, ears, or corners
+  retainMainSubjectComponents(eroded, w, h, aiTarget);
 
   // Pass 3: Separable 2D Gaussian Feathering ([1, 4, 6, 4, 1] / 16, r=2) on contour zone
   const blurH = new Uint8Array(total);
@@ -618,7 +708,8 @@ async function segmentWithMediaPipe(
               m.width,
               m.height,
               false,
-              tolerance
+              tolerance,
+              aiTarget
             );
             applied = true;
           }
@@ -626,7 +717,15 @@ async function segmentWithMediaPipe(
           const m = result.categoryMask;
           if (m?.getAsUint8Array) {
             const arr = m.getAsUint8Array();
-            applyMediaPipeAlphaMaskToCanvas(workCanvas, arr, m.width, m.height, true, tolerance);
+            applyMediaPipeAlphaMaskToCanvas(
+              workCanvas,
+              arr,
+              m.width,
+              m.height,
+              true,
+              tolerance,
+              aiTarget
+            );
             applied = true;
           }
         }

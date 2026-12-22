@@ -662,7 +662,7 @@ export const PhotoBgRemoverView: React.FC<PhotoBgRemoverViewProps> = ({ onBack }
             </div>
 
             {result && (
-              <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <div className="mt-4 grid grid-cols-1 gap-2.5 pb-6 sm:flex sm:flex-wrap sm:items-center sm:pb-0">
                 <button
                   type="button"
                   onClick={() => void handleDownloadImage()}

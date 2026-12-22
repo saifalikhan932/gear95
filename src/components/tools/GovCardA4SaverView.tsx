@@ -55,13 +55,15 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
       const slotsLeft = Math.max(0, 5 - cards.length);
       const count = Math.min(slotsLeft, fileList.length);
       for (let i = 0; i < count; i++) {
-        const f = fileList[i];
+        const f = fileList?.[i];
+        if (!f) continue;
+        const safeName = (f?.name || `card-${i + 1}.pdf`).replace(/\.[^.]+$/, '');
         try {
           const { frontDataUrl, backDataUrl } = await extractGovCardFileAsImages(f);
           const defaults = getDefaultGovCardCrops(activeType);
           added.push({
             id: `gov-${Date.now()}-${i}`,
-            label: f.name.replace(/\.[^.]+$/, ''),
+            label: safeName || 'Card',
             cardType: activeType,
             frontDataUrl,
             backDataUrl,
@@ -164,8 +166,13 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
         multiple
         className="hidden"
         onChange={(e) => {
-          void handleUpload(e.target.files);
-          e.target.value = '';
+          const files = e.target?.files ?? null;
+          if (files?.[0]) {
+            void handleUpload(files);
+          }
+          if (e.target) {
+            e.target.value = '';
+          }
         }}
       />
 
@@ -341,18 +348,20 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
         </div>
       </div>
 
-      {lockedFile && (
+      {lockedFile?.file && (
         <PdfPasswordModal
-          fileName={lockedFile.file.name}
+          fileName={lockedFile.file?.name || 'Protected Card.pdf'}
           incorrectPassword={lockedFile.incorrect}
           busy={lockedFile.busy}
           errorMessage={lockedFile.error}
           onCancel={() => setLockedFile(null)}
           onSubmit={async (pwd) => {
+            if (!lockedFile?.file) return;
+            const targetFile = lockedFile.file;
             setLockedFile((prev) => (prev ? { ...prev, busy: true, incorrect: false, error: null } : null));
             try {
               const { frontDataUrl, backDataUrl } = await extractGovCardFileAsImages(
-                lockedFile.file,
+                targetFile,
                 pwd
               );
               const defaults = getDefaultGovCardCrops(activeType);
@@ -360,7 +369,7 @@ export const GovCardA4SaverView: React.FC<GovCardA4SaverViewProps> = ({ onBack }
                 ...prev,
                 {
                   id: `gov-${Date.now()}`,
-                  label: lockedFile.file.name.replace(/\.[^.]+$/, ''),
+                  label: (targetFile?.name || 'Card').replace(/\.[^.]+$/, ''),
                   cardType: activeType,
                   frontDataUrl,
                   backDataUrl,

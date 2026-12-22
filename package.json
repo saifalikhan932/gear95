@@ -69,8 +69,14 @@
     },
     "files": [
       "dist/**/*",
-      "electron/**/*"
+      "electron/**/*",
+      "!node_modules/**/*",
+      "!**/*.wasm",
+      "!**/*.onnx",
+      "!**/mediapipe*/**"
     ],
+    "asar": true,
+    "npmRebuild": false,
     "win": {
       "target": [
         {
@@ -102,7 +108,10 @@
       ],
       "artifactName": "Gear95.dmg",
       "category": "public.app-category.productivity",
-      "icon": "electron/icon.png"
+      "icon": "electron/icon.png",
+      "identity": null,
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
     },
     "dmg": {
       "artifactName": "Gear95.dmg",

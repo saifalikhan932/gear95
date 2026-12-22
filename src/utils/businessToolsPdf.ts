@@ -606,13 +606,18 @@ export function getDefaultGovCardCrops(cardType: GovCardType): {
 }
 
 export async function extractGovCardFileAsImages(
-  file: File,
+  file?: File | null,
   password?: string
 ): Promise<{
   frontDataUrl: string;
   backDataUrl: string | null;
 }> {
-  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+  if (!file) {
+    throw new Error('No card file selected. Please pick a PDF or image file.');
+  }
+  const safeType = (file?.type || '').toLowerCase();
+  const safeName = (file?.name || '').toLowerCase();
+  const isPdf = safeType === 'application/pdf' || safeName.endsWith('.pdf');
   if (!isPdf) {
     const dataUrl = await new Promise<string>((res, rej) => {
       const fr = new FileReader();

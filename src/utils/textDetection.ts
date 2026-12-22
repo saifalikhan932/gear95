@@ -217,6 +217,10 @@ function classifyFont(
   return { fontFamily, isBold, isItalic };
 }
 
+function containsIndicOrCombining(str: string): boolean {
+  return /[\u0900-\u0D7F\u0300-\u036F\u200C\u200D]/.test(str);
+}
+
 function estimateLetterSpacingEm(
   str: string,
   cssWidth: number,
@@ -224,6 +228,7 @@ function estimateLetterSpacingEm(
   fontFamily: PdfStandardFont,
   isBold = false
 ): number {
+  if (containsIndicOrCombining(str)) return 0;
   const cleanLen = str.trim().length;
   if (cleanLen <= 1 || cssFontHeight <= 0) return 0;
   const baseAdvanceRatio = fontFamily === 'courier' ? 0.6 : fontFamily === 'times' ? 0.48 : 0.52;
@@ -328,8 +333,10 @@ export async function extractEditableTextSpans(
       const isTightContinuation = gap >= minNegKerning && gap <= prev.height * 0.14;
 
       if (sameLine && similarSize && gap >= minNegKerning && (sameStyle ? gap <= maxWordGap : isTightContinuation)) {
+        const indicRun = containsIndicOrCombining(prev.str) || containsIndicOrCombining(run.str);
+        const spaceGapThresh = indicRun ? prev.height * 0.3 : prev.height * 0.16;
         const needsSpace =
-          gap > prev.height * 0.16 && !prev.str.endsWith(' ') && !run.str.startsWith(' ');
+          gap > spaceGapThresh && !prev.str.endsWith(' ') && !run.str.startsWith(' ');
         prev.str = prev.str + (needsSpace ? ' ' : '') + run.str;
         const rightEdge = Math.max(prev.x + prev.width, run.x + run.width);
         prev.width = rightEdge - prev.x;

@@ -9,6 +9,7 @@ on:
 jobs:
   build-ios:
     runs-on: macos-latest
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -20,8 +21,20 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
+      - name: Cache CocoaPods & Xcode SwiftPM / DerivedData
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ios/App/Pods
+            ~/Library/Caches/org.swift.swiftpm
+            ios/build/SourcePackages
+          key: ${{ runner.os }}-ios-deps-${{ hashFiles('package-lock.json', 'ios/App/CapApp-SPM/Package.swift', 'ios/App/Podfile') }}
+          restore-keys: |
+            ${{ runner.os }}-ios-deps-
+
       - name: Install npm dependencies
-        run: npm install
+        run: npm ci --prefer-offline || npm install
 
       - name: Build web app
         run: npm run build
@@ -29,17 +42,51 @@ jobs:
       - name: Sync Capacitor iOS project
         run: npx cap sync ios
 
+      - name: Install CocoaPods dependencies if Podfile present
+        run: |
+          if [ -f "ios/App/Podfile" ]; then
+            cd ios/App
+            pod install --repo-update
+          else
+            echo "Capacitor Swift Package Manager (CapApp-SPM) active — no Podfile required."
+          fi
+
       - name: Build unsigned iOS Simulator bundle via xcodebuild
         run: |
-          xcodebuild \
-            -project ios/App/App.xcodeproj \
-            -scheme App \
-            -configuration Release \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath ios/build \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+          NCPU=$(sysctl -n hw.ncpu || echo 4)
+          if [ -d "ios/App/App.xcworkspace" ] && [ -f "ios/App/Podfile" ]; then
+            xcodebuild \
+              -workspace ios/App/App.xcworkspace \
+              -scheme App \
+              -configuration Release \
+              -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' \
+              ARCHS=arm64 \
+              ONLY_ACTIVE_ARCH=YES \
+              DEBUG_INFORMATION_FORMAT=dwarf \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              -jobs "$NCPU" \
+              -skipPackagePluginValidation \
+              -derivedDataPath ios/build \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          else
+            xcodebuild \
+              -project ios/App/App.xcodeproj \
+              -scheme App \
+              -configuration Release \
+              -sdk iphonesimulator \
+              -destination 'generic/platform=iOS Simulator' \
+              ARCHS=arm64 \
+              ONLY_ACTIVE_ARCH=YES \
+              DEBUG_INFORMATION_FORMAT=dwarf \
+              COMPILER_INDEX_STORE_ENABLE=NO \
+              -jobs "$NCPU" \
+              -skipPackagePluginValidation \
+              -derivedDataPath ios/build \
+              CODE_SIGNING_ALLOWED=NO \
+              build
+          fi
 
       - name: Package Gear95 iOS Simulator App
         run: |

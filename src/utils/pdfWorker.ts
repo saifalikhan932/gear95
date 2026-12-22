@@ -8,6 +8,7 @@ pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 export { pdfjsLib };
 
 const activeCanvasRenderTasks = new WeakMap<HTMLCanvasElement, pdfjsLib.RenderTask>();
+const canvasRenderSeqMap = new WeakMap<HTMLCanvasElement, number>();
 
 export function isPdfPasswordError(err: unknown): 'need-password' | 'incorrect-password' | null {
   if (!err || typeof err !== 'object') return null;
@@ -43,21 +44,29 @@ export async function renderPdfPageToCanvas(
   canvas: HTMLCanvasElement,
   scale: number,
   extraRotation = 0,
-  renderDpr?: number
+  renderDpr?: number,
+  activeTaskRef?: { current: pdfjsLib.RenderTask | null }
 ): Promise<pdfjsLib.PageViewport> {
-  // Cancel and await any in-flight pdf.js render on this exact canvas so overlapping renders
-  // can never leave a flipped/inverted bottom-up PDF matrix on the 2D context.
+  const mySeq = (canvasRenderSeqMap.get(canvas) || 0) + 1;
+  canvasRenderSeqMap.set(canvas, mySeq);
+
+  // Cancel any in-flight pdf.js RenderTask tracked on this ref or canvas
+  if (activeTaskRef?.current) {
+    try {
+      activeTaskRef.current.cancel();
+    } catch {
+      // Expected RenderingCancelledException
+    }
+    activeTaskRef.current = null;
+  }
   const priorTask = activeCanvasRenderTasks.get(canvas);
   if (priorTask) {
     try {
       priorTask.cancel();
-      await priorTask.promise;
     } catch {
       // Expected RenderingCancelledException
     }
-    if (activeCanvasRenderTasks.get(canvas) === priorTask) {
-      activeCanvasRenderTasks.delete(canvas);
-    }
+    activeCanvasRenderTasks.delete(canvas);
   }
 
   const baseRotation = page.rotate || 0;
@@ -73,35 +82,60 @@ export async function renderPdfPageToCanvas(
   const maxAllowedDpr = 2800 / maxDim;
   const effectiveDpr = Math.max(1, Math.min(requestedDpr, maxAllowedDpr));
 
-  canvas.width = Math.max(1, Math.floor(viewport.width * effectiveDpr));
-  canvas.height = Math.max(1, Math.floor(viewport.height * effectiveDpr));
-  canvas.style.width = `${Math.floor(viewport.width)}px`;
-  canvas.style.height = `${Math.floor(viewport.height)}px`;
+  const targetW = Math.max(1, Math.floor(viewport.width * effectiveDpr));
+  const targetH = Math.max(1, Math.floor(viewport.height * effectiveDpr));
 
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) {
+  // Render onto a fresh dedicated offscreen canvas so pdf.js NEVER sees concurrent render() calls
+  // sharing the same visible HTMLCanvasElement instance.
+  const offscreen = document.createElement('canvas');
+  offscreen.width = targetW;
+  offscreen.height = targetH;
+
+  const offCtx = offscreen.getContext('2d', { willReadFrequently: true });
+  if (!offCtx) {
+    offscreen.width = 0;
+    offscreen.height = 0;
     throw new Error('Failed to get 2D canvas context');
   }
 
-  ctx.save();
-  ctx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
-  ctx.fillStyle = '#FFFFFF';
-  ctx.fillRect(0, 0, viewport.width, viewport.height);
+  offCtx.setTransform(effectiveDpr, 0, 0, effectiveDpr, 0, 0);
+  offCtx.fillStyle = '#FFFFFF';
+  offCtx.fillRect(0, 0, viewport.width, viewport.height);
 
   const renderTask = page.render({
-    canvasContext: ctx,
+    canvasContext: offCtx,
     viewport,
-    canvas,
+    canvas: offscreen,
   });
   activeCanvasRenderTasks.set(canvas, renderTask);
+  if (activeTaskRef) {
+    activeTaskRef.current = renderTask;
+  }
 
   try {
     await renderTask.promise;
+
+    if (canvasRenderSeqMap.get(canvas) === mySeq) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+      canvas.style.width = `${Math.floor(viewport.width)}px`;
+      canvas.style.height = `${Math.floor(viewport.height)}px`;
+      const visibleCtx = canvas.getContext('2d', { willReadFrequently: true });
+      if (visibleCtx) {
+        visibleCtx.setTransform(1, 0, 0, 1, 0, 0);
+        visibleCtx.clearRect(0, 0, targetW, targetH);
+        visibleCtx.drawImage(offscreen, 0, 0);
+      }
+    }
   } finally {
     if (activeCanvasRenderTasks.get(canvas) === renderTask) {
       activeCanvasRenderTasks.delete(canvas);
     }
-    ctx.restore();
+    if (activeTaskRef?.current === renderTask) {
+      activeTaskRef.current = null;
+    }
+    offscreen.width = 0;
+    offscreen.height = 0;
   }
 
   return viewport;

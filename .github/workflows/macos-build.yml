@@ -12,6 +12,7 @@ permissions:
 jobs:
   build-macos-dmg:
     runs-on: macos-latest
+    timeout-minutes: 35
 
     steps:
       - name: Checkout repository
@@ -23,14 +24,24 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
+      - name: Cache Electron & electron-builder binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: ${{ runner.os }}-electron-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-electron-
+
       - name: Install npm dependencies
-        run: npm install
+        run: npm ci --prefer-offline || npm install
 
       - name: Build web app
         run: npm run build
 
       - name: Build macOS DMG installer
-        run: npx electron-builder --mac --arm64 --publish never
+        run: npx electron-builder --mac --arm64 --publish never -c.npmRebuild=false
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 

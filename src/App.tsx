@@ -850,10 +850,10 @@ export function App() {
                   <Gear95Mark className="h-10 w-10 shrink-0 rounded-xl shadow-xs" />
                   <div className="min-w-0">
                     <div className="truncate font-display text-xs font-extrabold text-slate-900 dark:text-white">
-                      Gear95 Android App
+                      Gear95 Android App (APK)
                     </div>
                     <div className="line-clamp-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                      Faster offline PDF, Word, Excel &amp; MP Online tools
+                      Faster offline PDF, Word, Excel &amp; BG Remover
                     </div>
                   </div>
                 </div>
@@ -861,6 +861,7 @@ export function App() {
                 <div className="flex shrink-0 items-center gap-1.5">
                   <a
                     {...getDownloadAnchorProps(APP_DOWNLOADS.android)}
+                    aria-label="Download Gear95 Android App (APK)"
                     className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#2563EB] to-indigo-600 px-3 py-2 text-[11px] font-extrabold text-white shadow-xs active:scale-95"
                   >
                     <Download className="h-3.5 w-3.5" />

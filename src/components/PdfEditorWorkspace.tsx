@@ -67,7 +67,10 @@ import { extractOcrEditableTextSpans, type AutoOcrLang } from '../utils/ocrTextD
 import { generateInpaintedPatchDataUrl } from '../utils/bgInpainting';
 import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
-import { ensureBrowserDevanagariFontsLoaded } from '../utils/unicodePdfFonts';
+import {
+  containsDevanagari,
+  ensureBrowserDevanagariFontsLoaded,
+} from '../utils/unicodePdfFonts';
 import type {
   CropRect,
   DetectedImageFrame,
@@ -187,6 +190,7 @@ const PageThumbnail: React.FC<{
   onMoveDown,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const thumbTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -194,13 +198,26 @@ const PageThumbnail: React.FC<{
       try {
         const page = await pdfDoc.getPage(pageState.originalPageIndex + 1);
         if (cancelled || !canvasRef.current) return;
-        await renderPdfPageToCanvas(page, canvasRef.current, 0.24, pageState.rotationDelta);
+        await renderPdfPageToCanvas(
+          page,
+          canvasRef.current,
+          0.24,
+          pageState.rotationDelta,
+          undefined,
+          thumbTaskRef
+        );
       } catch {
         // ignore thumbnail render race
       }
     })();
     return () => {
       cancelled = true;
+      try {
+        thumbTaskRef.current?.cancel();
+      } catch {
+        // ignore cancellation
+      }
+      thumbTaskRef.current = null;
     };
   }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta]);
 
@@ -333,6 +350,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
   const ocrScanningRef = ocrCacheRef;
   const onOcrPageInfoRef = useRef(onOcrPageInfo);
   onOcrPageInfoRef.current = onOcrPageInfo;
@@ -383,7 +401,9 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           page,
           canvasRef.current,
           1,
-          pageState.rotationDelta
+          pageState.rotationDelta,
+          undefined,
+          renderTaskRef
         );
         if (cancelled) return;
         lastViewportRef.current = vp;
@@ -423,7 +443,12 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           }
         }
       } catch (err) {
-        if (cancelled) return;
+        if (
+          cancelled ||
+          (err instanceof Error && /cancel|RenderingCancelledException/i.test(err.name + err.message))
+        ) {
+          return;
+        }
         console.error('Page render error:', err);
         void reportSystemError(
           'PDF Editor',
@@ -435,6 +460,12 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 
     return () => {
       cancelled = true;
+      try {
+        renderTaskRef.current?.cancel();
+      } catch {
+        // ignore cancellation
+      }
+      renderTaskRef.current = null;
     };
   }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, ocrLang, ocrScanningRef]);
 
@@ -799,16 +830,26 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
         {detectedSpans.map((span) => {
           const patch = snapshot.textPatches[span.id];
           const isEditingThis = toolMode === 'edit-text' && activeSpanId === span.id;
-          const isModified = Boolean(patch);
+          const isModified = Boolean(
+            patch &&
+              (patch.deleted ||
+                patch.newText !== span.str ||
+                patch.fontSizePts !== span.fontSizePts ||
+                patch.fontFamily !== span.fontFamily ||
+                patch.isBold !== span.isBold ||
+                patch.isItalic !== span.isItalic ||
+                patch.textColor !== span.textColor)
+          );
           const displayText = patch ? patch.newText : span.str;
-          const bgColor = patch ? patch.bgColor : span.bgColor;
           const textColor = patch ? patch.textColor : span.textColor;
           const fontSizePx = patch ? patch.fontSizePts : span.fontSizePts;
           const fontFamily = patch ? patch.fontFamily : span.fontFamily;
           const isBold = patch ? patch.isBold : span.isBold;
           const isItalic = patch ? patch.isItalic : span.isItalic;
-          const letterSpacingEm = patch?.letterSpacingEm ?? span.letterSpacingEm ?? 0;
-          const lineHeightRatio = patch?.lineHeightRatio ?? span.lineHeightRatio ?? 1.06;
+          const isDevanagariLine = containsDevanagari(displayText);
+          const letterSpacingEm = isDevanagariLine
+            ? 0
+            : (patch?.letterSpacingEm ?? span.letterSpacingEm ?? 0);
 
           const cssFontFamily =
             fontFamily === 'times'
@@ -819,13 +860,13 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 
           const showAsClickable = toolMode === 'edit-text';
 
+          // Leave untouched text 100% untouched (never overlay/split Hindi or English lines)
           if (!isModified && !showAsClickable && !isEditingThis) {
             return null;
           }
 
           const baselineRatio = patch?.baselineOffsetRatio ?? span.baselineOffsetRatio ?? 0.82;
           const spanHeightPx = Math.max(8, span.nh * pageSize.height);
-          // Match HTML text baseline directly to original PDF glyph baseline without vertical flex shifting
           const baselinePadTop = Math.max(
             0,
             Math.round(spanHeightPx * baselineRatio - fontSizePx * 0.82)
@@ -836,15 +877,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             Math.floor(pageSize.width * (1 - span.nx) - 6)
           );
 
-          // Seamless pixel-level texture cloning behind edited text (zero flat white box on Voter ID / Aadhaar!)
+          // Erase strictly the old glyph pixels over the original box (never stretch over longer text)
           let patchTextureBg: string | undefined;
           if ((isModified || isEditingThis) && canvasRef.current && canvasRenderSeq > 0) {
-            const estTextNormW =
-              (Math.max(span.str.length, displayText.length) * fontSizePx * 0.68 + 10) /
-              Math.max(1, pageSize.width);
-            const coverNw = Math.max(span.nw, Math.min(1 - span.nx, estTextNormW));
-            const qNw = Math.ceil(coverNw * 80) / 80;
-            const texKey = `${canvasRenderSeq}:${span.id}:${qNw}`;
+            const texKey = `${canvasRenderSeq}:${span.id}`;
             const cached = patchTextureCacheRef.current.get(texKey);
             if (cached) {
               patchTextureBg = cached;
@@ -853,7 +889,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 canvasRef.current,
                 span.nx,
                 span.ny,
-                qNw,
+                span.nw,
                 span.nh
               );
               patchTextureCacheRef.current.set(texKey, generated);
@@ -879,16 +915,17 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 maxWidth: `${maxEditableWidthPx}px`,
                 minHeight: `${spanHeightPx}px`,
                 paddingTop: `${baselinePadTop}px`,
+                backgroundColor: 'transparent',
                 ...(isModified || isEditingThis
                   ? patchTextureBg
                     ? {
                         backgroundImage: `url(${patchTextureBg})`,
-                        backgroundSize: '100% 100%',
+                        backgroundSize: `${originalWidthPx}px ${spanHeightPx}px`,
+                        backgroundPosition: 'left top',
                         backgroundRepeat: 'no-repeat',
-                        backgroundColor: 'transparent',
                       }
-                    : { backgroundColor: bgColor }
-                  : { backgroundColor: 'transparent' }),
+                    : {}
+                  : {}),
               }}
               className={`absolute leading-none ${
                 showAsClickable ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
@@ -907,7 +944,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     width: 'max-content',
                     maxWidth: `${maxEditableWidthPx}px`,
                   }}
-                  className="inline-grid grid-cols-1 grid-rows-1 items-baseline"
+                  className="inline-grid grid-cols-1 grid-rows-1 items-baseline bg-transparent"
                 >
                   {/* Hidden auto-sizer guarantees zero clipping ("rectang"/"triang") as user types */}
                   <span
@@ -967,7 +1004,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                       backgroundColor: 'transparent',
                       minWidth: `${originalWidthPx}px`,
                     }}
-                    className="col-start-1 row-start-1 w-full border-none px-0.5 outline-none"
+                    className="col-start-1 row-start-1 w-full appearance-none border-none bg-transparent px-0.5 outline-none"
                   />
                 </div>
               ) : isModified && !patch?.deleted ? (
@@ -982,6 +1019,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     color: textColor,
                     whiteSpace: 'pre',
                     display: 'inline-block',
+                    backgroundColor: 'transparent',
                   }}
                 >
                   {displayText}

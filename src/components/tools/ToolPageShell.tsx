@@ -10,7 +10,6 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { isNativeApp } from '../../utils/nativeFile';
 import { hapticTap } from '../../utils/haptics';
 import { TargetKbSelector } from '../TargetKbSelector';
 
@@ -34,11 +33,7 @@ export const ToolPageShell: React.FC<ToolPageShellProps> = ({
   children,
 }) => {
   return (
-    <main
-      className={`mx-auto max-w-6xl px-4 py-6 sm:px-6 lg:px-8 ${
-        isNativeApp() ? 'pb-28' : 'pb-14'
-      }`}
-    >
+    <main className="mx-auto max-w-6xl px-4 py-6 pb-28 sm:px-6 sm:pb-16 lg:px-8">
       <button
         type="button"
         onClick={() => {
