@@ -1,5 +1,4 @@
 import { PDFDocument, PageSizes } from 'pdf-lib';
-import QRCode from 'qrcode';
 import { Share } from '@capacitor/share';
 import { isNativeApp } from './nativeFile';
 
@@ -74,37 +73,6 @@ export function canvasToBlob(
       quality
     );
   });
-}
-
-export async function generateQrDataUrl(
-  text: string,
-  darkColor = '#0F172A',
-  width = 360
-): Promise<string> {
-  const clean = text.trim();
-  if (!clean) return '';
-  return await QRCode.toDataURL(clean, {
-    width,
-    margin: 1,
-    errorCorrectionLevel: 'M',
-    color: {
-      dark: darkColor,
-      light: '#FFFFFF',
-    },
-  });
-}
-
-export function buildUpiUri(upiId: string, payeeName: string, amount?: number, note?: string): string {
-  const pa = encodeURIComponent(upiId.trim());
-  const pn = encodeURIComponent((payeeName.trim() || 'Merchant').slice(0, 50));
-  let url = `upi://pay?pa=${pa}&pn=${pn}&cu=INR`;
-  if (amount && Number.isFinite(amount) && amount > 0) {
-    url += `&am=${amount.toFixed(2)}`;
-  }
-  if (note?.trim()) {
-    url += `&tn=${encodeURIComponent(note.trim().slice(0, 60))}`;
-  }
-  return url;
 }
 
 export function drawWrappedText(

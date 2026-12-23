@@ -30,6 +30,7 @@ import {
   type DocUnicodeFontSet,
   type UnicodeFontKey,
 } from './unicodePdfFonts';
+import { computeSurgicalTextDiff } from '../utils/surgicalDiff';
 
 function hexToRgb(hex: string) {
   const clean = hex.replace('#', '').trim();
@@ -270,20 +271,51 @@ export async function exportEditedPdf(
     try {
       for (const patch of patches) {
         const fontSize = Math.max(5, patch.fontSizePts);
-        const isUnicode = !patch.deleted && containsNonWinAnsi(patch.newText);
         const winFont = pickFont(fontMap, patch.fontFamily, patch.isBold, patch.isItalic);
 
-        const padX = 0.8;
+        const surgical = patch.deleted
+          ? {
+              prefixLen: 0,
+              untouchedPrefix: '',
+              oldTailText: patch.originalText,
+              newTailText: '',
+              splitRatio: 0,
+            }
+          : computeSurgicalTextDiff({
+              originalText: patch.originalText,
+              newText: patch.newText,
+              fontSizePts: fontSize,
+              fontFamily: patch.fontFamily,
+              isBold: patch.isBold,
+              isItalic: patch.isItalic,
+              srcCanvas: hiResPageCanvas,
+              nx: patch.nx,
+              ny: patch.ny,
+              nw: patch.nw,
+              nh: patch.nh,
+            });
+
+        const hasUntouchedPrefix = surgical.prefixLen > 0 && !patch.deleted;
+        const effectiveNx = hasUntouchedPrefix
+          ? patch.nx + patch.nw * surgical.splitRatio
+          : patch.nx;
+        const effectiveNw = hasUntouchedPrefix
+          ? Math.max(0.002, patch.nw * (1 - surgical.splitRatio))
+          : patch.nw;
+        const textToRender = hasUntouchedPrefix ? surgical.newTailText : patch.newText;
+        const isUnicode = !patch.deleted && containsNonWinAnsi(textToRender);
+
+        const padX = hasUntouchedPrefix ? 0.3 : 0.8;
         const padY = 0.5;
-        const rectX = Math.max(box.x, box.x + patch.nx * box.width - padX);
-        // Scope erase patch strictly to the original text box so adjacent patterns remain untouched
-        const origEraseW = patch.nw * box.width + padX * 2;
-        const rectW = Math.min(box.x + box.width - rectX, Math.max(4, origEraseW));
+        const rectX = Math.max(box.x, box.x + effectiveNx * box.width - padX);
+        // Scope erase patch strictly to the changed substring region so untouched Hindi/English text stays intact
+        const origEraseW = effectiveNw * box.width + padX * 2;
+        const rectW = Math.min(box.x + box.width - rectX, Math.max(3, origEraseW));
         const rectH = Math.max(4, patch.nh * box.height + padY * 2);
         const rectY = box.y + (1 - (patch.ny + patch.nh)) * box.height - padY;
 
         let drewTexturePatch = false;
-        if (hiResPageCanvas) {
+        if (hiResPageCanvas && (!hasUntouchedPrefix || surgical.oldTailText.trim().length > 0)) {
           try {
             const normX = Math.max(0, (rectX - box.x) / Math.max(1, box.width));
             const normY = Math.max(0, 1 - (rectY + rectH - box.y) / Math.max(1, box.height));
@@ -309,7 +341,7 @@ export async function exportEditedPdf(
           }
         }
 
-        if (!drewTexturePatch) {
+        if (!drewTexturePatch && (!hasUntouchedPrefix || surgical.oldTailText.trim().length > 0)) {
           page.drawRectangle({
             x: rectX,
             y: rectY,
@@ -319,13 +351,14 @@ export async function exportEditedPdf(
           });
         }
 
-        if (!patch.deleted && patch.newText.trim().length > 0) {
+        if (!patch.deleted && textToRender.trim().length > 0) {
           const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
           const baselineY =
             box.y + (1 - (patch.ny + patch.nh * baselineRatio)) * box.height;
           const colorHex = patch.textColor || '#111827';
           const inkColor = hexToRgb(colorHex);
-          const cleanLineText = patch.newText.replace(/\r?\n/g, ' ');
+          const cleanLineText = textToRender.replace(/\r?\n/g, ' ');
+          const drawStartX = box.x + effectiveNx * box.width;
 
           let drewShapedDevanagari = false;
           if (containsDevanagari(cleanLineText)) {
@@ -342,7 +375,7 @@ export async function exportEditedPdf(
               if (sprite) {
                 const embeddedSprite = await outDoc.embedPng(sprite.pngBytes);
                 page.drawImage(embeddedSprite, {
-                  x: box.x + patch.nx * box.width - sprite.leftOffsetPts,
+                  x: drawStartX - sprite.leftOffsetPts,
                   y: baselineY - sprite.descentPts,
                   width: sprite.widthPts,
                   height: sprite.heightPts,
@@ -359,7 +392,7 @@ export async function exportEditedPdf(
               drawMixedScriptTextLine({
                 page,
                 text: cleanLineText,
-                x: box.x + patch.nx * box.width,
+                x: drawStartX,
                 y: baselineY,
                 size: fontSize,
                 family: patch.fontFamily,
@@ -368,7 +401,7 @@ export async function exportEditedPdf(
                 unicodeFonts,
               });
             } else {
-              const safeText = sanitizeWinAnsiText(patch.newText);
+              const safeText = sanitizeWinAnsiText(textToRender);
               const charSpacingPts =
                 patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
                   ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
@@ -378,7 +411,7 @@ export async function exportEditedPdf(
                 page.pushOperators(setCharacterSpacing(charSpacingPts));
               }
               page.drawText(safeText, {
-                x: box.x + patch.nx * box.width,
+                x: drawStartX,
                 y: baselineY,
                 size: fontSize,
                 lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),

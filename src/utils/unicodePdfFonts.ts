@@ -1,4 +1,3 @@
-import 'regenerator-runtime/runtime';
 import fontkit from '@pdf-lib/fontkit';
 import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
 import type { PdfStandardFont } from '../types/pdf';

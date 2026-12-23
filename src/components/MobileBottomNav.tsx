@@ -1,7 +1,7 @@
 import React from 'react';
-import { Clock, FolderOpen, LayoutGrid, Settings } from 'lucide-react';
+import { Clock, FolderOpen, Settings } from 'lucide-react';
 
-export type MobileTab = 'files' | 'recents' | 'tools' | 'settings';
+export type MobileTab = 'files' | 'recents' | 'settings';
 
 interface MobileBottomNavProps {
   activeTab: MobileTab;
@@ -13,9 +13,8 @@ const TABS: Array<{
   label: string;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'files', label: 'Files', icon: FolderOpen },
+  { id: 'files', label: 'Edit PDF', icon: FolderOpen },
   { id: 'recents', label: 'Recents', icon: Clock },
-  { id: 'tools', label: 'Tools', icon: LayoutGrid },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -29,7 +28,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({
       className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/90 bg-white dark:border-slate-800 dark:bg-[#0F172A]"
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
     >
-      <div className="mx-auto grid h-16 max-w-lg grid-cols-4 items-center px-2">
+      <div className="mx-auto grid h-16 max-w-lg grid-cols-3 items-center px-2">
         {TABS.map((tab) => {
           const isActive = activeTab === tab.id;
           return (

@@ -1,19 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Share } from '@capacitor/share';
 import {
   ArrowLeft,
-  Camera,
   Check,
   ChevronRight,
   Clock,
   Crown,
   FileEdit,
-  FileSpreadsheet,
   FileText,
+  FileUp,
   FolderOpen,
   Gift,
   Globe,
-  Image as ImageIcon,
   Info,
   LogOut,
   Mail,
@@ -21,8 +18,6 @@ import {
   Moon,
   MoreHorizontal,
   Pencil,
-  Plus,
-  Presentation,
   RotateCcw,
   Search,
   Share2,
@@ -36,10 +31,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { ADMIN_OWNER_EMAIL } from '../lib/firebase';
-import { TOOLS } from '../data/tools';
-import type { ToolDefinition, ToolId } from '../types/pdf';
 import { hapticTap } from '../utils/haptics';
-import { imagesToPdf } from '../utils/pdfTools';
 import { formatFileSize } from '../utils/pdfWorker';
 import {
   deleteRecentFile,
@@ -58,7 +50,6 @@ import {
 import { Gear95Mark } from './BrandLogo';
 import { MobileAboutView } from './MobileAboutView';
 import type { MobileTab } from './MobileBottomNav';
-import { ToolIcon } from './ToolIcon';
 
 interface NativeMobileAppViewProps {
   activeTab: MobileTab;
@@ -67,70 +58,11 @@ interface NativeMobileAppViewProps {
   onOpenPdfFile: (file: File) => void;
   onOpenPdfBytesInEditor: (bytes: Uint8Array, fileName: string) => void;
   onTrySamplePdf: () => void;
-  onSelectTool: (toolId: ToolId) => void;
   onReplayOnboarding: () => void;
   onOpenAdmin?: () => void;
 }
 
 const LANGUAGE_KEY = 'gear95-language-pref';
-
-const CONVERT_FROM_PDF_IDS: ToolId[] = [
-  'pdf-to-word',
-  'pdf-to-jpg',
-  'pdf-to-png',
-  'pdf-to-excel',
-  'pdf-to-text',
-  'ocr-pdf',
-];
-
-const CONVERT_TO_PDF_IDS: ToolId[] = [
-  'scan-pdf',
-  'word-to-pdf',
-  'jpg-to-pdf',
-  'png-to-pdf',
-  'html-to-pdf',
-  'bulk-photo-grid-a4',
-];
-
-const STUDENT_EXAM_IDS: ToolId[] = [
-  'attendance-predictor',
-  'cgpa-timetable',
-  'passport-photo-sheet',
-  'exam-dop-photo',
-  'exam-resizer',
-  'pocket-cheat-practical',
-  'question-paper-cert',
-  'handwriting-to-text',
-  'booklet-index-maker',
-];
-
-const DUKAAN_CSC_IDS: ToolId[] = [
-  'profit-quotation',
-  'excel-data-charts',
-  'qr-barcode-studio',
-  'shop-invoice-bill',
-  'visiting-card-qr',
-  'mpesb-vyapam-template',
-  'edistrict-bundle-formatter',
-  'samagra-ration-card',
-  'masked-aadhaar-pan',
-  'bank-kyc-dbt-form',
-  'gov-card-a4-print',
-  'emi-byaj-salary',
-  'fee-receipt-student-id',
-  'thermal-duplex-helper',
-  'ecommerce-label-cropper',
-  'cheque-dd-aligner',
-];
-
-const PHOTO_STUDIO_IDS: ToolId[] = [
-  'photo-bg-remover',
-  'privacy-blur-exif',
-  'collage-invite-thumb',
-  'clean-scan',
-  'document-restorer',
-  'text-diff-checker',
-];
 
 export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
   activeTab,
@@ -139,7 +71,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
   onOpenPdfFile,
   onOpenPdfBytesInEditor,
   onTrySamplePdf,
-  onSelectTool,
   onReplayOnboarding,
   onOpenAdmin,
 }) => {
@@ -154,9 +85,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
   } = useAuth();
 
   const filePickerRef = useRef<HTMLInputElement | null>(null);
-  const photoPickerRef = useRef<HTMLInputElement | null>(null);
-
-  // Shared file list state synced from persistent device recents store
   const [allFiles, setAllFiles] = useState<RecentFileEntry[]>(() => getRecentFiles());
   const [fileSearch, setFileSearch] = useState('');
   const [showTrashView, setShowTrashView] = useState(false);
@@ -164,14 +92,8 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
   const [activeActionEntry, setActiveActionEntry] = useState<RecentFileEntry | null>(null);
   const [renamingEntry, setRenamingEntry] = useState<RecentFileEntry | null>(null);
   const [renameText, setRenameText] = useState('');
-  const [showPlusSheet, setShowPlusSheet] = useState(false);
-  const [pickedPhotos, setPickedPhotos] = useState<File[] | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
 
-  // Tools filter state
-  const [toolsSearch, setToolsSearch] = useState('');
-
-  // Settings subviews
   const [language, setLanguage] = useState<string>(() => {
     try {
       return localStorage.getItem(LANGUAGE_KEY) || 'English';
@@ -203,121 +125,34 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [versionTaps]);
 
-  const activeFiles = useMemo(() => allFiles.filter((f) => !f.isTrashed), [allFiles]);
-  const trashedFiles = useMemo(() => allFiles.filter((f) => f.isTrashed), [allFiles]);
-  const favoriteFiles = useMemo(
-    () => activeFiles.filter((f) => f.isFavorite),
-    [activeFiles]
+  const pdfFiles = useMemo(
+    () => allFiles.filter((f) => !f.isTrashed && f.fileName.toLowerCase().endsWith('.pdf')),
+    [allFiles]
   );
+  const trashedFiles = useMemo(() => allFiles.filter((f) => f.isTrashed), [allFiles]);
+  const favoriteFiles = useMemo(() => pdfFiles.filter((f) => f.isFavorite), [pdfFiles]);
 
   const filteredSavedFiles = useMemo(() => {
     const q = fileSearch.trim().toLowerCase();
-    if (!q) return activeFiles;
-    return activeFiles.filter((f) => f.fileName.toLowerCase().includes(q));
-  }, [activeFiles, fileSearch]);
+    if (!q) return pdfFiles;
+    return pdfFiles.filter((f) => f.fileName.toLowerCase().includes(q));
+  }, [pdfFiles, fileSearch]);
 
   const recentsList = useMemo(
-    () => (recentsSubTab === 'favorites' ? favoriteFiles : activeFiles),
-    [activeFiles, favoriteFiles, recentsSubTab]
+    () => (recentsSubTab === 'favorites' ? favoriteFiles : pdfFiles),
+    [recentsSubTab, favoriteFiles, pdfFiles]
   );
 
-  const toolSections = useMemo(() => {
-    const q = toolsSearch.trim().toLowerCase();
-    const assignedIds = new Set<ToolId>([
-      ...CONVERT_FROM_PDF_IDS,
-      ...CONVERT_TO_PDF_IDS,
-      ...STUDENT_EXAM_IDS,
-      ...DUKAAN_CSC_IDS,
-      ...PHOTO_STUDIO_IDS,
-    ]);
-    const pickList = (ids: ToolId[]): ToolDefinition[] =>
-      ids
-        .map((id) => TOOLS.find((t) => t.id === id))
-        .filter((t): t is ToolDefinition => Boolean(t));
-
-    const otherTools = TOOLS.filter((t) => !assignedIds.has(t.id));
-
-    const rawSections: Array<{ title: string; items: ToolDefinition[] }> = [
-      { title: 'Convert from PDF', items: pickList(CONVERT_FROM_PDF_IDS) },
-      { title: 'Convert to PDF', items: pickList(CONVERT_TO_PDF_IDS) },
-      { title: 'Student & Exam', items: pickList(STUDENT_EXAM_IDS) },
-      { title: 'Dukaan & CSC', items: pickList(DUKAAN_CSC_IDS) },
-      { title: 'Photo Studio', items: pickList(PHOTO_STUDIO_IDS) },
-      { title: 'Others', items: otherTools },
-    ];
-
-    if (!q) return rawSections;
-    return rawSections
-      .map((sec) => ({
-        ...sec,
-        items: sec.items.filter(
-          (t) =>
-            t.name.toLowerCase().includes(q) ||
-            t.shortDesc.toLowerCase().includes(q)
-        ),
-      }))
-      .filter((sec) => sec.items.length > 0);
-  }, [toolsSearch]);
-
-  const handleFileInputPicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const lower = file.name.toLowerCase();
-    if (lower.endsWith('.docx')) {
-      onSelectTool('word-docx-editor');
-      return;
-    }
-    if (lower.endsWith('.xlsx') || lower.endsWith('.csv')) {
-      onSelectTool('excel-xlsx-editor');
-      return;
-    }
-    if (lower.endsWith('.pptx')) {
-      onSelectTool('pptx-slide-editor');
-      return;
-    }
-    onOpenPdfFile(file);
-  };
-
-  const handlePhotoInputPicked = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const list = e.target.files;
-    const arr = list ? Array.from(list) : [];
-    e.target.value = '';
-    if (arr.length === 0) return;
-    setPickedPhotos(arr);
-  };
-
-  const handleConvertPickedPhotosToPdf = async () => {
-    if (!pickedPhotos || pickedPhotos.length === 0) return;
-    if (!requireAuthForAction()) return;
-    const files = pickedPhotos;
-    setPickedPhotos(null);
-    setFileError(null);
-    try {
-      const pdfBytes = await imagesToPdf(files, 'fit');
-      const baseName = files[0].name.replace(/\.[^.]+$/, '') || 'Photos';
-      onOpenPdfBytesInEditor(pdfBytes, `${baseName}.pdf`);
-    } catch (err) {
-      setFileError(err instanceof Error ? err.message : 'Unable to convert selected photos to PDF.');
-    }
-  };
-
   const handleOpenEntry = async (entry: RecentFileEntry) => {
-    hapticTap('light');
-    setActiveActionEntry(null);
+    hapticTap('medium');
     setFileError(null);
-    const isPdf = entry.fileName.toLowerCase().endsWith('.pdf');
+    setActiveActionEntry(null);
+    if (!requireAuthForAction()) return;
     try {
-      if (isPdf) {
-        const bytes = await readRecentFileBytes(entry);
-        onOpenPdfBytesInEditor(bytes, entry.fileName);
-      } else {
-        await shareRecentFile(entry);
-      }
+      const bytes = await readRecentFileBytes(entry);
+      onOpenPdfBytesInEditor(bytes, entry.fileName);
     } catch (err) {
-      setFileError(
-        err instanceof Error ? err.message : 'Unable to open file from device storage.'
-      );
+      setFileError(err instanceof Error ? err.message : 'Unable to open PDF from storage.');
     }
   };
 
@@ -327,15 +162,14 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
     try {
       await shareRecentFile(entry);
     } catch {
-      // ignore cancelled share sheet
+      setFileError('Could not open Share sheet for this file.');
     }
   };
 
   const handleConfirmRename = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!renamingEntry || !renameText.trim()) return;
-    hapticTap('medium');
-    await renameRecentFile(renamingEntry, renameText.trim());
+    await renameRecentFile(renamingEntry, renameText);
     setRenamingEntry(null);
   };
 
@@ -350,167 +184,219 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
     }
   };
 
-  const headerTitle =
+  const tabTitle =
     activeTab === 'files'
       ? showTrashView
         ? 'Trash'
-        : 'Files'
+        : 'Gear95 PDF Editor'
       : activeTab === 'recents'
-        ? 'Recents'
-        : activeTab === 'tools'
-          ? 'Tools'
-          : showAboutSubView
-            ? 'About'
-            : 'Settings';
+        ? 'Recent PDFs'
+        : showAboutSubView
+          ? 'About Gear95'
+          : 'Settings';
 
   return (
-    <div className="min-h-screen bg-[#F8F9FA] text-slate-900 dark:bg-[#0B1120] dark:text-slate-100">
-      {/* Hidden native document / photo pickers */}
+    <div className="min-h-screen bg-[#F8F9FA] text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
       <input
         ref={filePickerRef}
         type="file"
-        accept=".pdf,application/pdf,.docx,.xlsx,.csv,.pptx"
-        onChange={handleFileInputPicked}
+        accept=".pdf,application/pdf"
         className="hidden"
-      />
-      <input
-        ref={photoPickerRef}
-        type="file"
-        accept="image/*"
-        multiple
-        onChange={handlePhotoInputPicked}
-        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) onOpenPdfFile(f);
+          e.target.value = '';
+        }}
       />
 
-      {/* Minimal, Lightweight Top App Bar (Zero Clutter) */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200/80 bg-white px-4 dark:border-slate-800 dark:bg-[#0F172A]">
-        <div className="flex items-center gap-2.5">
-          {(showTrashView && activeTab === 'files') || (showAboutSubView && activeTab === 'settings') ? (
-            <button
-              type="button"
-              onClick={() => {
-                hapticTap('light');
-                setShowTrashView(false);
-                setShowAboutSubView(false);
-              }}
-              aria-label="Back"
-              className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-          ) : (
-            <Gear95Mark className="h-8 w-8 rounded-lg" />
-          )}
-          <span className="font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
-            {headerTitle}
-          </span>
-        </div>
+      {/* Minimal Top Bar */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white px-4 dark:border-slate-800 dark:bg-[#0F172A]">
+        <div className="mx-auto flex h-14 max-w-2xl items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {showTrashView || (activeTab === 'settings' && showAboutSubView) ? (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('light');
+                  if (showTrashView) setShowTrashView(false);
+                  if (showAboutSubView) setShowAboutSubView(false);
+                }}
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            ) : (
+              <Gear95Mark className="h-7 w-7 shrink-0 rounded-lg" />
+            )}
+            <h1 className="truncate font-display text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+              {tabTitle}
+            </h1>
+          </div>
 
-        <div className="flex items-center gap-2">
-          {user ? (
-            <button
-              type="button"
-              onClick={() => {
-                hapticTap('light');
-                if (!isProActive) setShowUpgradeModal(true);
-              }}
-              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold ${
-                isProActive
-                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
-                  : 'bg-blue-50 text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-300'
-              }`}
-            >
-              <Crown className="h-3.5 w-3.5 text-amber-500" />
-              <span>{isProActive ? 'Pro Active' : `Pro • ${user.freeUsesRemaining} Left`}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => {
-                hapticTap('light');
-                openAuthModal(false);
-              }}
-              className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-3 py-1 text-[11px] font-bold text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-300"
-            >
-              <UserCircle2 className="h-3.5 w-3.5" />
-              <span>Sign In</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {user ? (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('light');
+                  setShowUpgradeModal(true);
+                }}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold ${
+                  isProActive
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                }`}
+              >
+                <Crown className="h-3 w-3 text-amber-500" />
+                <span>{isProActive ? 'Pro' : `${user.freeUsesRemaining} Free`}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('light');
+                  openAuthModal(false);
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-[#2563EB] px-3 py-1 text-[11px] font-bold text-white"
+              >
+                <UserCircle2 className="h-3.5 w-3.5" />
+                <span>Sign In</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* TAB 1: FILES TAB */}
+      {/* TAB 1: EDIT PDF / FILES */}
       {activeTab === 'files' && (
-        <main className="mx-auto max-w-2xl px-4 pb-24 pt-3.5">
+        <main className="mx-auto max-w-2xl px-4 pb-28 pt-3.5">
+          {!showTrashView && (
+            <div className="mb-4 rounded-3xl border border-blue-200/80 bg-white p-5 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-[#2563EB] to-indigo-600 text-white shadow-md shadow-blue-600/20">
+                <FileUp className="h-7 w-7" />
+              </div>
+              <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                Open &amp; Edit Any PDF Offline
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Edit text inline with seamless background matching, add signatures &amp; unlock password PDFs.
+              </p>
+
+              <div className="mt-4 flex flex-col gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap('medium');
+                    if (!requireAuthForAction()) return;
+                    filePickerRef.current?.click();
+                  }}
+                  className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] px-4 py-3 text-sm font-extrabold text-white shadow-sm active:scale-[0.99]"
+                >
+                  <FolderOpen className="h-4 w-4" />
+                  <span>Select PDF File to Edit</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    hapticTap('light');
+                    onTrySamplePdf();
+                  }}
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-bold text-[#2563EB] dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
+                >
+                  <Wand2 className="h-3.5 w-3.5" />
+                  <span>Try Sample PDF</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!showTrashView && (
+            <div className="mb-3 flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={fileSearch}
+                  onChange={(e) => setFileSearch(e.target.value)}
+                  placeholder="Search saved PDFs..."
+                  className="w-full rounded-xl border border-slate-200/90 bg-white py-2 pl-9 pr-3 text-xs font-medium text-slate-900 outline-none focus:border-[#2563EB] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  hapticTap('light');
+                  setShowTrashView(true);
+                }}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300"
+              >
+                <Trash2 className="h-3.5 w-3.5 text-rose-500" />
+                <span>Trash ({trashedFiles.length})</span>
+              </button>
+            </div>
+          )}
+
+          {fileError && (
+            <div className="mb-3 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700">
+              {fileError}
+            </div>
+          )}
+
           {showTrashView ? (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  {trashedFiles.length} {trashedFiles.length === 1 ? 'item' : 'items'} in Trash
-                </p>
-                {trashedFiles.length > 0 && (
+            <div>
+              {trashedFiles.length > 0 && (
+                <div className="mb-3 flex justify-end">
                   <button
                     type="button"
                     onClick={() => {
                       hapticTap('medium');
-                      void emptyTrashedRecentFiles();
+                      emptyTrashedRecentFiles();
                     }}
-                    className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-600 dark:bg-rose-950/60 dark:text-rose-400"
+                    className="rounded-xl bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-600"
                   >
                     Empty Trash
                   </button>
-                )}
-              </div>
+                </div>
+              )}
 
               {trashedFiles.length === 0 ? (
                 <div className="rounded-2xl border border-slate-200/80 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
-                  <Trash2 className="mx-auto h-8 w-8 text-slate-300 dark:text-slate-600" />
-                  <p className="mt-2 text-sm font-bold text-slate-700 dark:text-slate-200">
+                  <Trash2 className="mx-auto h-8 w-8 text-slate-300" />
+                  <p className="mt-2 text-sm font-bold text-slate-700 dark:text-slate-300">
                     Trash is empty
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-2.5">
                   {trashedFiles.map((item) => (
                     <div
                       key={item.id}
-                      className="rounded-2xl border border-slate-200/80 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900"
                     >
-                      <div className="flex items-center gap-2">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-500 dark:bg-slate-800">
-                          <FileText className="h-4 w-4" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-bold text-slate-900 dark:text-white">
-                            {item.fileName}
-                          </p>
-                          <p className="text-[10px] text-slate-500">
-                            {formatDateTime(item.trashedAt || item.updatedAt)}
-                          </p>
-                        </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold text-slate-900 dark:text-white">
+                          {item.fileName}
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          {formatFileSize(item.sizeBytes)} • {formatDateTime(item.updatedAt)}
+                        </p>
                       </div>
-                      <div className="mt-3 flex gap-1.5">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => {
-                            hapticTap('light');
-                            restoreRecentFileFromTrash(item.id);
-                          }}
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-blue-50 py-1.5 text-[11px] font-bold text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-400"
+                          onClick={() => restoreRecentFileFromTrash(item.id)}
+                          className="rounded-lg bg-blue-50 p-2 text-[#2563EB]"
+                          title="Restore"
                         >
-                          <RotateCcw className="h-3 w-3" />
-                          <span>Restore</span>
+                          <RotateCcw className="h-4 w-4" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            hapticTap('medium');
-                            void deleteRecentFile(item);
-                          }}
-                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-rose-50 py-1.5 text-[11px] font-bold text-rose-600 dark:bg-rose-950/60 dark:text-rose-400"
+                          onClick={() => void deleteRecentFile(item)}
+                          className="rounded-lg bg-rose-50 p-2 text-rose-600"
+                          title="Delete permanently"
                         >
-                          <Trash2 className="h-3 w-3" />
-                          <span>Delete</span>
+                          <Trash2 className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
@@ -519,121 +405,26 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
               )}
             </div>
           ) : (
-            <div className="space-y-4">
-              {/* Top Search Bar */}
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                <input
-                  type="text"
-                  value={fileSearch}
-                  onChange={(e) => setFileSearch(e.target.value)}
-                  placeholder="Search files & folders..."
-                  className="w-full rounded-2xl border border-slate-200/80 bg-white py-2.5 pl-10 pr-9 text-xs font-semibold text-slate-900 outline-none focus:border-[#2563EB] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
-                />
-                {fileSearch && (
-                  <button
-                    type="button"
-                    aria-label="Clear search"
-                    onClick={() => setFileSearch('')}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
+            <div>
+              <div className="mb-2.5 flex items-center justify-between">
+                <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Saved PDFs ({filteredSavedFiles.length})
+                </h2>
               </div>
 
-              {fileError && (
-                <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 dark:border-rose-900 dark:bg-rose-950/50 dark:text-rose-300">
-                  {fileError}
+              {filteredSavedFiles.length === 0 ? (
+                <div className="rounded-2xl border border-slate-200/80 bg-white p-7 text-center dark:border-slate-800 dark:bg-slate-900">
+                  <FileText className="mx-auto h-8 w-8 text-slate-300 dark:text-slate-600" />
+                  <p className="mt-2 text-sm font-bold text-slate-800 dark:text-slate-200">
+                    No saved PDFs yet
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Tap Select PDF File above to edit text, add signatures, or export at 300 DPI.
+                  </p>
                 </div>
-              )}
-
-              {/* 2-Column Storage Grid Cards: Files | Photos | Trash + Saved Local Files */}
-              <div className="grid grid-cols-2 gap-3">
-                {/* Files Picker Card */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    hapticTap('light');
-                    filePickerRef.current?.click();
-                  }}
-                  className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-left active:bg-slate-50 dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-400">
-                    <FolderOpen className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">Files</div>
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      Open PDF / Docs
-                    </div>
-                  </div>
-                </button>
-
-                {/* Photos Gallery Picker Card */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    hapticTap('light');
-                    photoPickerRef.current?.click();
-                  }}
-                  className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-left active:bg-slate-50 dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-purple-50 text-purple-600 dark:bg-purple-950/60 dark:text-purple-400">
-                    <ImageIcon className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">Photos</div>
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      Gallery &amp; Images
-                    </div>
-                  </div>
-                </button>
-
-                {/* Trash Folder Card */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    hapticTap('light');
-                    setShowTrashView(true);
-                  }}
-                  className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-left active:bg-slate-50 dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
-                    <Trash2 className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">Trash</div>
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      {trashedFiles.length} {trashedFiles.length === 1 ? 'item' : 'items'}
-                    </div>
-                  </div>
-                </button>
-
-                {/* Quick Scan Shortcut Card inside grid so 2-col row balances cleanly */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    hapticTap('light');
-                    onSelectTool('scan-pdf');
-                  }}
-                  className="flex items-center gap-3 rounded-2xl border border-slate-200/80 bg-white p-3.5 text-left active:bg-slate-50 dark:border-slate-800 dark:bg-slate-900"
-                >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
-                    <Camera className="h-5 w-5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-white">Scanner</div>
-                    <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      Camera to PDF
-                    </div>
-                  </div>
-                </button>
-
-                {/* Saved Local Files in 2-Column Grid */}
-                {filteredSavedFiles.map((item) => {
-                  const isPdf = item.fileName.toLowerCase().endsWith('.pdf');
-                  return (
+              ) : (
+                <div className="grid grid-cols-2 gap-2.5">
+                  {filteredSavedFiles.map((item) => (
                     <div
                       key={item.id}
                       className="flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-3 dark:border-slate-800 dark:bg-slate-900"
@@ -641,90 +432,46 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleOpenEntry(item)}
-                        className="text-left"
+                        className="flex items-start gap-2.5 text-left"
                       >
-                        <div className="mb-2.5 flex items-center justify-between">
-                          {item.thumbnailDataUrl ? (
-                            <img
-                              src={item.thumbnailDataUrl}
-                              alt=""
-                              className="h-10 w-10 rounded-lg border border-slate-100 object-cover"
-                            />
-                          ) : (
-                            <span
-                              className={`flex h-10 w-10 items-center justify-center rounded-xl text-[10px] font-extrabold ${
-                                isPdf
-                                  ? 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400'
-                                  : 'bg-blue-50 text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-400'
-                              }`}
-                            >
-                              {isPdf ? 'PDF' : 'FILE'}
-                            </span>
-                          )}
-                          {item.isFavorite && (
-                            <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                          )}
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-500 dark:bg-rose-950/60 dark:text-rose-400">
+                          <FileText className="h-4.5 w-4.5" />
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="line-clamp-2 text-xs font-bold leading-snug text-slate-900 dark:text-white">
+                            {item.fileName}
+                          </p>
                         </div>
-                        <p className="line-clamp-2 text-xs font-bold leading-snug text-slate-900 dark:text-white">
-                          {item.fileName}
-                        </p>
                       </button>
 
-                      <div className="mt-2 flex items-center justify-between gap-1 border-t border-slate-100 pt-2 dark:border-slate-800">
-                        <span className="truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                      <div className="mt-2.5 flex items-center justify-between gap-1 border-t border-slate-100 pt-2 dark:border-slate-800">
+                        <span className="truncate text-[10px] font-medium text-slate-500">
                           {formatDateTime(item.updatedAt)}
                         </span>
                         <button
                           type="button"
-                          aria-label={`More actions for ${item.fileName}`}
+                          aria-label="More options"
                           onClick={() => {
                             hapticTap('light');
                             setActiveActionEntry(item);
                           }}
-                          className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
+                          className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <MoreHorizontal className="h-4 w-4" />
                         </button>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-
-              {filteredSavedFiles.length === 0 && (
-                <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-6 text-center dark:border-slate-800 dark:bg-slate-900">
-                  <p className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                    {fileSearch ? 'No matching files found' : 'No saved local files yet'}
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Tap the blue &ldquo;+&rdquo; button or open a PDF to begin editing cleanly.
-                  </p>
+                  ))}
                 </div>
               )}
             </div>
           )}
-
-          {/* Floating Blue "+" Button */}
-          {!showTrashView && (
-            <button
-              type="button"
-              aria-label="Open or Create File"
-              onClick={() => {
-                hapticTap('medium');
-                setShowPlusSheet(true);
-              }}
-              className="fixed bottom-20 right-4 z-40 flex h-14 w-14 items-center justify-center rounded-full bg-[#2563EB] text-white shadow-lg shadow-blue-600/30 active:scale-95"
-            >
-              <Plus className="h-7 w-7" />
-            </button>
-          )}
         </main>
       )}
 
-      {/* TAB 2: RECENTS TAB */}
+      {/* TAB 2: RECENTS */}
       {activeTab === 'recents' && (
-        <main className="mx-auto max-w-2xl px-4 pb-24 pt-3.5">
-          {/* Top Toggle ("Recents" | "Favorites") */}
+        <main className="mx-auto max-w-2xl px-4 pb-28 pt-3.5">
           <div className="mb-4 flex rounded-xl bg-slate-200/75 p-1 dark:bg-slate-800">
             <button
               type="button"
@@ -738,7 +485,7 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              Recents ({activeFiles.length})
+              Recents ({pdfFiles.length})
             </button>
             <button
               type="button"
@@ -766,154 +513,81 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
             <div className="rounded-2xl border border-slate-200/80 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
               <Clock className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
               <p className="mt-2.5 text-sm font-bold text-slate-800 dark:text-slate-200">
-                {recentsSubTab === 'favorites' ? 'No favorite files yet' : 'No recent files yet'}
+                {recentsSubTab === 'favorites' ? 'No favorite PDFs yet' : 'No recent PDFs yet'}
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {recentsSubTab === 'favorites'
-                  ? 'Tap "..." on any recent file and choose Favorite to pin it here.'
-                  : 'Files you edit, scan, or convert will appear here with quick previews.'}
+                  ? 'Tap "..." on any recent PDF and choose Favorite to pin it here.'
+                  : 'PDFs you open or export will appear here for quick editing.'}
               </p>
             </div>
           ) : (
             <div className="grid grid-cols-2 gap-3">
-              {recentsList.map((item) => {
-                const isPdf = item.fileName.toLowerCase().endsWith('.pdf');
-                return (
-                  <div
-                    key={item.id}
-                    className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900"
+              {recentsList.map((item) => (
+                <div
+                  key={item.id}
+                  className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenEntry(item)}
+                    className="relative flex h-28 w-full items-center justify-center border-b border-slate-100 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950"
                   >
-                    {/* Thumbnail Preview Area */}
+                    {item.thumbnailDataUrl ? (
+                      <img
+                        src={item.thumbnailDataUrl}
+                        alt={item.fileName}
+                        className="h-full w-full rounded-lg object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-20 w-16 flex-col justify-between rounded-lg border border-slate-200 bg-white p-2 shadow-2xs dark:border-slate-700 dark:bg-slate-800">
+                        <span className="inline-block w-fit rounded bg-rose-500 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                          PDF
+                        </span>
+                        <div className="space-y-1">
+                          <div className="h-1 w-full rounded bg-slate-200 dark:bg-slate-700" />
+                          <div className="h-1 w-4/5 rounded bg-slate-200 dark:bg-slate-700" />
+                        </div>
+                      </div>
+                    )}
+                    {item.isFavorite && (
+                      <Star className="absolute right-2 top-2 h-4 w-4 fill-amber-400 text-amber-400" />
+                    )}
+                  </button>
+
+                  <div className="p-2.5">
                     <button
                       type="button"
                       onClick={() => void handleOpenEntry(item)}
-                      className="relative flex h-28 w-full items-center justify-center border-b border-slate-100 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950"
+                      className="block w-full truncate text-left text-xs font-bold text-slate-900 dark:text-white"
                     >
-                      {item.thumbnailDataUrl ? (
-                        <img
-                          src={item.thumbnailDataUrl}
-                          alt={item.fileName}
-                          className="h-full w-full rounded-lg object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-20 w-16 flex-col justify-between rounded-lg border border-slate-200 bg-white p-2 shadow-2xs dark:border-slate-700 dark:bg-slate-800">
-                          <span
-                            className={`inline-block w-fit rounded px-1.5 py-0.5 text-[9px] font-extrabold text-white ${
-                              isPdf ? 'bg-rose-500' : 'bg-[#2563EB]'
-                            }`}
-                          >
-                            {isPdf ? 'PDF' : 'DOC'}
-                          </span>
-                          <div className="space-y-1">
-                            <div className="h-1 w-full rounded bg-slate-200 dark:bg-slate-600" />
-                            <div className="h-1 w-4/5 rounded bg-slate-200 dark:bg-slate-600" />
-                            <div className="h-1 w-3/5 rounded bg-slate-100 dark:bg-slate-700" />
-                          </div>
-                        </div>
-                      )}
-                      {item.isFavorite && (
-                        <span className="absolute right-2 top-2 rounded-full bg-white/95 p-1 shadow-2xs dark:bg-slate-900">
-                          <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
-                        </span>
-                      )}
+                      {item.fileName}
                     </button>
-
-                    {/* Footer Meta + "..." Menu Button */}
-                    <div className="p-3">
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="truncate text-[10px] text-slate-500">
+                        {formatDateTime(item.updatedAt)}
+                      </span>
                       <button
                         type="button"
-                        onClick={() => void handleOpenEntry(item)}
-                        className="w-full text-left"
+                        aria-label="More options"
+                        onClick={() => {
+                          hapticTap('light');
+                          setActiveActionEntry(item);
+                        }}
+                        className="rounded-lg p-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                       >
-                        <p className="line-clamp-2 text-xs font-bold leading-snug text-slate-900 dark:text-white">
-                          {item.fileName}
-                        </p>
+                        <MoreHorizontal className="h-4 w-4" />
                       </button>
-                      <div className="mt-2 flex items-center justify-between gap-1">
-                        <span className="truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                          {formatDateTime(item.updatedAt)} • {formatFileSize(item.sizeBytes)}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Actions for ${item.fileName}`}
-                          onClick={() => {
-                            hapticTap('light');
-                            setActiveActionEntry(item);
-                          }}
-                          className="shrink-0 rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800"
-                        >
-                          <MoreHorizontal className="h-4 w-4" />
-                        </button>
-                      </div>
                     </div>
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           )}
         </main>
       )}
 
-      {/* TAB 3: TOOLS TAB (Clean, Fast 4-Column Flat Icon Grid Grouped into 6 Sections) */}
-      {activeTab === 'tools' && (
-        <main className="mx-auto max-w-2xl px-4 pb-24 pt-3.5 space-y-4">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={toolsSearch}
-              onChange={(e) => setToolsSearch(e.target.value)}
-              placeholder="Search tools (PDF to Word, BG Remover, DOP...)"
-              className="w-full rounded-2xl border border-slate-200/80 bg-white py-2.5 pl-10 pr-9 text-xs font-semibold text-slate-900 outline-none focus:border-[#2563EB] dark:border-slate-800 dark:bg-slate-900 dark:text-white"
-            />
-            {toolsSearch && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setToolsSearch('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
-
-          {toolSections.map((section) => (
-            <section
-              key={section.title}
-              className="rounded-2xl border border-slate-200/80 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900"
-            >
-              <h2 className="mb-3 px-0.5 text-xs font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                {section.title}
-              </h2>
-              <div className="grid grid-cols-4 gap-x-2 gap-y-4">
-                {section.items.map((tool) => (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    onClick={() => {
-                      hapticTap('light');
-                      onSelectTool(tool.id);
-                    }}
-                    className="flex flex-col items-center gap-1.5 text-center active:opacity-75"
-                  >
-                    <span
-                      className={`flex h-11 w-11 items-center justify-center rounded-2xl ${tool.accentBg} ${tool.accentText}`}
-                    >
-                      <ToolIcon name={tool.iconName} className="h-5 w-5" />
-                    </span>
-                    <span className="line-clamp-2 text-[10.5px] font-semibold leading-tight text-slate-800 dark:text-slate-200">
-                      {tool.name}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
-          ))}
-        </main>
-      )}
-
-      {/* TAB 4: SETTINGS TAB */}
+      {/* TAB 3: SETTINGS */}
       {activeTab === 'settings' && (
         showAboutSubView ? (
           <MobileAboutView
@@ -923,7 +597,7 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
             onOpenAdmin={onOpenAdmin}
           />
         ) : (
-          <main className="mx-auto max-w-2xl px-4 pb-24 pt-4">
+          <main className="mx-auto max-w-2xl px-4 pb-28 pt-4">
             {user?.email?.toLowerCase() === ADMIN_OWNER_EMAIL && onOpenAdmin && (
               <button
                 type="button"
@@ -948,8 +622,7 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
               </button>
             )}
 
-            <div className="overflow-hidden rounded-2xl border border-slate-200/80 bg-white divide-y divide-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:divide-slate-800">
-              {/* Row 1: Account & Pro Plan (₹19/mo & ₹149/yr) */}
+            <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200/80 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
               <button
                 type="button"
                 onClick={() => {
@@ -962,7 +635,7 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 }}
                 className="flex w-full items-center justify-between px-4 py-3.5 text-left active:bg-slate-50 dark:active:bg-slate-800"
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex min-w-0 items-center gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-400">
                     <Crown className="h-4.5 w-4.5 text-amber-500" />
                   </span>
@@ -982,7 +655,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
               </button>
 
-              {/* Row 2: Refer & Earn Free Pro */}
               <button
                 type="button"
                 onClick={() => {
@@ -1013,7 +685,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
               </button>
 
-              {/* Row 3: Language */}
               <button
                 type="button"
                 onClick={() => {
@@ -1038,7 +709,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
               </button>
 
-              {/* Row 4: Theme (Light / Dark) */}
               <div className="flex items-center justify-between px-4 py-3.5">
                 <div className="flex items-center gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
@@ -1074,7 +744,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 </button>
               </div>
 
-              {/* Row 5: Feedback */}
               <button
                 type="button"
                 onClick={() => {
@@ -1100,7 +769,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
               </button>
 
-              {/* Row 6: About */}
               <button
                 type="button"
                 onClick={() => {
@@ -1125,7 +793,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" />
               </button>
 
-              {/* Sign Out Row (when logged in) */}
               {user && (
                 <button
                   type="button"
@@ -1148,7 +815,6 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
               )}
             </div>
 
-            {/* Centered Gear95 App Icon & Version Number Below */}
             <div className="mt-8 flex flex-col items-center justify-center text-center">
               <Gear95Mark className="h-14 w-14 rounded-2xl shadow-xs" />
               <div className="mt-2 font-display text-sm font-extrabold text-slate-900 dark:text-white">
@@ -1166,7 +832,7 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
         )
       )}
 
-      {/* Action Menu Bottom Sheet ("..." on Files & Recents cards) */}
+      {/* Action Menu Bottom Sheet */}
       {activeActionEntry && (
         <div
           className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/50 p-3"
@@ -1182,7 +848,8 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                   {activeActionEntry.fileName}
                 </p>
                 <p className="text-[11px] text-slate-500">
-                  {formatDateTime(activeActionEntry.updatedAt)} • {formatFileSize(activeActionEntry.sizeBytes)}
+                  {formatDateTime(activeActionEntry.updatedAt)} •{' '}
+                  {formatFileSize(activeActionEntry.sizeBytes)}
                 </p>
               </div>
               <button
@@ -1201,7 +868,7 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
               >
                 <FileEdit className="h-4 w-4 text-[#2563EB]" />
-                <span>Open</span>
+                <span>Open in PDF Editor</span>
               </button>
               <button
                 type="button"
@@ -1278,19 +945,19 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
               autoFocus
               value={renameText}
               onChange={(e) => setRenameText(e.target.value)}
-              className="mt-3 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-semibold text-slate-900 outline-none focus:border-[#2563EB] dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              className="mt-3 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-medium outline-none focus:border-[#2563EB] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
             />
-            <div className="mt-4 flex gap-2">
+            <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setRenamingEntry(null)}
-                className="flex-1 rounded-xl border border-slate-200 py-2.5 text-xs font-bold text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="flex-1 rounded-xl bg-[#2563EB] py-2.5 text-xs font-bold text-white"
+                className="rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white"
               >
                 Save Name
               </button>
@@ -1299,188 +966,25 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
         </div>
       )}
 
-      {/* Floating "+" Quick Open / Create Sheet */}
-      {showPlusSheet && (
-        <div
-          className="fixed inset-0 z-[70] flex items-end justify-center bg-slate-950/50 p-3"
-          onClick={() => setShowPlusSheet(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900"
-          >
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5 dark:border-slate-800">
-              <span className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
-                Open or Create Document
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowPlusSheet(false)}
-                className="rounded-lg p-1 text-slate-400"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPlusSheet(false);
-                  filePickerRef.current?.click();
-                }}
-                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left dark:border-slate-800 dark:bg-slate-800/60"
-              >
-                <FolderOpen className="h-5 w-5 text-[#2563EB]" />
-                <span className="text-xs font-bold text-slate-800 dark:text-white">Open PDF / Doc</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPlusSheet(false);
-                  onSelectTool('scan-pdf');
-                }}
-                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left dark:border-slate-800 dark:bg-slate-800/60"
-              >
-                <Camera className="h-5 w-5 text-emerald-600" />
-                <span className="text-xs font-bold text-slate-800 dark:text-white">Scan Document</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPlusSheet(false);
-                  photoPickerRef.current?.click();
-                }}
-                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left dark:border-slate-800 dark:bg-slate-800/60"
-              >
-                <ImageIcon className="h-5 w-5 text-purple-600" />
-                <span className="text-xs font-bold text-slate-800 dark:text-white">Photos to PDF</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPlusSheet(false);
-                  onTrySamplePdf();
-                }}
-                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left dark:border-slate-800 dark:bg-slate-800/60"
-              >
-                <Wand2 className="h-5 w-5 text-amber-600" />
-                <span className="text-xs font-bold text-slate-800 dark:text-white">Sample PDF</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPlusSheet(false);
-                  onSelectTool('word-docx-editor');
-                }}
-                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left dark:border-slate-800 dark:bg-slate-800/60"
-              >
-                <FileText className="h-5 w-5 text-blue-600" />
-                <span className="text-xs font-bold text-slate-800 dark:text-white">Word (.docx)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPlusSheet(false);
-                  onSelectTool('excel-xlsx-editor');
-                }}
-                className="flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left dark:border-slate-800 dark:bg-slate-800/60"
-              >
-                <FileSpreadsheet className="h-5 w-5 text-emerald-600" />
-                <span className="text-xs font-bold text-slate-800 dark:text-white">Excel (.xlsx)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setShowPlusSheet(false);
-                  onSelectTool('pptx-slide-editor');
-                }}
-                className="col-span-2 flex items-center gap-2.5 rounded-2xl border border-slate-200 bg-slate-50 p-3 text-left dark:border-slate-800 dark:bg-slate-800/60"
-              >
-                <Presentation className="h-5 w-5 text-orange-600" />
-                <span className="text-xs font-bold text-slate-800 dark:text-white">New PowerPoint (.pptx) Presentation</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Photos Picked Action Sheet */}
-      {pickedPhotos && pickedPhotos.length > 0 && (
-        <div
-          className="fixed inset-0 z-[75] flex items-end justify-center bg-slate-950/55 p-3"
-          onClick={() => setPickedPhotos(null)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900"
-          >
-            <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5 dark:border-slate-800">
-              <span className="text-sm font-extrabold text-slate-900 dark:text-white">
-                {pickedPhotos.length} Photo(s) Selected
-              </span>
-              <button
-                type="button"
-                onClick={() => setPickedPhotos(null)}
-                className="rounded-lg p-1 text-slate-400"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => void handleConvertPickedPhotosToPdf()}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#2563EB] py-3 text-xs font-extrabold text-white"
-              >
-                <FileText className="h-4 w-4" />
-                <span>Convert to PDF &amp; Open in Editor</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPickedPhotos(null);
-                  onSelectTool('photo-bg-remover');
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 py-3 text-xs font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <Wand2 className="h-4 w-4 text-purple-600" />
-                <span>Open AI Background Remover</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPickedPhotos(null);
-                  onSelectTool('gov-card-a4-print');
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-slate-50 py-3 text-xs font-bold text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                <span>Open ID Card A4 Print Sheet</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Language Picker Modal */}
       {showLangModal && (
         <div
-          className="fixed inset-0 z-[75] flex items-end justify-center bg-slate-950/55 p-3"
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/60 p-4"
           onClick={() => setShowLangModal(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            className="w-full max-w-xs rounded-3xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
           >
-            <h3 className="mb-3 text-sm font-extrabold text-slate-900 dark:text-white">
-              Select Language
+            <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+              App Language
             </h3>
-            <div className="space-y-1.5">
-              {['English', 'हिन्दी (Hindi)', 'Hinglish'].map((lang) => (
+            <div className="mt-3 space-y-1.5">
+              {['English', 'हिन्दी (Hindi)', 'English + Hindi'].map((lang) => (
                 <button
                   key={lang}
                   type="button"
                   onClick={() => {
-                    hapticTap('light');
                     setLanguage(lang);
                     try {
                       localStorage.setItem(LANGUAGE_KEY, lang);
@@ -1489,10 +993,14 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                     }
                     setShowLangModal(false);
                   }}
-                  className="flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-left text-sm font-semibold text-slate-800 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800"
+                  className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-xs font-bold ${
+                    language === lang
+                      ? 'bg-blue-50 text-[#2563EB] dark:bg-blue-950/60 dark:text-blue-300'
+                      : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800'
+                  }`}
                 >
                   <span>{lang}</span>
-                  {language === lang && <Check className="h-4 w-4 text-[#2563EB]" />}
+                  {language === lang && <Check className="h-4 w-4" />}
                 </button>
               ))}
             </div>
@@ -1503,12 +1011,12 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
       {/* Feedback Modal */}
       {showFeedbackModal && (
         <div
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/55 p-4"
+          className="fixed inset-0 z-[75] flex items-center justify-center bg-slate-950/60 p-4"
           onClick={() => setShowFeedbackModal(false)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-800 dark:bg-slate-900"
+            className="w-full max-w-sm rounded-3xl border border-slate-200 bg-white p-5 shadow-xl dark:border-slate-700 dark:bg-slate-900"
           >
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
@@ -1522,55 +1030,37 @@ export const NativeMobileAppView: React.FC<NativeMobileAppViewProps> = ({
                 <X className="h-4 w-4" />
               </button>
             </div>
-
-            {feedbackSent ? (
-              <div className="mt-4 rounded-2xl bg-emerald-50 p-4 text-center text-xs font-bold text-emerald-700">
-                Thank you! Your feedback helps make Gear95 even better.
-              </div>
-            ) : (
-              <>
-                <textarea
-                  rows={4}
-                  value={feedbackMsg}
-                  onChange={(e) => setFeedbackMsg(e.target.value)}
-                  placeholder="Tell us what tool or improvement you'd like next..."
-                  className="mt-3 w-full rounded-2xl border border-slate-200 bg-slate-50 p-3 text-xs text-slate-900 outline-none focus:border-[#2563EB] dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                />
-                <div className="mt-3 flex gap-2">
-                  <a
-                    href={`mailto:computersaif932@gmail.com?subject=${encodeURIComponent(
-                      'Gear95 App Feedback'
-                    )}&body=${encodeURIComponent(feedbackMsg)}`}
-                    onClick={() => setFeedbackSent(true)}
-                    className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] py-2.5 text-xs font-bold text-white"
-                  >
-                    <Mail className="h-3.5 w-3.5" />
-                    <span>Email Support</span>
-                  </a>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await Share.share({
-                          title: 'Gear95 Feedback',
-                          text: feedbackMsg || 'Loving Gear95 offline PDF & utility tools!',
-                        });
-                      } catch {
-                        // ignore
-                      }
-                      setFeedbackSent(true);
-                    }}
-                    className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-xs font-bold text-slate-700 dark:border-slate-700 dark:text-slate-200"
-                  >
-                    Share
-                  </button>
-                </div>
-              </>
+            <p className="mt-1 text-xs text-slate-500">
+              Reach Gear95 support directly at{' '}
+              <span className="font-semibold text-[#2563EB]">computersaif932@gmail.com</span>
+            </p>
+            <textarea
+              rows={4}
+              value={feedbackMsg}
+              onChange={(e) => setFeedbackMsg(e.target.value)}
+              placeholder="Write your suggestion or issue details..."
+              className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-xs outline-none focus:border-[#2563EB] dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+            />
+            {feedbackSent && (
+              <p className="mt-2 text-xs font-bold text-emerald-600">
+                Feedback ready — thank you for helping improve Gear95!
+              </p>
             )}
+            <div className="mt-3 flex justify-end gap-2">
+              <a
+                href={`mailto:computersaif932@gmail.com?subject=${encodeURIComponent(
+                  'Gear95 PDF Editor App Feedback'
+                )}&body=${encodeURIComponent(feedbackMsg)}`}
+                onClick={() => setFeedbackSent(true)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-4 py-2 text-xs font-bold text-white"
+              >
+                <Mail className="h-3.5 w-3.5" />
+                <span>Send Email</span>
+              </a>
+            </div>
           </div>
         </div>
       )}
     </div>
   );
 };
-export default NativeMobileAppView;

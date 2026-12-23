@@ -49,7 +49,7 @@ import { PhotoReplaceModal } from './PhotoReplaceModal';
 import { StampGeneratorModal } from './StampGeneratorModal';
 import { TargetKbSelector } from './TargetKbSelector';
 import { PdfPasswordModal } from './PdfPasswordModal';
-import { cleanScanCanvas, type ScanCleanMode } from '../utils/indianPdfTools';
+import { cleanScanCanvas, type ScanCleanMode } from '../utils/pdfEditorHelpers';
 import {
   downloadBytes,
   formatFileSize,
@@ -57,13 +57,13 @@ import {
   loadPdfJsDocument,
   renderPdfPageToCanvas,
 } from '../utils/pdfWorker';
-import { applyTargetKbToPdf, unlockPdfWithPassword } from '../utils/pdfTools';
+import { applyTargetKbToPdf, unlockPdfWithPassword } from '../utils/pdfEditorHelpers';
 import { isNativeApp } from '../utils/nativeFile';
 import { releaseCanvasMemory } from '../utils/pdfCanvasCore';
 import { reportSystemError } from '../utils/systemErrorTracker';
 import { useAuth } from '../contexts/AuthContext';
 import { extractEditableTextSpans } from '../utils/textDetection';
-import { extractOcrEditableTextSpans, type AutoOcrLang } from '../utils/ocrTextDetection';
+import type { AutoOcrLang } from '../utils/ocrTextDetection';
 import { generateInpaintedPatchDataUrl } from '../utils/bgInpainting';
 import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
@@ -71,6 +71,7 @@ import {
   containsDevanagari,
   ensureBrowserDevanagariFontsLoaded,
 } from '../utils/unicodePdfFonts';
+import { computeSurgicalTextDiff } from '../utils/surgicalDiff';
 import type {
   CropRect,
   DetectedImageFrame,
@@ -501,7 +502,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 
     (async () => {
       try {
-        const page = await pdfDoc.getPage(pageState.originalPageIndex + 1);
+        const [{ extractOcrEditableTextSpans }, page] = await Promise.all([
+          import('../utils/ocrTextDetection'),
+          pdfDoc.getPage(pageState.originalPageIndex + 1),
+        ]);
         if (cancelled) return;
         const ocrSpans = await extractOcrEditableTextSpans({
           page,
@@ -865,31 +869,62 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             return null;
           }
 
+          // When committed (!isEditingThis), apply surgical diff so untouched prefix words
+          // stay pixel-identical on the underlying PDF canvas
+          const surgical =
+            isModified && !isEditingThis && !patch?.deleted
+              ? computeSurgicalTextDiff({
+                  originalText: span.str,
+                  newText: displayText,
+                  fontSizePts: fontSizePx,
+                  fontFamily,
+                  isBold,
+                  isItalic,
+                  srcCanvas: canvasRef.current,
+                  nx: span.nx,
+                  ny: span.ny,
+                  nw: span.nw,
+                  nh: span.nh,
+                })
+              : null;
+
+          const useSurgicalSlice = Boolean(surgical && surgical.prefixLen > 0);
+          const effectiveNx = useSurgicalSlice
+            ? span.nx + span.nw * surgical!.splitRatio
+            : span.nx;
+          const effectiveNw = useSurgicalSlice
+            ? Math.max(0.002, span.nw * (1 - surgical!.splitRatio))
+            : span.nw;
+          const renderedDisplayText = useSurgicalSlice ? surgical!.newTailText : displayText;
+
           const baselineRatio = patch?.baselineOffsetRatio ?? span.baselineOffsetRatio ?? 0.82;
           const spanHeightPx = Math.max(8, span.nh * pageSize.height);
           const baselinePadTop = Math.max(
             0,
             Math.round(spanHeightPx * baselineRatio - fontSizePx * 0.82)
           );
-          const originalWidthPx = Math.max(12, Math.ceil(span.nw * pageSize.width));
+          const originalWidthPx = Math.max(
+            useSurgicalSlice ? 4 : 12,
+            Math.ceil(effectiveNw * pageSize.width)
+          );
           const maxEditableWidthPx = Math.max(
             originalWidthPx,
-            Math.floor(pageSize.width * (1 - span.nx) - 6)
+            Math.floor(pageSize.width * (1 - effectiveNx) - 6)
           );
 
-          // Erase strictly the old glyph pixels over the original box (never stretch over longer text)
+          // Erase strictly old glyph pixels over the effective box (never touching unchanged prefix or diagonal patterns)
           let patchTextureBg: string | undefined;
           if ((isModified || isEditingThis) && canvasRef.current && canvasRenderSeq > 0) {
-            const texKey = `${canvasRenderSeq}:${span.id}`;
+            const texKey = `${canvasRenderSeq}:${span.id}:${useSurgicalSlice ? surgical!.prefixLen : 'full'}`;
             const cached = patchTextureCacheRef.current.get(texKey);
             if (cached) {
               patchTextureBg = cached;
             } else {
               const generated = generateInpaintedPatchDataUrl(
                 canvasRef.current,
-                span.nx,
+                effectiveNx,
                 span.ny,
-                span.nw,
+                effectiveNw,
                 span.nh
               );
               patchTextureCacheRef.current.set(texKey, generated);
@@ -908,7 +943,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 onSelectSpan(span);
               }}
               style={{
-                left: `${span.nx * 100}%`,
+                left: `${effectiveNx * 100}%`,
                 top: `${span.ny * 100}%`,
                 minWidth: `${originalWidthPx}px`,
                 width: isModified || isEditingThis ? 'max-content' : `${originalWidthPx}px`,
@@ -1022,7 +1057,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     backgroundColor: 'transparent',
                   }}
                 >
-                  {displayText}
+                  {renderedDisplayText}
                 </span>
               ) : null}
             </div>

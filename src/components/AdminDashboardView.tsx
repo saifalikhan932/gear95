@@ -35,7 +35,7 @@ import {
   exportSheetToCsvBlob,
   exportSheetsToXlsxBlob,
   type SpreadsheetSheet,
-} from '../utils/ooxmlOffice';
+} from '../utils/adminExport';
 import {
   A4_CANVAS_PORTRAIT,
   UI_FONT_STACK,

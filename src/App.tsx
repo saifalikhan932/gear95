@@ -15,180 +15,11 @@ const NativeMobileAppView = lazy(() =>
 const PdfEditorWorkspace = lazy(() =>
   import('./components/PdfEditorWorkspace').then((m) => ({ default: m.PdfEditorWorkspace }))
 );
-const ToolWorkspace = lazy(() =>
-  import('./components/ToolWorkspace').then((m) => ({ default: m.ToolWorkspace }))
-);
-const DocumentScannerView = lazy(() =>
-  import('./components/DocumentScannerView').then((m) => ({ default: m.DocumentScannerView }))
-);
-const OcrToolView = lazy(() =>
-  import('./components/OcrToolView').then((m) => ({ default: m.OcrToolView }))
-);
-const ExamResizerToolView = lazy(() =>
-  import('./components/ExamResizerToolView').then((m) => ({ default: m.ExamResizerToolView }))
-);
-const ExamDopPhotoView = lazy(() =>
-  import('./components/tools/ExamDopPhotoView').then((m) => ({ default: m.ExamDopPhotoView }))
-);
-const PassportPhotoSheetView = lazy(() =>
-  import('./components/tools/PassportPhotoSheetView').then((m) => ({
-    default: m.PassportPhotoSheetView,
-  }))
-);
-const QuestionPaperCertView = lazy(() =>
-  import('./components/tools/QuestionPaperCertView').then((m) => ({
-    default: m.QuestionPaperCertView,
-  }))
-);
-const PocketCheatPracticalView = lazy(() =>
-  import('./components/tools/PocketCheatPracticalView').then((m) => ({
-    default: m.PocketCheatPracticalView,
-  }))
-);
-const BookletIndexView = lazy(() =>
-  import('./components/tools/BookletIndexView').then((m) => ({ default: m.BookletIndexView }))
-);
-const MpesbVyapamView = lazy(() =>
-  import('./components/tools/MpesbVyapamView').then((m) => ({ default: m.MpesbVyapamView }))
-);
-const EdistrictBundleView = lazy(() =>
-  import('./components/tools/EdistrictBundleView').then((m) => ({ default: m.EdistrictBundleView }))
-);
-const SamagraRationView = lazy(() =>
-  import('./components/tools/SamagraRationView').then((m) => ({ default: m.SamagraRationView }))
-);
-const MaskedAadhaarView = lazy(() =>
-  import('./components/tools/MaskedAadhaarView').then((m) => ({ default: m.MaskedAadhaarView }))
-);
-const BankDbtKycView = lazy(() =>
-  import('./components/tools/BankDbtKycView').then((m) => ({ default: m.BankDbtKycView }))
-);
-const ShopInvoiceBillView = lazy(() =>
-  import('./components/tools/ShopInvoiceBillView').then((m) => ({ default: m.ShopInvoiceBillView }))
-);
-const VisitingCardQrPosterView = lazy(() =>
-  import('./components/tools/VisitingCardQrPosterView').then((m) => ({
-    default: m.VisitingCardQrPosterView,
-  }))
-);
-const GovCardA4SaverView = lazy(() =>
-  import('./components/tools/GovCardA4SaverView').then((m) => ({ default: m.GovCardA4SaverView }))
-);
-const EmiByajSalaryView = lazy(() =>
-  import('./components/tools/EmiByajSalaryView').then((m) => ({ default: m.EmiByajSalaryView }))
-);
-const FeeReceiptStudentIdView = lazy(() =>
-  import('./components/tools/FeeReceiptStudentIdView').then((m) => ({
-    default: m.FeeReceiptStudentIdView,
-  }))
-);
-const ThermalDuplexView = lazy(() =>
-  import('./components/tools/ThermalDuplexView').then((m) => ({ default: m.ThermalDuplexView }))
-);
-const EcommerceLabelView = lazy(() =>
-  import('./components/tools/EcommerceLabelView').then((m) => ({ default: m.EcommerceLabelView }))
-);
-const ChequeDdAlignerView = lazy(() =>
-  import('./components/tools/ChequeDdAlignerView').then((m) => ({ default: m.ChequeDdAlignerView }))
-);
-const BulkPhotoGridView = lazy(() =>
-  import('./components/tools/BulkPhotoGridView').then((m) => ({ default: m.BulkPhotoGridView }))
-);
-const BatchWatermarkStampView = lazy(() =>
-  import('./components/tools/BatchWatermarkStampView').then((m) => ({
-    default: m.BatchWatermarkStampView,
-  }))
-);
-const ResumeBiodataView = lazy(() =>
-  import('./components/tools/ResumeBiodataView').then((m) => ({ default: m.ResumeBiodataView }))
-);
-const LetterApplicationView = lazy(() =>
-  import('./components/tools/LetterApplicationView').then((m) => ({
-    default: m.LetterApplicationView,
-  }))
-);
-const HraRentReceiptView = lazy(() =>
-  import('./components/tools/HraRentReceiptView').then((m) => ({ default: m.HraRentReceiptView }))
-);
-const VehicleSaleAgreementView = lazy(() =>
-  import('./components/tools/VehicleSaleAgreementView').then((m) => ({
-    default: m.VehicleSaleAgreementView,
-  }))
-);
-const DocumentRestorerView = lazy(() =>
-  import('./components/tools/DocumentRestorerView').then((m) => ({
-    default: m.DocumentRestorerView,
-  }))
-);
-const NameMismatchAffidavitView = lazy(() =>
-  import('./components/tools/NameMismatchAffidavitView').then((m) => ({
-    default: m.NameMismatchAffidavitView,
-  }))
-);
-const LandlordNocView = lazy(() =>
-  import('./components/tools/LandlordNocView').then((m) => ({ default: m.LandlordNocView }))
-);
-const MunicipalVitalView = lazy(() =>
-  import('./components/tools/MunicipalVitalView').then((m) => ({ default: m.MunicipalVitalView }))
-);
-const FamilyDocCardView = lazy(() =>
-  import('./components/tools/FamilyDocCardView').then((m) => ({ default: m.FamilyDocCardView }))
-);
-const PhotoBgRemoverView = lazy(() =>
-  import('./components/tools/PhotoBgRemoverView').then((m) => ({
-    default: m.PhotoBgRemoverView,
-  }))
-);
-const WordDocxEditorView = lazy(() =>
-  import('./components/tools/WordDocxEditorView').then((m) => ({ default: m.WordDocxEditorView }))
-);
-const ExcelSheetEditorView = lazy(() =>
-  import('./components/tools/ExcelSheetEditorView').then((m) => ({ default: m.ExcelSheetEditorView }))
-);
-const PptxSlideEditorView = lazy(() =>
-  import('./components/tools/PptxSlideEditorView').then((m) => ({ default: m.PptxSlideEditorView }))
-);
-const AttendancePredictorView = lazy(() =>
-  import('./components/tools/AttendancePredictorView').then((m) => ({
-    default: m.AttendancePredictorView,
-  }))
-);
-const CgpaTimetableView = lazy(() =>
-  import('./components/tools/CgpaTimetableView').then((m) => ({ default: m.CgpaTimetableView }))
-);
-const ProfitQuotationView = lazy(() =>
-  import('./components/tools/ProfitQuotationView').then((m) => ({
-    default: m.ProfitQuotationView,
-  }))
-);
-const ExcelDataChartsView = lazy(() =>
-  import('./components/tools/ExcelDataChartsView').then((m) => ({
-    default: m.ExcelDataChartsView,
-  }))
-);
-const QrBarcodeStudioView = lazy(() =>
-  import('./components/tools/QrBarcodeStudioView').then((m) => ({
-    default: m.QrBarcodeStudioView,
-  }))
-);
-const PrivacyBlurExifView = lazy(() =>
-  import('./components/tools/PrivacyBlurExifView').then((m) => ({
-    default: m.PrivacyBlurExifView,
-  }))
-);
-const CollageInviteThumbnailView = lazy(() =>
-  import('./components/tools/CollageInviteThumbnailView').then((m) => ({
-    default: m.CollageInviteThumbnailView,
-  }))
-);
-const TextDiffCheckerView = lazy(() =>
-  import('./components/tools/TextDiffCheckerView').then((m) => ({
-    default: m.TextDiffCheckerView,
-  }))
-);
+
 const AdminDashboardView = lazy(() =>
   import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
 );
+
 import { ReferralModal } from './components/ReferralModal';
 import { DownloadAppsModal } from './components/DownloadAppsModal';
 import { NativeSaveModal } from './components/NativeSaveModal';
@@ -204,9 +35,10 @@ import { AdminPinModal, AdminRouteGate } from './components/AdminPinModal';
 const LazyFallback = () => (
   <div className="flex min-h-[45vh] flex-col items-center justify-center gap-2 text-slate-600">
     <Loader2 className="h-7 w-7 animate-spin text-[#2563EB]" />
-    <span className="text-xs font-bold">Loading tool cleanly...</span>
+    <span className="text-xs font-bold">Loading Gear95 PDF Editor...</span>
   </div>
 );
+
 import {
   LEGAL_POLICY_LINKS,
   LegalPoliciesModal,
@@ -215,8 +47,6 @@ import {
 } from './components/LegalPoliciesModal';
 import { useAuth } from './contexts/AuthContext';
 import { ADMIN_OWNER_EMAIL, auth } from './lib/firebase';
-import { ToolIcon } from './components/ToolIcon';
-import { getToolById } from './data/tools';
 import { createSamplePdf } from './utils/pdfWorker';
 import { confirmLargeFileOnMobile } from './utils/pdfCanvasCore';
 import { setTrackerContext } from './utils/systemErrorTracker';
@@ -231,8 +61,7 @@ import {
   subscribeNativeFileSaved,
   type NativeSavedFileInfo,
 } from './utils/nativeFile';
-import type { EditableWordDoc } from './utils/ooxmlOffice';
-import type { EditorTab, EditorToolMode, ToolId } from './types/pdf';
+import type { EditorTab, EditorToolMode } from './types/pdf';
 import {
   APP_DOWNLOADS,
   getDownloadAnchorProps,
@@ -248,16 +77,7 @@ function isAdminPath(pathname: string): boolean {
 
 type AppRoute =
   | { view: 'home' }
-  | { view: 'scanner' }
-  | { view: 'ocr' }
-  | { view: 'custom-tool'; toolId: ToolId; initialWordDoc?: EditableWordDoc | null }
-  | { view: 'tool'; toolId: ToolId }
-  | {
-      view: 'editor-picker';
-      toolId: ToolId;
-      initialTab: EditorTab;
-      initialMode: EditorToolMode;
-    }
+  | { view: 'editor-picker' }
   | {
       view: 'editor';
       pdfBytes: Uint8Array;
@@ -265,53 +85,6 @@ type AppRoute =
       initialTab: EditorTab;
       initialMode: EditorToolMode;
     };
-
-const CUSTOM_TOOL_IDS = new Set<ToolId>([
-  'id-card-print',
-  'exam-resizer',
-  'exam-dop-photo',
-  'passport-photo-sheet',
-  'question-paper-cert',
-  'pocket-cheat-practical',
-  'handwriting-to-text',
-  'booklet-index-maker',
-  'mpesb-vyapam-template',
-  'edistrict-bundle-formatter',
-  'samagra-ration-card',
-  'masked-aadhaar-pan',
-  'bank-kyc-dbt-form',
-  'shop-invoice-bill',
-  'visiting-card-qr',
-  'gov-card-a4-print',
-  'emi-byaj-salary',
-  'fee-receipt-student-id',
-  'thermal-duplex-helper',
-  'ecommerce-label-cropper',
-  'cheque-dd-aligner',
-  'bulk-photo-grid-a4',
-  'batch-watermark-stamp',
-  'resume-biodata-maker',
-  'letter-application-maker',
-  'hra-rent-receipt',
-  'vehicle-sale-agreement',
-  'document-restorer',
-  'name-mismatch-affidavit',
-  'landlord-noc-pack',
-  'municipal-vital-pack',
-  'family-doc-card',
-  'photo-bg-remover',
-  'word-docx-editor',
-  'excel-xlsx-editor',
-  'pptx-slide-editor',
-  'attendance-predictor',
-  'cgpa-timetable',
-  'profit-quotation',
-  'excel-data-charts',
-  'qr-barcode-studio',
-  'privacy-blur-exif',
-  'collage-invite-thumb',
-  'text-diff-checker',
-]);
 
 export function App() {
   const isNative = isNativeApp();
@@ -326,6 +99,7 @@ export function App() {
   }, []);
   const isMobileBrowser = !isNative && isMobileViewport;
   const [dismissedAppBanner, setDismissedAppBanner] = useState(false);
+
   const {
     user,
     loading: authLoading,
@@ -375,6 +149,7 @@ export function App() {
     suggestedName: string;
     resolve: (finalName: string | null) => void;
   } | null>(null);
+
   const isAdminOwner = Boolean(
     !authLoading &&
       user &&
@@ -465,7 +240,6 @@ export function App() {
     }
   }, [darkMode]);
 
-  // Configure Native Status Bar & Splash Screen on startup (Android & iOS)
   useEffect(() => {
     if (!isNativeApp()) return;
     if (isNativeAndroid()) {
@@ -475,7 +249,6 @@ export function App() {
     SplashScreen.hide().catch(() => undefined);
   }, []);
 
-  // Re-lock when app goes to background if Biometric Lock is enabled
   useEffect(() => {
     if (!isNative) return;
     let handle: { remove: () => Promise<void> } | null = null;
@@ -494,7 +267,6 @@ export function App() {
     };
   }, [isNative]);
 
-  // Register native Save As prompt handler + file saved notification modal
   useEffect(() => {
     if (isNative) {
       registerSaveAsHandler(
@@ -565,35 +337,10 @@ export function App() {
     });
   };
 
-  const handleSelectTool = (toolId: ToolId) => {
+  const openEditPdfFlow = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    if (toolId === 'scan-pdf') {
-      lastEditorReturnTabRef.current = mobileTab;
-      setRoute({ view: 'scanner' });
-      return;
-    }
-    if (toolId === 'ocr-pdf') {
-      lastEditorReturnTabRef.current = mobileTab;
-      setRoute({ view: 'ocr' });
-      return;
-    }
-    if (CUSTOM_TOOL_IDS.has(toolId)) {
-      lastEditorReturnTabRef.current = mobileTab;
-      setRoute({ view: 'custom-tool', toolId });
-      return;
-    }
-    const tool = getToolById(toolId);
-    if (tool.opensEditor) {
-      lastEditorReturnTabRef.current = mobileTab;
-      setRoute({
-        view: 'editor-picker',
-        toolId,
-        initialTab: tool.initialEditorTab || 'edit',
-        initialMode: tool.initialEditorMode || 'edit-text',
-      });
-    } else {
-      setRoute({ view: 'tool', toolId });
-    }
+    lastEditorReturnTabRef.current = mobileTab;
+    setRoute({ view: 'editor-picker' });
   };
 
   const handleMobileTabChange = (tab: MobileTab) => {
@@ -643,22 +390,6 @@ export function App() {
       }
       return true;
     }
-    if (
-      route.view === 'scanner' ||
-      route.view === 'ocr' ||
-      route.view === 'custom-tool'
-    ) {
-      setRoute({ view: 'home' });
-      if (isMobileUi) {
-        setMobileTab(lastEditorReturnTabRef.current);
-      }
-      return true;
-    }
-    if (route.view === 'tool') {
-      setRoute({ view: 'home' });
-      if (isMobileUi) setMobileTab('tools');
-      return true;
-    }
     if (route.view === 'editor-picker') {
       setRoute({ view: 'home' });
       if (isMobileUi) setMobileTab('files');
@@ -683,26 +414,16 @@ export function App() {
     mobileTab,
   ]);
 
-  // Update automated error tracker context whenever the active route/tool changes
   useEffect(() => {
     const label =
       isAdminRoute || showAdminDashboard
         ? 'Admin Dashboard'
-        : route.view === 'editor'
+        : route.view === 'editor' || route.view === 'editor-picker'
           ? 'PDF Editor'
-          : route.view === 'scanner'
-            ? 'Document Scanner'
-            : route.view === 'ocr'
-              ? 'OCR Tool'
-              : route.view === 'custom-tool' || route.view === 'tool'
-                ? getToolById(route.toolId).name
-                : route.view === 'editor-picker'
-                  ? getToolById(route.toolId).name
-                  : 'Gear95 Home';
+          : 'Gear95 Home';
     setTrackerContext({ toolName: label });
   }, [route, isAdminRoute, showAdminDashboard]);
 
-  // Android hardware back button handling via @capacitor/app
   useEffect(() => {
     if (!isNative) return;
     let listenerHandle: { remove: () => Promise<void> } | null = null;
@@ -796,29 +517,29 @@ export function App() {
       ) : (
         <div className="flex min-h-screen flex-col bg-white text-slate-900 dark:bg-[#0F172A] dark:text-slate-100">
           {siteAnnouncement.visible === true && siteAnnouncement.text.trim().length > 0 && (
-              <div
-                role="region"
-                aria-label="Global Announcement"
-                className={`relative z-50 w-full px-4 py-2 text-center text-xs font-semibold text-white shadow-xs ${
-                  siteAnnouncement.color === 'emerald'
-                    ? 'bg-emerald-600'
-                    : siteAnnouncement.color === 'amber'
-                      ? 'bg-amber-600'
-                      : siteAnnouncement.color === 'rose'
-                        ? 'bg-rose-600'
-                        : 'bg-[#2563EB]'
-                }`}
-              >
-                <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-2">
-                  {siteAnnouncement.badge && (
-                    <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
-                      {siteAnnouncement.badge}
-                    </span>
-                  )}
-                  <span className="leading-snug">{siteAnnouncement.text}</span>
-                </div>
+            <div
+              role="region"
+              aria-label="Global Announcement"
+              className={`relative z-50 w-full px-4 py-2 text-center text-xs font-semibold text-white shadow-xs ${
+                siteAnnouncement.color === 'emerald'
+                  ? 'bg-emerald-600'
+                  : siteAnnouncement.color === 'amber'
+                    ? 'bg-amber-600'
+                    : siteAnnouncement.color === 'rose'
+                      ? 'bg-rose-600'
+                      : 'bg-[#2563EB]'
+              }`}
+            >
+              <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-center gap-2">
+                {siteAnnouncement.badge && (
+                  <span className="rounded-full bg-white/20 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider">
+                    {siteAnnouncement.badge}
+                  </span>
+                )}
+                <span className="leading-snug">{siteAnnouncement.text}</span>
               </div>
-            )}
+            </div>
+          )}
 
           {!isMobileUi && (
             <Navbar
@@ -831,14 +552,14 @@ export function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
                 setRoute({ view: 'home' });
               }}
-              onSelectTool={handleSelectTool}
+              onEditPdf={openEditPdfFlow}
               onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
               isNative={false}
               onOpenAdmin={openAdminIfOwner}
             />
           )}
 
-          {/* Smart App Banner exclusively on Mobile Web Browsers (!Capacitor.isNativePlatform() && isMobileViewport) */}
+          {/* Smart App Banner exclusively on Mobile Web Browsers */}
           {isMobileBrowser && !dismissedAppBanner && (
             <div
               role="region"
@@ -853,7 +574,7 @@ export function App() {
                       Gear95 Android App (APK)
                     </div>
                     <div className="line-clamp-1 text-[11px] font-medium text-slate-600 dark:text-slate-300">
-                      Faster offline PDF, Word, Excel &amp; BG Remover
+                      Fast offline PDF Editor on Android
                     </div>
                   </div>
                 </div>
@@ -893,7 +614,6 @@ export function App() {
                   onOpenPdfFile={(file) => openFileInEditor(file, 'edit', 'edit-text')}
                   onOpenPdfBytesInEditor={openBytesInEditor}
                   onTrySamplePdf={() => openSampleInEditor('edit', 'edit-text')}
-                  onSelectTool={handleSelectTool}
                   onReplayOnboarding={() => setShowOnboarding(true)}
                   onOpenAdmin={openAdminIfOwner}
                 />
@@ -905,293 +625,101 @@ export function App() {
                 onOpenPdfInEditor={(file) => openFileInEditor(file, 'edit', 'edit-text')}
                 onOpenPdfBytesInEditor={openBytesInEditor}
                 onTrySamplePdf={() => openSampleInEditor('edit', 'edit-text')}
-                onSelectTool={handleSelectTool}
                 onOpenDownloadModal={(focus = null) => setDownloadModal({ open: true, focus })}
-                isNative={false}
                 isMobileBrowser={isMobileBrowser}
-                mobileTab="home"
-                onGoToToolsTab={() => setRoute({ view: 'home' })}
-                onGoToFilesTab={() => setRoute({ view: 'home' })}
               />
             )}
 
-            {route.view === 'scanner' && (
-              <Suspense fallback={<LazyFallback />}>
-                <DocumentScannerView
-                  onBack={() => {
-                    setRoute({ view: 'home' });
-                    if (isMobileUi) {
-                      setMobileTab(lastEditorReturnTabRef.current);
-                    }
-                  }}
-                  onOpenInEditor={openBytesInEditor}
-                />
-              </Suspense>
-            )}
-
-            {route.view === 'ocr' && (
-              <Suspense fallback={<LazyFallback />}>
-                <OcrToolView
-                  onBack={() => {
-                    setRoute({ view: 'home' });
-                    if (isMobileUi) {
-                      setMobileTab(lastEditorReturnTabRef.current);
-                    }
-                  }}
-                  onOpenInEditor={openBytesInEditor}
-                  onOpenInWordEditor={(doc) => {
-                    lastEditorReturnTabRef.current = mobileTab;
-                    setRoute({
-                      view: 'custom-tool',
-                      toolId: 'word-docx-editor',
-                      initialWordDoc: doc,
-                    });
-                  }}
-                />
-              </Suspense>
-            )}
-
-            {route.view === 'custom-tool' && (() => {
-              const handleCustomBack = () => {
-                setRoute({ view: 'home' });
-                if (isMobileUi) {
-                  setMobileTab(lastEditorReturnTabRef.current);
-                }
-              };
-              const renderCustom = () => {
-                switch (route.toolId) {
-                  case 'id-card-print':
-                  case 'gov-card-a4-print':
-                    return <GovCardA4SaverView onBack={handleCustomBack} />;
-                  case 'exam-resizer':
-                    return <ExamResizerToolView onBack={handleCustomBack} />;
-                  case 'exam-dop-photo':
-                    return <ExamDopPhotoView onBack={handleCustomBack} />;
-                  case 'passport-photo-sheet':
-                    return <PassportPhotoSheetView onBack={handleCustomBack} />;
-                  case 'question-paper-cert':
-                    return <QuestionPaperCertView onBack={handleCustomBack} />;
-                  case 'pocket-cheat-practical':
-                    return <PocketCheatPracticalView onBack={handleCustomBack} />;
-                  case 'handwriting-to-text':
-                    return (
-                      <OcrToolView
-                        handwritingMode
-                        onBack={handleCustomBack}
-                        onOpenInEditor={openBytesInEditor}
-                        onOpenInWordEditor={(doc) => {
-                          lastEditorReturnTabRef.current = mobileTab;
-                          setRoute({
-                            view: 'custom-tool',
-                            toolId: 'word-docx-editor',
-                            initialWordDoc: doc,
-                          });
-                        }}
-                      />
-                    );
-                  case 'booklet-index-maker':
-                    return <BookletIndexView onBack={handleCustomBack} />;
-                  case 'mpesb-vyapam-template':
-                    return <MpesbVyapamView onBack={handleCustomBack} />;
-                  case 'edistrict-bundle-formatter':
-                    return <EdistrictBundleView onBack={handleCustomBack} />;
-                  case 'samagra-ration-card':
-                    return <SamagraRationView onBack={handleCustomBack} />;
-                  case 'masked-aadhaar-pan':
-                    return <MaskedAadhaarView onBack={handleCustomBack} />;
-                  case 'bank-kyc-dbt-form':
-                    return <BankDbtKycView onBack={handleCustomBack} />;
-                  case 'shop-invoice-bill':
-                    return <ShopInvoiceBillView onBack={handleCustomBack} />;
-                  case 'visiting-card-qr':
-                    return <VisitingCardQrPosterView onBack={handleCustomBack} />;
-                  case 'emi-byaj-salary':
-                    return <EmiByajSalaryView onBack={handleCustomBack} />;
-                  case 'fee-receipt-student-id':
-                    return <FeeReceiptStudentIdView onBack={handleCustomBack} />;
-                  case 'thermal-duplex-helper':
-                    return <ThermalDuplexView onBack={handleCustomBack} />;
-                  case 'ecommerce-label-cropper':
-                    return <EcommerceLabelView onBack={handleCustomBack} />;
-                  case 'cheque-dd-aligner':
-                    return <ChequeDdAlignerView onBack={handleCustomBack} />;
-                  case 'bulk-photo-grid-a4':
-                    return <BulkPhotoGridView onBack={handleCustomBack} />;
-                  case 'batch-watermark-stamp':
-                    return <BatchWatermarkStampView onBack={handleCustomBack} />;
-                  case 'resume-biodata-maker':
-                    return <ResumeBiodataView onBack={handleCustomBack} />;
-                  case 'letter-application-maker':
-                    return <LetterApplicationView onBack={handleCustomBack} />;
-                  case 'hra-rent-receipt':
-                    return <HraRentReceiptView onBack={handleCustomBack} />;
-                  case 'vehicle-sale-agreement':
-                    return <VehicleSaleAgreementView onBack={handleCustomBack} />;
-                  case 'document-restorer':
-                    return <DocumentRestorerView onBack={handleCustomBack} />;
-                  case 'name-mismatch-affidavit':
-                    return <NameMismatchAffidavitView onBack={handleCustomBack} />;
-                  case 'landlord-noc-pack':
-                    return <LandlordNocView onBack={handleCustomBack} />;
-                  case 'municipal-vital-pack':
-                    return <MunicipalVitalView onBack={handleCustomBack} />;
-                  case 'family-doc-card':
-                    return <FamilyDocCardView onBack={handleCustomBack} />;
-                  case 'photo-bg-remover':
-                    return <PhotoBgRemoverView onBack={handleCustomBack} />;
-                  case 'word-docx-editor':
-                    return (
-                      <WordDocxEditorView
-                        onBack={handleCustomBack}
-                        initialDoc={route.initialWordDoc}
-                      />
-                    );
-                  case 'excel-xlsx-editor':
-                    return <ExcelSheetEditorView onBack={handleCustomBack} />;
-                  case 'pptx-slide-editor':
-                    return <PptxSlideEditorView onBack={handleCustomBack} />;
-                  case 'attendance-predictor':
-                    return <AttendancePredictorView onBack={handleCustomBack} />;
-                  case 'cgpa-timetable':
-                    return <CgpaTimetableView onBack={handleCustomBack} />;
-                  case 'profit-quotation':
-                    return <ProfitQuotationView onBack={handleCustomBack} />;
-                  case 'excel-data-charts':
-                    return <ExcelDataChartsView onBack={handleCustomBack} />;
-                  case 'qr-barcode-studio':
-                    return <QrBarcodeStudioView onBack={handleCustomBack} />;
-                  case 'privacy-blur-exif':
-                    return <PrivacyBlurExifView onBack={handleCustomBack} />;
-                  case 'collage-invite-thumb':
-                    return <CollageInviteThumbnailView onBack={handleCustomBack} />;
-                  case 'text-diff-checker':
-                    return <TextDiffCheckerView onBack={handleCustomBack} />;
-                  default:
-                    return null;
-                }
-              };
-              return (
-                <GlobalErrorBoundary
-                  activeToolName={getToolById(route.toolId).name}
-                  onReturnHome={() => setRoute({ view: 'home' })}
-                >
-                  <Suspense fallback={<LazyFallback />}>{renderCustom()}</Suspense>
-                </GlobalErrorBoundary>
-              );
-            })()}
-
-            {route.view === 'tool' && (
-              <GlobalErrorBoundary
-                activeToolName={getToolById(route.toolId).name}
-                onReturnHome={() => setRoute({ view: 'home' })}
+            {route.view === 'editor-picker' && (
+              <main
+                className={`mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8 ${
+                  isMobileUi ? 'pb-28' : ''
+                }`}
               >
-                <Suspense fallback={<LazyFallback />}>
-                  <ToolWorkspace
-                    tool={getToolById(route.toolId)}
-                    onBack={() => {
-                      setRoute({ view: 'home' });
-                      if (isMobileUi) setMobileTab('tools');
-                    }}
-                    onOpenInEditor={openBytesInEditor}
-                  />
-                </Suspense>
-              </GlobalErrorBoundary>
-            )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRoute({ view: 'home' });
+                    if (isMobileUi) setMobileTab('files');
+                  }}
+                  className="mb-6 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                  <span>Back Home</span>
+                </button>
 
-            {route.view === 'editor-picker' && (() => {
-              const tool = getToolById(route.toolId);
-              return (
-                <main className={`mx-auto max-w-4xl px-4 py-10 sm:px-6 lg:px-8 ${isMobileUi ? 'pb-24' : ''}`}>
+                <div className="text-center">
+                  <h1 className="font-display text-3xl font-extrabold text-slate-900 dark:text-white">
+                    Open PDF in Editor
+                  </h1>
+                  <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-slate-400">
+                    Edit text inline seamlessly, add signatures &amp; images, unlock password PDFs, and export crisp 300-DPI files.
+                  </p>
+                </div>
+
+                <div
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    setPickerDragging(true);
+                  }}
+                  onDragLeave={() => setPickerDragging(false)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    setPickerDragging(false);
+                    if (!requireAuthForAction()) return;
+                    const f = e.dataTransfer.files?.[0];
+                    if (f) openFileInEditor(f, 'edit', 'edit-text');
+                  }}
+                  onClick={() => {
+                    if (!requireAuthForAction()) return;
+                    pickerInputRef.current?.click();
+                  }}
+                  className={`mt-8 cursor-pointer rounded-3xl border-2 border-dashed p-12 text-center transition-all ${
+                    pickerDragging
+                      ? 'border-[#2563EB] bg-blue-50 dark:bg-blue-950/40'
+                      : 'border-blue-300 bg-slate-50/70 hover:border-[#2563EB] dark:border-slate-700 dark:bg-slate-900/80'
+                  }`}
+                >
+                  <input
+                    ref={pickerInputRef}
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) openFileInEditor(f, 'edit', 'edit-text');
+                      e.target.value = '';
+                    }}
+                  />
+                  <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2563EB] text-white shadow-lg shadow-blue-600/25">
+                    <FileUp className="h-7 w-7" />
+                  </div>
+                  <span className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-6 py-3 text-sm font-bold text-white shadow">
+                    Select PDF File to Edit
+                  </span>
+                  <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
+                    or drag &amp; drop a PDF here • opens directly in the Gear95 Editor
+                  </p>
+
                   <button
                     type="button"
-                    onClick={() => {
-                      setRoute({ view: 'home' });
-                      if (isMobileUi) setMobileTab('files');
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openSampleInEditor('edit', 'edit-text');
                     }}
-                    className="mb-6 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 shadow-xs hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200"
+                    className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-blue-600 shadow-xs hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
                   >
-                    <ArrowLeft className="h-4 w-4" />
-                    <span>{isMobileUi ? 'Back' : 'All PDF Tools'}</span>
+                    <Wand2 className="h-3.5 w-3.5" />
+                    <span>Try Sample PDF</span>
                   </button>
+                </div>
 
-                  <div className="text-center">
-                    <div
-                      className={`mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-2xl ${tool.accentBg} ${tool.accentText}`}
-                    >
-                      <ToolIcon name={tool.iconName} className="h-7 w-7" />
-                    </div>
-                    <h1 className="font-display text-3xl font-extrabold text-slate-900 dark:text-white">
-                      {tool.name}
-                    </h1>
-                    <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-slate-400">
-                      {tool.shortDesc}
-                    </p>
-                  </div>
-
-                  <div
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      setPickerDragging(true);
-                    }}
-                    onDragLeave={() => setPickerDragging(false)}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      setPickerDragging(false);
-                      if (!requireAuthForAction()) return;
-                      const f = e.dataTransfer.files?.[0];
-                      if (f) openFileInEditor(f, route.initialTab, route.initialMode);
-                    }}
-                    onClick={() => {
-                      if (!requireAuthForAction()) return;
-                      pickerInputRef.current?.click();
-                    }}
-                    className={`mt-8 cursor-pointer rounded-3xl border-2 border-dashed p-12 text-center transition-all ${
-                      pickerDragging
-                        ? 'border-[#2563EB] bg-blue-50 dark:bg-blue-950/40'
-                        : 'border-blue-300 bg-slate-50/70 hover:border-[#2563EB] dark:border-slate-700 dark:bg-slate-900/80'
-                    }`}
-                  >
-                    <input
-                      ref={pickerInputRef}
-                      type="file"
-                      accept=".pdf,application/pdf"
-                      className="hidden"
-                      onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) openFileInEditor(f, route.initialTab, route.initialMode);
-                        e.target.value = '';
-                      }}
-                    />
-                    <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#2563EB] text-white shadow-lg shadow-blue-600/25">
-                      <FileUp className="h-7 w-7" />
-                    </div>
-                    <span className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-6 py-3 text-sm font-bold text-white shadow">
-                      Select PDF File to {tool.name}
-                    </span>
-                    <p className="mt-2.5 text-xs text-slate-500 dark:text-slate-400">
-                      or drag &amp; drop a PDF here • opens directly in the Gear95 Editor
-                    </p>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openSampleInEditor(route.initialTab, route.initialMode);
-                      }}
-                      className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-blue-600 shadow-xs hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-400"
-                    >
-                      <Wand2 className="h-3.5 w-3.5" />
-                      <span>Try Sample PDF</span>
-                    </button>
-                  </div>
-
-                  <div className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                    <ShieldCheck className="h-4 w-4" />
-                    <span>100% Client-Side • Zero Uploads</span>
-                  </div>
-                </main>
-              );
-            })()}
+                <div className="mt-5 flex items-center justify-center gap-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  <ShieldCheck className="h-4 w-4" />
+                  <span>100% Client-Side • Zero Uploads</span>
+                </div>
+              </main>
+            )}
           </div>
 
           {!isMobileUi && (
@@ -1200,23 +728,13 @@ export function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
                 setRoute({ view: 'home' });
               }}
+              onEditPdf={openEditPdfFlow}
               onOpenAdmin={openAdminIfOwner}
-              onSelectTool={handleSelectTool}
             />
           )}
 
           {isMobileUi && (
-            <MobileBottomNav
-              activeTab={
-                route.view === 'scanner' ||
-                route.view === 'tool' ||
-                route.view === 'ocr' ||
-                route.view === 'custom-tool'
-                  ? 'tools'
-                  : mobileTab
-              }
-              onSelectTab={handleMobileTabChange}
-            />
+            <MobileBottomNav activeTab={mobileTab} onSelectTab={handleMobileTabChange} />
           )}
 
           {!isNative && downloadModal.open && (
