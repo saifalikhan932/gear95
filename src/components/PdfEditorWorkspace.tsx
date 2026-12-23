@@ -66,7 +66,7 @@ import { extractEditableTextSpans } from '../utils/textDetection';
 import type { AutoOcrLang } from '../utils/ocrTextDetection';
 import {
   computeExpandedEraseRect,
-  generateInpaintedPatchDataUrl,
+  generateInpaintedPatchResult,
 } from '../utils/bgInpainting';
 import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
@@ -87,6 +87,49 @@ import type {
   PdfStandardFont,
   TextEditPatch,
 } from '../types/pdf';
+
+const cssBaselineRatioCache = new Map<string, number>();
+
+/**
+ * Computes exact distance in CSS px from the top edge of a `line-height: 1` inline box
+ * to its alphabetic baseline so edited `<input>` / `<span>` elements align sub-pixel
+ * identically to the underlying PDF baseline (eliminating vertical drops on small digits).
+ */
+function getCssTextBaselineFromTopPx(
+  fontSizePx: number,
+  cssFontFamily: string,
+  isBold: boolean,
+  isItalic: boolean
+): number {
+  const key = `${cssFontFamily}|${isBold ? 1 : 0}|${isItalic ? 1 : 0}`;
+  const cachedRatio = cssBaselineRatioCache.get(key);
+  if (cachedRatio !== undefined) {
+    return fontSizePx * cachedRatio;
+  }
+  if (typeof document === 'undefined') {
+    return fontSizePx * 0.82;
+  }
+  const c = document.createElement('canvas');
+  try {
+    const ctx = c.getContext('2d');
+    if (!ctx) return fontSizePx * 0.82;
+    const probeSize = 100;
+    ctx.font = `${isItalic ? 'italic ' : ''}${isBold ? '700' : '400'} ${probeSize}px ${cssFontFamily}`;
+    const m = ctx.measureText('Ag5052');
+    const ascent = m.fontBoundingBoxAscent;
+    const descent = m.fontBoundingBoxDescent;
+    let ratio = 0.82;
+    if (typeof ascent === 'number' && typeof descent === 'number' && ascent > 0) {
+      const halfLeading = (probeSize - (ascent + descent)) * 0.5;
+      ratio = Math.max(0.65, Math.min(0.95, (ascent + halfLeading) / probeSize));
+    }
+    cssBaselineRatioCache.set(key, ratio);
+    return fontSizePx * ratio;
+  } finally {
+    c.width = 0;
+    c.height = 0;
+  }
+}
 
 interface PdfEditorWorkspaceProps {
   pdfBytes: Uint8Array;
@@ -313,6 +356,7 @@ interface EditorPageViewProps {
   activeSpanId: string | null;
   onBecomeVisible: () => void;
   onSelectSpan: (span: DetectedTextSpan) => void;
+  onCommitSpan: () => void;
   onUpdateTextPatch: (patch: TextEditPatch) => void;
   onSelectObject: (id: string | null) => void;
   onAddObject: (obj: EditorObject) => void;
@@ -323,6 +367,7 @@ interface EditorPageViewProps {
   ocrLang: AutoOcrLang;
   ocrCacheRef: React.MutableRefObject<Map<string, DetectedTextSpan[]>>;
   onOcrPageInfo?: (info: { pageIndex: number; running: boolean; count: number; isOcr: boolean }) => void;
+  isPanMode?: boolean;
 }
 
 const EditorPageView: React.FC<EditorPageViewProps> = ({
@@ -341,6 +386,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
   activeSpanId,
   onBecomeVisible,
   onSelectSpan,
+  onCommitSpan,
   onUpdateTextPatch,
   onSelectObject,
   onAddObject,
@@ -351,6 +397,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
   ocrLang,
   ocrCacheRef,
   onOcrPageInfo,
+  isPanMode = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
@@ -360,7 +407,9 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
   onOcrPageInfoRef.current = onOcrPageInfo;
   const lastViewportRef = useRef<pdfjsLib.PageViewport | null>(null);
   const lastNativeCountRef = useRef<number>(-1);
-  const patchTextureCacheRef = useRef<Map<string, string>>(new Map());
+  const patchTextureCacheRef = useRef<
+    Map<string, { dataUrl: string; fallbackColor: string }>
+  >(new Map());
   const [canvasRenderSeq, setCanvasRenderSeq] = useState(0);
   const [ocrScanning, setOcrScanning] = useState(false);
   const [pageSize, setPageSize] = useState({ width: 612, height: 792 });
@@ -783,11 +832,14 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     (o) => o.pageIndex === pageState.originalPageIndex
   );
 
-  const cursorClass =
-    toolMode === 'edit-text'
+  const cursorClass = isPanMode
+    ? 'cursor-grab active:cursor-grabbing'
+    : toolMode === 'edit-text'
       ? 'cursor-text'
       : toolMode === 'select'
-        ? 'cursor-default'
+        ? zoom > 1.02
+          ? 'cursor-grab active:cursor-grabbing'
+          : 'cursor-default'
         : 'cursor-crosshair';
 
   return (
@@ -900,14 +952,19 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             : span.nw;
           const renderedDisplayText = useSurgicalSlice ? surgical!.newTailText : displayText;
 
+          const trueFontSizePx = Math.max(5, fontSizePx);
           const baselineRatio = patch?.baselineOffsetRatio ?? span.baselineOffsetRatio ?? 0.82;
-          const spanHeightPx = Math.max(8, span.nh * pageSize.height);
-          const baselinePadTop = Math.max(
-            0,
-            Math.round(spanHeightPx * baselineRatio - fontSizePx * 0.82)
+          const spanHeightPx = Math.max(6, span.nh * pageSize.height);
+          const exactBaselineLocalPx = spanHeightPx * baselineRatio;
+          const cssBaselineOffsetPx = getCssTextBaselineFromTopPx(
+            trueFontSizePx,
+            cssFontFamily,
+            isBold,
+            isItalic
           );
+          const textTopOffsetPx = Number((exactBaselineLocalPx - cssBaselineOffsetPx).toFixed(2));
           const originalWidthPx = Math.max(
-            useSurgicalSlice ? 4 : 12,
+            useSurgicalSlice ? 4 : 10,
             Math.ceil(effectiveNw * pageSize.width)
           );
           const maxEditableWidthPx = Math.max(
@@ -915,7 +972,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             Math.floor(pageSize.width * (1 - effectiveNx) - 6)
           );
 
-          // Expand erase rectangle by +4px on all sides (protecting untouched prefix & neighbor rows)
+          // Expand erase rectangle by 0px left (never clips ":" in "DOB: ") and +3px right/top/bottom
           // and reconstruct 100% opaque background strictly via vertical-column pixel interpolation
           const eraseRect =
             (isModified || isEditingThis) && canvasRef.current
@@ -929,14 +986,14 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 })
               : null;
 
-          let patchTextureBg: string | undefined;
+          let patchTexture: { dataUrl: string; fallbackColor: string } | undefined;
           if (eraseRect && canvasRef.current && canvasRenderSeq > 0) {
             const texKey = `${canvasRenderSeq}:${span.id}:${useSurgicalSlice ? surgical!.prefixLen : 'full'}:${eraseRect.nx.toFixed(4)}:${eraseRect.nw.toFixed(4)}`;
             const cached = patchTextureCacheRef.current.get(texKey);
             if (cached) {
-              patchTextureBg = cached;
+              patchTexture = cached;
             } else {
-              const generated = generateInpaintedPatchDataUrl(
+              const generated = generateInpaintedPatchResult(
                 canvasRef.current,
                 eraseRect.nx,
                 eraseRect.ny,
@@ -945,11 +1002,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 { pageWidthPts: pageSize.width }
               );
               patchTextureCacheRef.current.set(texKey, generated);
-              patchTextureBg = generated;
+              patchTexture = generated;
             }
           }
 
-          const padLeftPx = eraseRect ? Number((eraseRect.padLeftNorm * pageSize.width).toFixed(2)) : 0;
           const padTopPx = eraseRect ? Number((eraseRect.padTopNorm * pageSize.height).toFixed(2)) : 0;
           const eraseWidthPx = eraseRect
             ? Math.max(4, Number((eraseRect.nw * pageSize.width).toFixed(2)))
@@ -962,7 +1018,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             <div
               key={span.id}
               onClick={(e) => {
-                if (toolMode !== 'edit-text') return;
+                if (toolMode !== 'edit-text' || isPanMode) return;
                 e.stopPropagation();
                 onBecomeVisible();
                 onSelectObject(null);
@@ -975,28 +1031,33 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 width: isModified || isEditingThis ? 'max-content' : `${originalWidthPx}px`,
                 maxWidth: `${maxEditableWidthPx}px`,
                 minHeight: `${spanHeightPx}px`,
-                paddingTop: `${baselinePadTop}px`,
+                fontSize: `${trueFontSizePx}px`,
+                lineHeight: 1,
+                padding: 0,
                 backgroundColor: 'transparent',
               }}
               className={`absolute leading-none ${
-                showAsClickable ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
+                showAsClickable && !isPanMode ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
               } ${
                 isEditingThis
-                  ? 'z-30 rounded ring-2 ring-[#2563EB] shadow-md'
-                  : showAsClickable
-                    ? 'rounded hover:bg-blue-500/10 hover:ring-1 hover:ring-blue-500/60'
-                    : ''
+                  ? 'z-30 rounded-[2px] ring-1 ring-[#2563EB]'
+                  : isModified
+                    ? 'z-20'
+                    : showAsClickable && !isPanMode
+                      ? 'z-10 rounded hover:bg-blue-500/10 hover:ring-1 hover:ring-blue-500/60'
+                      : 'z-10'
               }`}
             >
-              {(isModified || isEditingThis) && patchTextureBg && (
+              {(isModified || isEditingThis) && patchTexture && (
                 <div
                   aria-hidden="true"
                   style={{
-                    left: `${-padLeftPx}px`,
+                    left: '0px',
                     top: `${-padTopPx}px`,
                     width: `${eraseWidthPx}px`,
                     height: `${eraseHeightPx}px`,
-                    backgroundImage: `url(${patchTextureBg})`,
+                    backgroundColor: patchTexture.fallbackColor || span.bgColor || '#ffffff',
+                    backgroundImage: `url(${patchTexture.dataUrl})`,
                     backgroundSize: '100% 100%',
                     backgroundPosition: 'left top',
                     backgroundRepeat: 'no-repeat',
@@ -1008,24 +1069,34 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
               {isEditingThis ? (
                 <div
                   style={{
+                    top: `${textTopOffsetPx}px`,
+                    left: '0px',
                     minWidth: `${originalWidthPx}px`,
                     width: 'max-content',
                     maxWidth: `${maxEditableWidthPx}px`,
+                    fontSize: `${trueFontSizePx}px`,
+                    lineHeight: 1,
+                    height: `${trueFontSizePx}px`,
+                    padding: 0,
+                    margin: 0,
                   }}
-                  className="relative z-10 inline-grid grid-cols-1 grid-rows-1 items-baseline bg-transparent"
+                  className="relative z-10 grid w-max grid-cols-1 grid-rows-1 items-start bg-transparent"
                 >
-                  {/* Hidden auto-sizer guarantees zero clipping ("rectang"/"triang") as user types */}
+                  {/* Hidden auto-sizer guarantees zero clipping as user types without shifting alignment */}
                   <span
                     aria-hidden="true"
                     style={{
                       fontFamily: cssFontFamily,
-                      fontSize: `${Math.max(8, fontSizePx)}px`,
+                      fontSize: `${trueFontSizePx}px`,
                       fontWeight: isBold ? 700 : 400,
                       fontStyle: isItalic ? 'italic' : 'normal',
                       letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                       lineHeight: 1,
+                      height: `${trueFontSizePx}px`,
+                      padding: 0,
+                      margin: 0,
                     }}
-                    className="invisible col-start-1 row-start-1 whitespace-pre pr-1"
+                    className="invisible col-start-1 row-start-1 whitespace-pre pr-[2px]"
                   >
                     {(patch ? patch.newText : span.str) || ' '}
                   </span>
@@ -1033,6 +1104,12 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     type="text"
                     autoFocus
                     value={patch ? patch.newText : span.str}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === 'Escape') {
+                        e.preventDefault();
+                        onCommitSpan();
+                      }
+                    }}
                     onChange={(e) => {
                       const base: TextEditPatch = patch ?? {
                         id: span.id,
@@ -1063,35 +1140,45 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     }}
                     style={{
                       fontFamily: cssFontFamily,
-                      fontSize: `${Math.max(8, fontSizePx)}px`,
+                      fontSize: `${trueFontSizePx}px`,
                       fontWeight: isBold ? 700 : 400,
                       fontStyle: isItalic ? 'italic' : 'normal',
                       letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                       lineHeight: 1,
+                      height: `${trueFontSizePx}px`,
                       color: textColor,
                       opacity: 1,
+                      padding: 0,
+                      margin: 0,
+                      border: 0,
                       backgroundColor: 'transparent',
                       minWidth: `${originalWidthPx}px`,
                     }}
-                    className="col-start-1 row-start-1 w-full appearance-none border-none bg-transparent px-0 outline-none"
+                    className="col-start-1 row-start-1 m-0 w-full appearance-none border-none bg-transparent p-0 outline-none"
                   />
                 </div>
               ) : isModified && !patch?.deleted ? (
                 <span
                   style={{
+                    position: 'relative',
+                    top: `${textTopOffsetPx}px`,
+                    left: '0px',
                     fontFamily: cssFontFamily,
-                    fontSize: `${Math.max(8, fontSizePx)}px`,
+                    fontSize: `${trueFontSizePx}px`,
                     fontWeight: isBold ? 700 : 400,
                     fontStyle: isItalic ? 'italic' : 'normal',
                     letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                     lineHeight: 1,
+                    height: `${trueFontSizePx}px`,
                     color: textColor,
                     opacity: 1,
+                    padding: 0,
+                    margin: 0,
                     whiteSpace: 'pre',
-                    display: 'inline-block',
+                    display: 'block',
                     backgroundColor: 'transparent',
                   }}
-                  className="relative z-10"
+                  className="z-10"
                 >
                   {renderedDisplayText}
                 </span>
@@ -1104,11 +1191,16 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
       {/* Main Interactive Overlay for Drawing, Shapes, Text, Signatures, Images */}
       <div
         ref={overlayRef}
+        data-pan-surface="true"
         onPointerDown={handleOverlayPointerDown}
         onPointerMove={handleOverlayPointerMove}
         onPointerUp={handleOverlayPointerUp}
         className={`absolute inset-0 ${
-          toolMode === 'edit-text' ? 'pointer-events-none' : 'pointer-events-auto'
+          isPanMode
+            ? 'pointer-events-none'
+            : toolMode === 'edit-text'
+              ? 'pointer-events-none'
+              : 'pointer-events-auto'
         } ${cursorClass}`}
       >
         {/* Existing Vector Freehand & Line SVG layer */}
@@ -1505,6 +1597,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const [livePinchRatio, setLivePinchRatio] = useState(1);
   const [fitBaseWidth, setFitBaseWidth] = useState(612);
   const [activePageIndex, setActivePageIndex] = useState(0);
+  const [isSpacePan, setIsSpacePan] = useState(false);
+  const [isDraggingPan, setIsDraggingPan] = useState(false);
 
   // Active tool style controls
   const [activeColor, setActiveColor] = useState('#2563EB');
@@ -1546,6 +1640,14 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const imageInputRef = useRef<HTMLInputElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const pinchRef = useRef<{ dist: number } | null>(null);
+  const panStateRef = useRef<{
+    startX: number;
+    startY: number;
+    scrollLeft: number;
+    scrollTop: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextViewportClickRef = useRef(false);
 
   const commitSnapshot = useCallback(
     (updater: (prev: EditorSnapshot) => EditorSnapshot, pushHistory = true) => {
@@ -1680,13 +1782,16 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     }
   }, [canRedo]);
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts & Spacebar-drag pan support
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
       const isTyping =
         target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isTyping) {
+      if (e.code === 'Space' && !isTyping) {
+        e.preventDefault();
+        setIsSpacePan(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !isTyping) {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
@@ -1702,9 +1807,69 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         setSelectedObjectId(null);
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') {
+        setIsSpacePan(false);
+      }
+    };
+    const onBlur = () => setIsSpacePan(false);
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [handleUndo, handleRedo, selectedObjectId, commitSnapshot]);
+
+  // Ctrl/Cmd + Mouse Wheel smooth zoom on PDF canvas viewport
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.1 : -0.1;
+      setZoom((z) => Number(Math.max(0.35, Math.min(3.0, z + delta)).toFixed(2)));
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // Desktop drag-to-pan move/up handlers
+  useEffect(() => {
+    const onPointerMove = (e: PointerEvent) => {
+      const pan = panStateRef.current;
+      const vp = viewportRef.current;
+      if (!pan || !vp) return;
+      const dx = e.clientX - pan.startX;
+      const dy = e.clientY - pan.startY;
+      if (!pan.moved && Math.hypot(dx, dy) > 3) {
+        pan.moved = true;
+        setIsDraggingPan(true);
+      }
+      if (pan.moved) {
+        vp.scrollLeft = pan.scrollLeft - dx;
+        vp.scrollTop = pan.scrollTop - dy;
+      }
+    };
+    const onPointerUp = () => {
+      if (panStateRef.current?.moved) {
+        suppressNextViewportClickRef.current = true;
+      }
+      panStateRef.current = null;
+      setIsDraggingPan(false);
+    };
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+    };
+  }, []);
 
   useEffect(() => {
     if (!registerBackHandler) return;
@@ -1991,23 +2156,23 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         }}
       />
 
-      {/* Top Editor Action Bar */}
-      <header className="flex h-12 shrink-0 items-center justify-between gap-1.5 border-b border-slate-200 bg-white px-2.5 sm:px-4 md:h-14 dark:border-slate-800 dark:bg-[#0F172A]">
-        <div className="flex items-center gap-1.5 sm:gap-3">
+      {/* Top Editor Action Bar (responsive wrap prevents Download PDF clipping on any viewport width) */}
+      <header className="flex min-h-12 w-full shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 py-1.5 sm:px-4 md:min-h-14 dark:border-slate-800 dark:bg-[#0F172A]">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
           <button
             type="button"
             onClick={onExit}
             aria-label="Back"
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-200 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Tools</span>
           </button>
 
-          <div className="hidden items-center gap-2 sm:flex">
-            <Gear95Mark className="h-7 w-7" />
-            <div className="flex flex-col">
-              <span className="max-w-[200px] truncate text-xs font-bold text-slate-900 dark:text-white">
+          <div className="hidden min-w-0 items-center gap-2 sm:flex">
+            <Gear95Mark className="h-7 w-7 shrink-0" />
+            <div className="flex min-w-0 flex-col">
+              <span className="max-w-[110px] truncate text-xs font-bold text-slate-900 lg:max-w-[160px] xl:max-w-[220px] dark:text-white">
                 {fileName}
               </span>
               <span className="text-[10px] font-medium text-slate-400">
@@ -2019,7 +2184,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           <div className="mx-0.5 hidden h-5 w-px bg-slate-200 sm:block dark:bg-slate-700" />
 
           {/* Undo / Redo */}
-          <div className="flex items-center gap-0.5">
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={handleUndo}
@@ -2041,45 +2206,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Center Zoom Controls */}
-        <div className="hidden items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-1.5 py-1 md:flex dark:border-slate-700 dark:bg-slate-800">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.15).toFixed(2))))}
-            title="Zoom Out"
-            className="rounded-lg p-1 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-700"
-          >
-            <Minus className="h-3.5 w-3.5" />
-          </button>
-          <select
-            value={zoom}
-            onChange={(e) => setZoom(Number(e.target.value))}
-            aria-label="Zoom level"
-            className="bg-transparent px-1.5 text-xs font-bold text-slate-700 outline-none dark:text-slate-200"
-          >
-            {[0.5, 0.6, 0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.8].map((z) => (
-              <option key={z} value={z} className="dark:bg-slate-800">
-                {Math.round(z * 100)}%
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
-            title="Zoom In"
-            className="rounded-lg p-1 text-slate-600 hover:bg-white dark:text-slate-300 dark:hover:bg-slate-700"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {/* Right: Pages Toggle + Fit + Theme + Download */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        {/* Right: Fit (Mobile) + Pages + Theme + Download PDF (pinned & never clipped) */}
+        <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={() => {
               const availW = Math.max(240, (viewportRef.current?.clientWidth || window.innerWidth) - 16);
-              setZoom(Number(Math.max(0.35, Math.min(1.8, availW / fitBaseWidth)).toFixed(2)));
+              setZoom(Number(Math.max(0.35, Math.min(2.0, availW / fitBaseWidth)).toFixed(2)));
             }}
             title="Fit to Width"
             className="rounded-lg border border-slate-200 px-2 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-100 md:hidden dark:border-slate-700 dark:text-slate-300"
@@ -2091,7 +2224,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             type="button"
             onClick={() => setSidebarOpen((s) => !s)}
             title={sidebarOpen ? 'Hide Pages' : 'Show Pages'}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold transition-colors ${
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-bold transition-colors ${
               sidebarOpen
                 ? 'border-blue-300 bg-blue-50 text-[#2563EB] dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-400'
                 : 'border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -2109,7 +2242,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             type="button"
             onClick={onToggleDarkMode}
             title="Toggle Light / Dark Mode"
-            className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 sm:p-2 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            className="shrink-0 rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-100 sm:p-2 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
           >
             {darkMode ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
           </button>
@@ -2118,7 +2251,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
             type="button"
             onClick={() => setShowExportModal(true)}
             disabled={exporting || loadingDoc}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-50 sm:px-4 sm:py-2 sm:text-sm"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-50 sm:px-4 sm:py-2 sm:text-sm"
           >
             {exporting ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin sm:h-4 sm:w-4" />
@@ -2349,28 +2482,86 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           </div>
         )}
 
-        {/* Desktop Tabs Row */}
-        <div className="hidden items-center gap-1 border-b border-slate-100 px-4 pt-1.5 md:flex dark:border-slate-800">
-          {[
-            { id: 'edit' as const, label: 'Edit' },
-            { id: 'annotate' as const, label: 'Annotate' },
-            { id: 'insert' as const, label: 'Insert' },
-            { id: 'page' as const, label: 'Page' },
-            { id: 'security' as const, label: 'Security' },
-          ].map((t) => (
+        {/* Desktop Tabs + Visible Desktop Zoom Controls Row */}
+        <div className="hidden flex-wrap items-center justify-between gap-2 border-b border-slate-100 px-4 pt-1.5 pb-1 md:flex dark:border-slate-800">
+          <div className="flex items-center gap-1">
+            {[
+              { id: 'edit' as const, label: 'Edit' },
+              { id: 'annotate' as const, label: 'Annotate' },
+              { id: 'insert' as const, label: 'Insert' },
+              { id: 'page' as const, label: 'Page' },
+              { id: 'security' as const, label: 'Security' },
+            ].map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className={`rounded-t-lg border-b-2 px-4 py-1.5 text-xs font-bold transition-colors ${
+                  activeTab === t.id
+                    ? 'border-[#2563EB] bg-blue-50/70 text-[#2563EB] dark:bg-blue-950/50 dark:text-blue-400'
+                    : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                }`}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Desktop Zoom Controls (- / Reset 100% / + / Fit) */}
+          <div className="flex shrink-0 items-center gap-1.5 text-xs">
+            <div className="inline-flex items-center gap-0.5 rounded-xl border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.15).toFixed(2))))}
+                title="Zoom Out (Ctrl + Scroll Down)"
+                aria-label="Zoom Out"
+                className="rounded-lg p-1.5 text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span
+                title="Current Zoom (Ctrl + Mouse Wheel to zoom, Space/Select + Drag to pan)"
+                className="min-w-[44px] px-1 text-center text-xs font-bold text-slate-700 tabular-nums dark:text-slate-200"
+              >
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(3.0, Number((z + 0.15).toFixed(2))))}
+                title="Zoom In (Ctrl + Scroll Up)"
+                aria-label="Zoom In"
+                className="rounded-lg p-1.5 text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+            </div>
             <button
-              key={t.id}
               type="button"
-              onClick={() => setActiveTab(t.id)}
-              className={`rounded-t-lg border-b-2 px-4 py-1.5 text-xs font-bold transition-colors ${
-                activeTab === t.id
-                  ? 'border-[#2563EB] bg-blue-50/70 text-[#2563EB] dark:bg-blue-950/50 dark:text-blue-400'
-                  : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+              onClick={() => setZoom(1.0)}
+              title="Reset Zoom to 100%"
+              className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition-colors ${
+                Math.round(zoom * 100) === 100
+                  ? 'border-blue-200 bg-blue-50 text-[#2563EB] dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-300'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
               }`}
             >
-              {t.label}
+              100%
             </button>
-          ))}
+            <button
+              type="button"
+              onClick={() => {
+                const availW = Math.max(
+                  320,
+                  (viewportRef.current?.clientWidth || window.innerWidth) - 48
+                );
+                setZoom(Number(Math.max(0.35, Math.min(2.2, availW / fitBaseWidth)).toFixed(2)));
+              }}
+              title="Fit Page Width"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+            >
+              Fit
+            </button>
+          </div>
         </div>
 
         {/* Desktop Tools Row */}
@@ -3078,9 +3269,38 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           </aside>
         )}
 
-        {/* Main Scrollable PDF Canvas Viewport (Auto Fit-Width + Pinch-to-Zoom) */}
+        {/* Main Scrollable PDF Canvas Viewport (Auto Fit-Width + Pinch-to-Zoom + Ctrl+Wheel + Drag-to-Pan) */}
         <div
           ref={viewportRef}
+          onPointerDown={(e) => {
+            const vp = viewportRef.current;
+            if (!vp) return;
+            const targetEl = e.target as HTMLElement | null;
+            const isInput =
+              targetEl &&
+              (targetEl.tagName === 'INPUT' ||
+                targetEl.tagName === 'TEXTAREA' ||
+                targetEl.tagName === 'BUTTON');
+            if (isInput) return;
+
+            const shouldPan =
+              e.button === 1 ||
+              isSpacePan ||
+              (e.button === 0 &&
+                toolMode === 'select' &&
+                (e.target === vp || targetEl?.dataset?.panSurface === 'true' || zoom > 1.02));
+
+            if (shouldPan) {
+              if (e.button === 1) e.preventDefault();
+              panStateRef.current = {
+                startX: e.clientX,
+                startY: e.clientY,
+                scrollLeft: vp.scrollLeft,
+                scrollTop: vp.scrollTop,
+                moved: false,
+              };
+            }
+          }}
           onTouchStart={(e) => {
             if (e.touches.length === 2) {
               const dist = Math.hypot(
@@ -3105,14 +3325,20 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               pinchRef.current = null;
               if (Math.abs(livePinchRatio - 1) > 0.04) {
                 setZoom((z) =>
-                  Number(Math.max(0.35, Math.min(2.4, z * livePinchRatio)).toFixed(2))
+                  Number(Math.max(0.35, Math.min(3.0, z * livePinchRatio)).toFixed(2))
                 );
               }
               setLivePinchRatio(1);
             }
           }}
-          className="flex-1 overflow-auto bg-slate-200/75 px-2 py-2 md:px-4 md:py-4 dark:bg-[#090E1A]"
+          className={`flex-1 overflow-auto bg-slate-200/75 px-2 py-2 md:px-4 md:py-4 dark:bg-[#090E1A] ${
+            isDraggingPan ? 'cursor-grabbing select-none' : isSpacePan ? 'cursor-grab' : ''
+          }`}
           onClick={() => {
+            if (suppressNextViewportClickRef.current) {
+              suppressNextViewportClickRef.current = false;
+              return;
+            }
             if (toolMode === 'edit-text') setActiveSpan(null);
           }}
         >
@@ -3164,6 +3390,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                 activeSpanId={activeSpan?.id || null}
                 onBecomeVisible={() => setActivePageIndex(idx)}
                 onSelectSpan={(span) => setActiveSpan(span)}
+                onCommitSpan={() => setActiveSpan(null)}
+                isPanMode={isSpacePan || isDraggingPan}
                 onUpdateTextPatch={(patch) =>
                   commitSnapshot(
                     (prev) => ({

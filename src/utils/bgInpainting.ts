@@ -144,10 +144,9 @@ export interface EraseRectOptions {
 }
 
 /**
- * Expands the erase rectangle by +4px on all sides (left, right, top, bottom) so all
- * anti-aliased fringes of old glyphs are completely covered, while safely respecting:
- * - Any untouched surgical left prefix (stops inside the clean whitespace gutter)
- * - Adjacent rows/spans above or below on dense ID cards (never biting into neighbor text)
+ * Expands the erase rectangle by 0px on the left (so neighboring punctuation/labels such as
+ * ":" in "DOB: 03/09/1999" or "Address:" are NEVER clipped) and +3px on right, top, and
+ * bottom so anti-aliased glyph fringes are completely erased without touching adjacent rows.
  */
 export function computeExpandedEraseRect(
   nx: number,
@@ -163,10 +162,11 @@ export function computeExpandedEraseRect(
   const ch = canvas?.height || phPts;
   const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
 
-  const basePadPts = 4;
-  const minBitmapPx = 4;
+  const basePadPts = 3;
+  const minBitmapPx = 3;
 
-  let padLeftNorm = Math.max(basePadPts / pwPts, minBitmapPx / cw);
+  // NEVER expand to the left of the selected text item's exact X-origin
+  const padLeftNorm = 0;
   let padRightNorm = Math.max(basePadPts / pwPts, minBitmapPx / cw);
   let padTopNorm = Math.max(basePadPts / phPts, minBitmapPx / ch);
   let padBottomNorm = Math.max(basePadPts / phPts, minBitmapPx / ch);
@@ -201,13 +201,6 @@ export function computeExpandedEraseRect(
       }
 
       if (yOverlap && !opts.hasUntouchedPrefix) {
-        if (nb.nx + nb.nw <= nx + 0.002) {
-          const gapLeft = Math.max(0, nx - (nb.nx + nb.nw));
-          padLeftNorm = Math.min(
-            padLeftNorm,
-            Math.max(minBitmapPx / cw, gapLeft - hPadMargin)
-          );
-        }
         if (nb.nx >= nx + nw - 0.002) {
           const gapRight = Math.max(0, nb.nx - (nx + nw));
           padRightNorm = Math.min(
@@ -219,7 +212,7 @@ export function computeExpandedEraseRect(
     }
   }
 
-  // 2. Canvas ink-aware guard: keeps surgical prefix crisp on left & avoids touching neighbor lines
+  // 2. Canvas ink-aware guard: keeps adjacent lines/borders intact when spacing is ultra tight
   if (ctx && cw > 16 && ch > 16) {
     try {
       const boxPxX = Math.max(0, Math.min(cw - 1, Math.floor(nx * cw)));
@@ -232,14 +225,7 @@ export function computeExpandedEraseRect(
         14,
         Math.min(
           32,
-          Math.ceil(
-            Math.max(
-              padLeftNorm * cw,
-              padRightNorm * cw,
-              padTopNorm * ch,
-              padBottomNorm * ch
-            )
-          ) + 4
+          Math.ceil(Math.max(padRightNorm * cw, padTopNorm * ch, padBottomNorm * ch)) + 4
         )
       );
       const pX = Math.max(0, boxPxX - probePad);
@@ -261,40 +247,6 @@ export function computeExpandedEraseRect(
       }
       const surfRef = findSurfaceReferenceRgb(surfSamples);
       const inkThreshSq = 36 * 36;
-
-      // Protect untouched surgical prefix on the left (expand only inside clean gutter)
-      if (opts.hasUntouchedPrefix) {
-        const maxLeftPx = Math.min(
-          boxPxX,
-          Math.max(minBitmapPx, Math.round(padLeftNorm * cw))
-        );
-        const y0 = boxPxY + Math.max(1, Math.floor(boxPxH * 0.18));
-        const y1 = boxPxY + Math.min(boxPxH - 1, Math.ceil(boxPxH * 0.82));
-        let cleanLeftSteps = 0;
-        let sawCleanGap = false;
-        for (let dx = 1; dx <= maxLeftPx; dx++) {
-          const ax = boxPxX - dx;
-          let colHasInk = false;
-          for (let ay = y0; ay < y1; ay++) {
-            if (colorDistSq(getBufPx(ax, ay), surfRef) > inkThreshSq) {
-              colHasInk = true;
-              break;
-            }
-          }
-          if (!colHasInk) {
-            sawCleanGap = true;
-            cleanLeftSteps = dx;
-          } else if (sawCleanGap) {
-            // Reached the rightmost ink edge of untouched prefix -> stop cleanly before it
-            cleanLeftSteps = Math.max(0, cleanLeftSteps - 1);
-            break;
-          } else {
-            // Immediate adjacent fringe right at split edge -> absorb up to 2px
-            cleanLeftSteps = dx;
-          }
-        }
-        padLeftNorm = Math.min(padLeftNorm, cleanLeftSteps / cw);
-      }
 
       // Guard top/bottom expansion against separate adjacent rows separated by a clean gap
       const scanVerticalGuard = (dir: -1 | 1, currentNorm: number): number => {
@@ -331,11 +283,11 @@ export function computeExpandedEraseRect(
       padTopNorm = scanVerticalGuard(-1, padTopNorm);
       padBottomNorm = scanVerticalGuard(1, padBottomNorm);
     } catch {
-      // keep neighbor-clamped +4px padding on any read error
+      // keep neighbor-clamped +3px padding on any read error
     }
   }
 
-  const left = Math.max(0, nx - padLeftNorm);
+  const left = Math.max(0, nx);
   const top = Math.max(0, ny - padTopNorm);
   const right = Math.min(1, nx + nw + padRightNorm);
   const bottom = Math.min(1, ny + nh + padBottomNorm);
@@ -345,7 +297,7 @@ export function computeExpandedEraseRect(
     ny: top,
     nw: Math.max(0.002, right - left),
     nh: Math.max(0.002, bottom - top),
-    padLeftNorm: nx - left,
+    padLeftNorm: 0,
     padRightNorm: right - (nx + nw),
     padTopNorm: ny - top,
     padBottomNorm: bottom - (ny + nh),
@@ -586,6 +538,25 @@ export function renderInpaintedPatchCanvas(
   return { canvas: out, fallbackColor };
 }
 
+export function generateInpaintedPatchResult(
+  srcCanvas: HTMLCanvasElement,
+  nx: number,
+  ny: number,
+  nw: number,
+  nh: number,
+  opts?: InpaintPatchOptions
+): { dataUrl: string; fallbackColor: string } {
+  const { canvas, fallbackColor } = renderInpaintedPatchCanvas(srcCanvas, nx, ny, nw, nh, opts);
+  try {
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      fallbackColor,
+    };
+  } finally {
+    releaseCanvasMemory(canvas);
+  }
+}
+
 export function generateInpaintedPatchDataUrl(
   srcCanvas: HTMLCanvasElement,
   nx: number,
@@ -594,12 +565,7 @@ export function generateInpaintedPatchDataUrl(
   nh: number,
   opts?: InpaintPatchOptions
 ): string {
-  const { canvas } = renderInpaintedPatchCanvas(srcCanvas, nx, ny, nw, nh, opts);
-  try {
-    return canvas.toDataURL('image/png');
-  } finally {
-    releaseCanvasMemory(canvas);
-  }
+  return generateInpaintedPatchResult(srcCanvas, nx, ny, nw, nh, opts).dataUrl;
 }
 
 export async function generateInpaintedPatchPngBytes(

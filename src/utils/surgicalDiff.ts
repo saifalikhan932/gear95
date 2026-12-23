@@ -184,14 +184,15 @@ export function computeSurgicalTextDiff(opts: {
             const dg = data[idx + 1] - gRef;
             const db = data[idx + 2] - bRef;
             const dSq = dr * dr + dg * dg + db * db;
-            if (dSq > 22 * 22) {
+            if (dSq > 30 * 30) {
               colInk++;
             }
           }
           colInkScores.push({ col, ink: colInk });
         }
 
-        // Find contiguous zero-ink whitespace gutter run closest to targetCol and center inside it
+        // Find contiguous zero-ink whitespace gutter run closest to targetCol and bias right half
+        // so preceding punctuation (e.g. ":") is 100% protected when padLeft = 0px
         let bestZeroCenter = -1;
         let bestZeroDist = Infinity;
         let idx = 0;
@@ -201,11 +202,14 @@ export function computeSurgicalTextDiff(opts: {
             while (end + 1 < colInkScores.length && colInkScores[end + 1].ink === 0) {
               end++;
             }
-            const centerCol = Math.round((colInkScores[idx].col + colInkScores[end].col) / 2);
-            const dist = Math.abs(centerCol - targetCol);
+            const chosenCol = Math.min(
+              colInkScores[end].col,
+              Math.max(colInkScores[idx].col, Math.round(colInkScores[idx].col + (colInkScores[end].col - colInkScores[idx].col) * 0.6))
+            );
+            const dist = Math.abs(chosenCol - targetCol);
             if (dist < bestZeroDist) {
               bestZeroDist = dist;
-              bestZeroCenter = centerCol;
+              bestZeroCenter = chosenCol;
             }
             idx = end + 1;
           } else {

@@ -331,7 +331,8 @@ export async function exportEditedPdf(
         const textToRender = hasUntouchedPrefix ? surgical.newTailText : patch.newText;
         const isUnicode = !patch.deleted && containsNonWinAnsi(textToRender);
 
-        // Expand erase rectangle by +4px on all sides (protecting untouched prefix & neighbor rows)
+        // Expand erase rectangle by 0px on left and +3px on right/top/bottom
+        // (protects left neighbor labels like ":" in "DOB: " and nearby rows)
         const eraseRect = computeExpandedEraseRect(
           effectiveNx,
           patch.ny,
