@@ -7,8 +7,16 @@ function colorDistSq(a: [number, number, number], b: [number, number, number]): 
   return dr * dr + dg * dg + db * db;
 }
 
+function rgbLuminance(p: [number, number, number]): number {
+  return p[0] * 0.299 + p[1] * 0.587 + p[2] * 0.114;
+}
+
 function clampByte(v: number): number {
   return Math.max(0, Math.min(255, Math.round(v)));
+}
+
+function clampDelta(v: number, maxAbs = 22): number {
+  return Math.max(-maxAbs, Math.min(maxAbs, v));
 }
 
 /**
@@ -50,10 +58,6 @@ function findSurfaceReferenceRgb(
   ];
 }
 
-/**
- * Bridges any occasional dark-ink column gaps along the horizontal scanline using ONLY
- * nearest valid adjacent columns (never pulling from outside the erased X range).
- */
 function interpolateScanline(
   line: Array<[number, number, number] | null>,
   fallback: [number, number, number]
@@ -131,6 +135,8 @@ export interface ErasePatchRect {
 export interface EraseRectOptions {
   pageWidthPts: number;
   pageHeightPts: number;
+  /** Optional rendered width of replacement text in PDF points; expands box to max(oldWidth, newWidth) + 4px */
+  targetNewWidthPts?: number;
   srcCanvas?: HTMLCanvasElement | null;
   hasUntouchedPrefix?: boolean;
   selfSpanId?: string;
@@ -144,9 +150,9 @@ export interface EraseRectOptions {
 }
 
 /**
- * Expands the erase rectangle by 0px on the left (so neighboring punctuation/labels such as
- * ":" in "DOB: 03/09/1999" or "Address:" are NEVER clipped) and +3px on right, top, and
- * bottom so anti-aliased glyph fringes are completely erased without touching adjacent rows.
+ * Expands the clean erase box to Math.max(oldWidth, newWidth) + 4px with 0px left overhang
+ * (so ":" in "DOB:" never clips) and +4px right/top/bottom (safely clamped against
+ * adjacent rows and separate right-hand neighbor fields so surrounding text stays untouched).
  */
 export function computeExpandedEraseRect(
   nx: number,
@@ -162,28 +168,35 @@ export function computeExpandedEraseRect(
   const ch = canvas?.height || phPts;
   const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
 
-  const basePadPts = 3;
-  const minBitmapPx = 3;
+  const basePadPts = 4;
+  const minBitmapPx = 4;
 
   // NEVER expand to the left of the selected text item's exact X-origin
   const padLeftNorm = 0;
-  let padRightNorm = Math.max(basePadPts / pwPts, minBitmapPx / cw);
+
+  const newNormW =
+    opts.targetNewWidthPts && opts.targetNewWidthPts > 0
+      ? opts.targetNewWidthPts / pwPts
+      : nw;
+  const coreNormW = Math.max(nw, newNormW);
+
+  let rightUnclamped = nx + coreNormW + Math.max(basePadPts / pwPts, minBitmapPx / cw);
   let padTopNorm = Math.max(basePadPts / phPts, minBitmapPx / ch);
   let padBottomNorm = Math.max(basePadPts / phPts, minBitmapPx / ch);
 
-  // 1. Clamp cleanly against known neighbor spans so adjacent rows/fields stay intact
+  // 1. Clamp cleanly against known neighbor spans so adjacent rows/columns stay intact
   if (opts.neighborSpans && opts.neighborSpans.length > 0) {
     const hPadMargin = 1.2 / pwPts;
     const vPadMargin = 1.2 / phPts;
     for (const nb of opts.neighborSpans) {
       if (opts.selfSpanId && nb.id === opts.selfSpanId) continue;
 
-      const xOverlap =
+      const xOverlapOld =
         Math.min(nx + nw, nb.nx + nb.nw) - Math.max(nx, nb.nx) > -0.002;
       const yOverlap =
         Math.min(ny + nh, nb.ny + nb.nh) - Math.max(ny, nb.ny) > -0.002;
 
-      if (xOverlap) {
+      if (xOverlapOld) {
         if (nb.ny + nb.nh <= ny + 0.002) {
           const gapAbove = Math.max(0, ny - (nb.ny + nb.nh));
           padTopNorm = Math.min(
@@ -201,18 +214,14 @@ export function computeExpandedEraseRect(
       }
 
       if (yOverlap && !opts.hasUntouchedPrefix) {
-        if (nb.nx >= nx + nw - 0.002) {
-          const gapRight = Math.max(0, nb.nx - (nx + nw));
-          padRightNorm = Math.min(
-            padRightNorm,
-            Math.max(minBitmapPx / cw, gapRight - hPadMargin)
-          );
+        if (nb.nx >= nx + nw - 0.002 && nb.nx < rightUnclamped) {
+          rightUnclamped = Math.max(nx + nw, nb.nx - hPadMargin);
         }
       }
     }
   }
 
-  // 2. Canvas ink-aware guard: keeps adjacent lines/borders intact when spacing is ultra tight
+  // 2. Canvas ink-aware guard: keeps adjacent lines/borders intact when spacing is tight
   if (ctx && cw > 16 && ch > 16) {
     try {
       const boxPxX = Math.max(0, Math.min(cw - 1, Math.floor(nx * cw)));
@@ -220,13 +229,9 @@ export function computeExpandedEraseRect(
       const boxPxW = Math.max(4, Math.min(cw - boxPxX, Math.ceil(nw * cw)));
       const boxPxH = Math.max(4, Math.min(ch - boxPxY, Math.ceil(nh * ch)));
 
-      // Establish clean local background reference from exterior strip directly above/below
       const probePad = Math.max(
         14,
-        Math.min(
-          32,
-          Math.ceil(Math.max(padRightNorm * cw, padTopNorm * ch, padBottomNorm * ch)) + 4
-        )
+        Math.min(36, Math.ceil(Math.max(padTopNorm * ch, padBottomNorm * ch)) + 6)
       );
       const pX = Math.max(0, boxPxX - probePad);
       const pY = Math.max(0, boxPxY - probePad);
@@ -242,13 +247,12 @@ export function computeExpandedEraseRect(
 
       const surfSamples: Array<[number, number, number]> = [];
       for (let c = boxPxX; c < boxPxX + boxPxW; c += Math.max(1, Math.floor(boxPxW / 24))) {
-        if (boxPxY - 4 >= pY) surfSamples.push(getBufPx(c, boxPxY - 4));
-        if (boxPxY + boxPxH + 3 < pY + pH) surfSamples.push(getBufPx(c, boxPxY + boxPxH + 3));
+        if (boxPxY - 5 >= pY) surfSamples.push(getBufPx(c, boxPxY - 5));
+        if (boxPxY + boxPxH + 4 < pY + pH) surfSamples.push(getBufPx(c, boxPxY + boxPxH + 4));
       }
       const surfRef = findSurfaceReferenceRgb(surfSamples);
       const inkThreshSq = 36 * 36;
 
-      // Guard top/bottom expansion against separate adjacent rows separated by a clean gap
       const scanVerticalGuard = (dir: -1 | 1, currentNorm: number): number => {
         const maxSteps = Math.min(
           dir === -1 ? boxPxY : ch - (boxPxY + boxPxH),
@@ -271,7 +275,6 @@ export function computeExpandedEraseRect(
             cleanRowStreak++;
             lastSafeStep = d;
           } else if (cleanRowStreak >= 2 && inkFrac >= 0.04) {
-            // Crossed clean inter-line gap into another text line or border rule
             return Math.min(currentNorm, Math.max(minBitmapPx, lastSafeStep - 1) / ch);
           } else if (cleanRowStreak === 0) {
             lastSafeStep = d;
@@ -283,13 +286,13 @@ export function computeExpandedEraseRect(
       padTopNorm = scanVerticalGuard(-1, padTopNorm);
       padBottomNorm = scanVerticalGuard(1, padBottomNorm);
     } catch {
-      // keep neighbor-clamped +3px padding on any read error
+      // keep neighbor-clamped padding on read error
     }
   }
 
   const left = Math.max(0, nx);
   const top = Math.max(0, ny - padTopNorm);
-  const right = Math.min(1, nx + nw + padRightNorm);
+  const right = Math.min(1, Math.max(nx + nw, rightUnclamped));
   const bottom = Math.min(1, ny + nh + padBottomNorm);
 
   return {
@@ -297,7 +300,7 @@ export function computeExpandedEraseRect(
     ny: top,
     nw: Math.max(0.002, right - left),
     nh: Math.max(0.002, bottom - top),
-    padLeftNorm: 0,
+    padLeftNorm,
     padRightNorm: right - (nx + nw),
     padTopNorm: ny - top,
     padBottomNorm: bottom - (ny + nh),
@@ -305,19 +308,18 @@ export function computeExpandedEraseRect(
 }
 
 export interface InpaintPatchOptions {
-  /** Logical page width in PDF points / CSS px at zoom 1 so 4px-8px bands stay consistent across DPIs */
+  /** Logical page width in PDF points / CSS px at zoom 1 so 5px-12px bands stay consistent across DPIs */
   pageWidthPts?: number;
 }
 
 /**
- * Strict vertical-column background reconstruction for colored & textured PDFs (Voter ID,
- * Aadhaar, gradients, horizontal bands):
- * - Samples clean background pixels STRICTLY directly ABOVE (4px-8px above) and directly
- *   BELOW (4px-8px below) each erased X-coordinate inside [px .. px + pw - 1] — never pulling
- *   pale/bluish colors from far left or right areas.
- * - Filters out any adjacent-row dark ink outliers per local column cluster.
- * - Fills the entire +4px-expanded erase rectangle 100% OPAQUE (alpha = 255) by interpolating
- *   top-to-bottom per X column, eliminating 100% of faint old-text ghosting.
+ * Wave-Line & Texture Pattern Background Reconstruction:
+ * 1. Builds a strict >= 3px dark-ink exclusion mask so NO pixel inside the box OR within 3px of
+ *    old/adjacent character ink is ever sampled.
+ * 2. Samples background texture strips 5px-12px directly ABOVE & BELOW (top-to-bottom per X column)
+ *    plus matching surface 5px-12px LEFT & RIGHT horizontal phase-shifted texture strips.
+ * 3. Blends vertical base tint + diagonal/wave slope projection + high-pass phase-shifted wave
+ *    detail into a 100% opaque (alpha=255) patch preserving golden-cream tint & fine security waves.
  */
 export function renderInpaintedPatchCanvas(
   srcCanvas: HTMLCanvasElement,
@@ -350,188 +352,384 @@ export function renderInpaintedPatchCanvas(
     return { canvas: out, fallbackColor: '#FFFFFF' };
   }
 
-  // Scale 4px-8px vertical sampling band cleanly to canvas DPI (matches preview and 300-DPI export)
+  // Scale 5px-12px sampling annulus & 3px ink halo cleanly to canvas DPI (2.5x preview vs 4x export)
   const effectiveDpr = opts?.pageWidthPts ? cw / Math.max(1, opts.pageWidthPts) : 2.5;
-  const bandScale = Math.max(1, Math.min(2, effectiveDpr / 2.5));
-  const bandMin = Math.max(4, Math.round(4 * bandScale));
-  const bandMax = Math.max(8, Math.round(8 * bandScale));
+  const bandScale = Math.max(1, Math.min(2.2, effectiveDpr / 2.5));
+  const bandMin = Math.max(5, Math.round(5 * bandScale));
+  const bandMax = Math.max(12, Math.round(12 * bandScale));
+  const inkExclRad = Math.max(3, Math.round(3 * bandScale));
 
-  // Read strictly vertical strip [px .. px + pw - 1] above and below (NEVER outside horizontal bounds!)
+  const rx = Math.max(0, px - bandMax);
   const ry = Math.max(0, py - bandMax);
+  const rxEnd = Math.min(cw, px + pw + bandMax);
   const ryEnd = Math.min(ch, py + ph + bandMax);
+  const rw = Math.max(1, rxEnd - rx);
   const rh = Math.max(1, ryEnd - ry);
 
-  const imgData = srcCtx.getImageData(px, ry, pw, rh).data;
-  const getColPx = (col: number, absY: number): [number, number, number] => {
-    const c = Math.max(0, Math.min(pw - 1, col));
+  const imgData = srcCtx.getImageData(rx, ry, rw, rh).data;
+  const getPx = (absX: number, absY: number): [number, number, number] => {
+    const x = Math.max(rx, Math.min(rxEnd - 1, absX)) - rx;
     const y = Math.max(ry, Math.min(ryEnd - 1, absY)) - ry;
-    const idx = (y * pw + c) * 4;
+    const idx = (y * rw + x) * 4;
     return [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
   };
 
-  // Row bounds strictly 4px-8px ABOVE py and 4px-8px BELOW (py + ph - 1)
+  // Vertical sampling rows strictly 5px-12px above & below [px .. px + pw - 1]
   const aboveYStart = Math.max(0, py - bandMax);
-  const aboveYEnd = Math.max(0, py - bandMin); // inclusive when aboveYStart <= aboveYEnd
-  const hasAboveBand = py - bandMin >= 0 && aboveYEnd >= aboveYStart;
+  const aboveYEnd = Math.max(0, py - bandMin);
+  const hasAbove = py - bandMin >= 0 && aboveYEnd >= aboveYStart;
 
   const bottomEdgeY = py + ph - 1;
   const belowYStart = Math.min(ch - 1, bottomEdgeY + bandMin);
   const belowYEnd = Math.min(ch - 1, bottomEdgeY + bandMax);
-  const hasBelowBand = bottomEdgeY + bandMin < ch && belowYEnd >= belowYStart;
+  const hasBelow = bottomEdgeY + bandMin < ch && belowYEnd >= belowYStart;
 
-  const collectBandSamples = (y0: number, y1: number): Array<[number, number, number]> => {
+  // Establish clean vertical surface cluster reference strictly from vertical 5px-12px strips
+  const collectVertSamples = (y0: number, y1: number): Array<[number, number, number]> => {
     const pts: Array<[number, number, number]> = [];
-    const colStep = Math.max(1, Math.floor(pw / 64));
-    for (let c = 0; c < pw; c += colStep) {
+    const cStep = Math.max(1, Math.floor(pw / 64));
+    for (let c = 0; c < pw; c += cStep) {
       for (let ay = y0; ay <= y1; ay++) {
-        pts.push(getColPx(c, ay));
+        pts.push(getPx(px + c, ay));
       }
     }
     return pts;
   };
 
-  const aboveAll = hasAboveBand ? collectBandSamples(aboveYStart, aboveYEnd) : [];
-  const belowAll = hasBelowBand ? collectBandSamples(belowYStart, belowYEnd) : [];
+  const aboveRawPts = hasAbove ? collectVertSamples(aboveYStart, aboveYEnd) : [];
+  const belowRawPts = hasBelow ? collectVertSamples(belowYStart, belowYEnd) : [];
+  const topGlobalRef =
+    aboveRawPts.length > 0
+      ? findSurfaceReferenceRgb(aboveRawPts)
+      : findSurfaceReferenceRgb(belowRawPts);
+  const bottomGlobalRef =
+    belowRawPts.length > 0 ? findSurfaceReferenceRgb(belowRawPts) : topGlobalRef;
+  const cardSurfaceRef: [number, number, number] = [
+    Math.round((topGlobalRef[0] + bottomGlobalRef[0]) * 0.5),
+    Math.round((topGlobalRef[1] + bottomGlobalRef[1]) * 0.5),
+    Math.round((topGlobalRef[2] + bottomGlobalRef[2]) * 0.5),
+  ];
+  const cardSurfaceLum = rgbLuminance(cardSurfaceRef);
 
-  const globalTopRef =
-    aboveAll.length > 0
-      ? findSurfaceReferenceRgb(aboveAll)
-      : findSurfaceReferenceRgb(belowAll);
-  const globalBottomRef =
-    belowAll.length > 0
-      ? findSurfaceReferenceRgb(belowAll)
-      : globalTopRef;
+  // Build strict 3px-dilated dark-ink exclusion mask across the full outer window
+  // NEVER sample inside the erase box OR within 3px of any dark character ink!
+  const inkExcluded = new Uint8Array(rw * rh);
+  const rawDark = new Uint8Array(rw * rh);
 
-  const cleanDistSqThresh = 42 * 42;
+  for (let y = 0; y < rh; y++) {
+    const absY = ry + y;
+    for (let x = 0; x < rw; x++) {
+      const absX = rx + x;
+      const inOrNearBox =
+        absX >= px - inkExclRad &&
+        absX < px + pw + inkExclRad &&
+        absY >= py - inkExclRad &&
+        absY < py + ph + inkExclRad;
+      if (inOrNearBox) {
+        inkExcluded[y * rw + x] = 1;
+        continue;
+      }
 
-  const sampleColumnBand = (
+      const p = getPx(absX, absY);
+      const ref = absY < py + ph * 0.5 ? topGlobalRef : bottomGlobalRef;
+      const refLum = rgbLuminance(ref);
+      const pLum = rgbLuminance(p);
+      // Filter dark ink while preserving gentle golden/cream diagonal wave lines
+      if (refLum - pLum > 34 || colorDistSq(p, ref) > 48 * 48) {
+        rawDark[y * rw + x] = 1;
+      }
+    }
+  }
+
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      if (!rawDark[y * rw + x]) continue;
+      const yMin = Math.max(0, y - inkExclRad);
+      const yMax = Math.min(rh - 1, y + inkExclRad);
+      const xMin = Math.max(0, x - inkExclRad);
+      const xMax = Math.min(rw - 1, x + inkExclRad);
+      for (let yy = yMin; yy <= yMax; yy++) {
+        for (let xx = xMin; xx <= xMax; xx++) {
+          inkExcluded[yy * rw + xx] = 1;
+        }
+      }
+    }
+  }
+
+  const isCleanValid = (absX: number, absY: number): boolean => {
+    if (absX < rx || absX >= rxEnd || absY < ry || absY >= ryEnd) return false;
+    return inkExcluded[(absY - ry) * rw + (absX - rx)] === 0;
+  };
+
+  // Sample per-column clean vertical bases strictly from 5px-12px ABOVE and BELOW
+  const cleanToleranceSq = 40 * 40;
+  const sampleVertColumn = (
     col: number,
     y0: number,
     y1: number,
-    fallbackY0: number,
-    fallbackY1: number,
-    hasMain: boolean,
-    hasFallback: boolean,
     globalRef: [number, number, number]
   ): [number, number, number] | null => {
-    // Compute tight local surface ref (+/- 10px around col) to preserve gradual horizontal card tints
+    const absX = px + col;
     let localRef = globalRef;
-    if (pw > 24 && hasMain) {
-      const localPts: Array<[number, number, number]> = [];
-      const lcStart = Math.max(0, col - 10);
-      const lcEnd = Math.min(pw - 1, col + 10);
-      for (let lc = lcStart; lc <= lcEnd; lc += 2) {
+    if (pw > 24) {
+      const lPts: Array<[number, number, number]> = [];
+      for (let lc = Math.max(0, col - 10); lc <= Math.min(pw - 1, col + 10); lc += 2) {
         for (let ay = y0; ay <= y1; ay++) {
-          localPts.push(getColPx(lc, ay));
+          if (isCleanValid(px + lc, ay)) {
+            lPts.push(getPx(px + lc, ay));
+          }
         }
       }
-      if (localPts.length >= 6) {
-        localRef = findSurfaceReferenceRgb(localPts);
+      if (lPts.length >= 6) {
+        localRef = findSurfaceReferenceRgb(lPts);
       }
     }
 
-    const collectCleanInCol = (sy0: number, sy1: number): Array<[number, number, number]> => {
-      const matches: Array<[number, number, number]> = [];
-      for (let ay = sy0; ay <= sy1; ay++) {
-        const p = getColPx(col, ay);
-        if (colorDistSq(p, localRef) <= cleanDistSqThresh) {
-          matches.push(p);
-        }
-      }
-      return matches;
-    };
-
-    if (hasMain) {
-      const cleanMain = collectCleanInCol(y0, y1);
-      if (cleanMain.length > 0) {
-        return medianChannelRgb(cleanMain);
+    const validPts: Array<[number, number, number]> = [];
+    for (let ay = y0; ay <= y1; ay++) {
+      if (!isCleanValid(absX, ay)) continue;
+      const p = getPx(absX, ay);
+      if (colorDistSq(p, localRef) <= cleanToleranceSq) {
+        validPts.push(p);
       }
     }
-
-    // Immediate fallback strictly in the same vertical column (just outside the +4px erase border)
-    if (hasFallback) {
-      const cleanClose = collectCleanInCol(fallbackY0, fallbackY1);
-      if (cleanClose.length > 0) {
-        return medianChannelRgb(cleanClose);
-      }
-    }
-
-    return null;
+    if (validPts.length === 0) return null;
+    return medianChannelRgb(validPts);
   };
-
-  const aboveFallbackY0 = Math.max(0, py - (bandMin - 1));
-  const aboveFallbackY1 = py - 1;
-  const hasAboveFallback = py - 1 >= 0 && aboveFallbackY1 >= aboveFallbackY0;
-
-  const belowFallbackY0 = Math.min(ch - 1, bottomEdgeY + 1);
-  const belowFallbackY1 = Math.min(ch - 1, bottomEdgeY + (bandMin - 1));
-  const hasBelowFallback = bottomEdgeY + 1 < ch && belowFallbackY1 >= belowFallbackY0;
 
   const topRaw: Array<[number, number, number] | null> = new Array(pw);
   const bottomRaw: Array<[number, number, number] | null> = new Array(pw);
 
   for (let c = 0; c < pw; c++) {
-    topRaw[c] = sampleColumnBand(
-      c,
-      aboveYStart,
-      aboveYEnd,
-      aboveFallbackY0,
-      aboveFallbackY1,
-      hasAboveBand,
-      hasAboveFallback,
-      globalTopRef
-    );
-    bottomRaw[c] = sampleColumnBand(
-      c,
-      belowYStart,
-      belowYEnd,
-      belowFallbackY0,
-      belowFallbackY1,
-      hasBelowBand,
-      hasBelowFallback,
-      globalBottomRef
-    );
+    topRaw[c] = hasAbove ? sampleVertColumn(c, aboveYStart, aboveYEnd, topGlobalRef) : null;
+    bottomRaw[c] = hasBelow ? sampleVertColumn(c, belowYStart, belowYEnd, bottomGlobalRef) : null;
   }
 
-  let topLine = interpolateScanline(topRaw, globalTopRef);
-  let bottomLine = interpolateScanline(bottomRaw, globalBottomRef);
+  let topLine = interpolateScanline(topRaw, topGlobalRef);
+  let bottomLine = interpolateScanline(bottomRaw, bottomGlobalRef);
 
-  // If box sits directly against the top/bottom page edge without exterior samples on one side,
-  // mirror cleanly from the opposite valid vertical column
-  if (!hasAboveBand && !hasAboveFallback && (hasBelowBand || hasBelowFallback)) {
-    topLine = bottomLine.map((pxRgb) => [...pxRgb]);
-  } else if (!hasBelowBand && !hasBelowFallback && (hasAboveBand || hasAboveFallback)) {
-    bottomLine = topLine.map((pxRgb) => [...pxRgb]);
+  if (!hasAbove && hasBelow) {
+    topLine = bottomLine.map((p) => [...p]);
+  } else if (!hasBelow && hasAbove) {
+    bottomLine = topLine.map((p) => [...p]);
   }
 
-  // Reconstruct 100% OPAQUE background via strict per-column top-to-bottom linear interpolation
+  // Detect subtle diagonal/wave slope inside 5px-12px vertical strips for continuous wave propagation
+  let bestWaveSlope = 0;
+  if (hasAbove && aboveYEnd - aboveYStart >= 3 && pw >= 16) {
+    const candidateSlopes = [-1.5, -1, -0.5, 0, 0.5, 1, 1.5];
+    let bestEnergy = Infinity;
+    for (const s of candidateSlopes) {
+      let diffSum = 0;
+      let count = 0;
+      for (let ay = aboveYStart + 2; ay <= aboveYEnd; ay++) {
+        for (let c = 4; c < pw - 4; c += 2) {
+          const sx = Math.round(px + c - s * 2);
+          if (!isCleanValid(px + c, ay) || !isCleanValid(sx, ay - 2)) continue;
+          const p1 = getPx(px + c, ay);
+          const p2 = getPx(sx, ay - 2);
+          diffSum += colorDistSq(p1, p2);
+          count++;
+        }
+      }
+      if (count >= 12) {
+        const avgErr = diffSum / count;
+        // Prefer crisp directional match, slight bias toward gentle non-zero diagonal waves only if clearly better
+        const penalty = s === 0 ? 0 : 4;
+        if (avgErr + penalty < bestEnergy) {
+          bestEnergy = avgErr + penalty;
+          bestWaveSlope = s;
+        }
+      }
+    }
+  }
+
+  // Inspect 5px-12px LEFT & RIGHT horizontal texture strips (only blend if matching card surface tint)
+  const leftXStart = Math.max(0, px - bandMax);
+  const leftXEnd = Math.max(0, px - bandMin);
+  const hasLeftZone = px - bandMin >= 0 && leftXEnd >= leftXStart;
+
+  const rightEdgeX = px + pw - 1;
+  const rightXStart = Math.min(cw - 1, rightEdgeX + bandMin);
+  const rightXEnd = Math.min(cw - 1, rightEdgeX + bandMax);
+  const hasRightZone = rightEdgeX + bandMin < cw && rightXEnd >= rightXStart;
+
+  const buildMatchingHorizStrip = (
+    hxStart: number,
+    hxEnd: number
+  ): {
+    enabled: boolean;
+    cols: number;
+    grid: Array<Array<[number, number, number] | null>>;
+    rowMean: Array<[number, number, number]>;
+  } => {
+    const hCols = Math.max(0, hxEnd - hxStart + 1);
+    const pts: Array<[number, number, number]> = [];
+    const grid: Array<Array<[number, number, number] | null>> = new Array(ph);
+    const rowMean: Array<[number, number, number]> = new Array(ph);
+
+    for (let r = 0; r < ph; r++) {
+      const rowArr: Array<[number, number, number] | null> = new Array(hCols).fill(null);
+      const cleanInRow: Array<[number, number, number]> = [];
+      for (let hc = 0; hc < hCols; hc++) {
+        const ax = hxStart + hc;
+        const ay = py + r;
+        if (!isCleanValid(ax, ay)) continue;
+        const p = getPx(ax, ay);
+        if (colorDistSq(p, cardSurfaceRef) <= 30 * 30) {
+          rowArr[hc] = p;
+          cleanInRow.push(p);
+          pts.push(p);
+        }
+      }
+      grid[r] = rowArr;
+      rowMean[r] = cleanInRow.length > 0 ? medianChannelRgb(cleanInRow) : [...cardSurfaceRef];
+    }
+
+    if (pts.length < Math.max(8, ph)) {
+      return { enabled: false, cols: hCols, grid, rowMean };
+    }
+    const stripRef = findSurfaceReferenceRgb(pts);
+    // Reject foreign color zones (e.g. bluish header / white photo margin on left of Voter ID)
+    const matchesCardSurface = colorDistSq(stripRef, cardSurfaceRef) <= 28 * 28;
+    return { enabled: matchesCardSurface, cols: hCols, grid, rowMean };
+  };
+
+  const leftStrip = hasLeftZone
+    ? buildMatchingHorizStrip(leftXStart, leftXEnd)
+    : { enabled: false, cols: 0, grid: [], rowMean: [] };
+  const rightStrip = hasRightZone
+    ? buildMatchingHorizStrip(rightXStart, rightXEnd)
+    : { enabled: false, cols: 0, grid: [], rowMean: [] };
+
+  const aboveBandRows = Math.max(1, aboveYEnd - aboveYStart + 1);
+  const belowBandRows = Math.max(1, belowYEnd - belowYStart + 1);
+
+  // Reconstruct 100% opaque surface combining:
+  // (A) vertical top-to-bottom per-column interpolation,
+  // (B) diagonal/wave phase texture from 5px-12px above/below strips,
+  // (C) matching phase-shifted 5px-12px left/right horizontal texture strips.
   const patchImageData = oCtx.createImageData(pw, ph);
   const dest = patchImageData.data;
 
   for (let r = 0; r < ph; r++) {
     const v = ph <= 1 ? 0.5 : (r + 0.5) / ph;
+    const distToEdgeY = Math.min(r, ph - 1 - r);
+    const seamSmoothY = Math.min(1, (distToEdgeY + 0.5) / Math.max(2, ph * 0.12));
+
     for (let c = 0; c < pw; c++) {
+      const u = pw <= 1 ? 0.5 : (c + 0.5) / pw;
       const tPx = topLine[c];
       const bPx = bottomLine[c];
+
+      let outR = tPx[0] * (1 - v) + bPx[0] * v;
+      let outG = tPx[1] * (1 - v) + bPx[1] * v;
+      let outB = tPx[2] * (1 - v) + bPx[2] * v;
+
+      // Blend fine diagonal / wave texture detail projected from 5px-12px above/below
+      let waveR = 0;
+      let waveG = 0;
+      let waveB = 0;
+      let waveWeight = 0;
+
+      if (hasAbove) {
+        const srcColTop = Math.max(
+          0,
+          Math.min(pw - 1, Math.round(c - bestWaveSlope * (r + bandMin)))
+        );
+        const phaseRowTop = aboveYEnd - (r % aboveBandRows);
+        if (isCleanValid(px + srcColTop, phaseRowTop)) {
+          const texTop = getPx(px + srcColTop, phaseRowTop);
+          const baseTop = topLine[srcColTop];
+          const wTop = (1 - v) * seamSmoothY;
+          waveR += clampDelta(texTop[0] - baseTop[0]) * wTop;
+          waveG += clampDelta(texTop[1] - baseTop[1]) * wTop;
+          waveB += clampDelta(texTop[2] - baseTop[2]) * wTop;
+          waveWeight += wTop;
+        }
+      }
+
+      if (hasBelow) {
+        const srcColBot = Math.max(
+          0,
+          Math.min(pw - 1, Math.round(c + bestWaveSlope * (ph - 1 - r + bandMin)))
+        );
+        const phaseRowBot = belowYStart + ((ph - 1 - r) % belowBandRows);
+        if (isCleanValid(px + srcColBot, phaseRowBot)) {
+          const texBot = getPx(px + srcColBot, phaseRowBot);
+          const baseBot = bottomLine[srcColBot];
+          const wBot = v * seamSmoothY;
+          waveR += clampDelta(texBot[0] - baseBot[0]) * wBot;
+          waveG += clampDelta(texBot[1] - baseBot[1]) * wBot;
+          waveB += clampDelta(texBot[2] - baseBot[2]) * wBot;
+          waveWeight += wBot;
+        }
+      }
+
+      // Blend horizontal phase-shifted texture strips (only from matching card surface zones)
+      let horizR = 0;
+      let horizG = 0;
+      let horizB = 0;
+      let horizWeight = 0;
+
+      if (leftStrip.enabled && leftStrip.cols > 0) {
+        const hCol = c % leftStrip.cols;
+        const pLeft = leftStrip.grid[r][hCol];
+        if (pLeft) {
+          const mLeft = leftStrip.rowMean[r];
+          const wL = (1 - u) * 0.55;
+          horizR += clampDelta(pLeft[0] - mLeft[0], 18) * wL;
+          horizG += clampDelta(pLeft[1] - mLeft[1], 18) * wL;
+          horizB += clampDelta(pLeft[2] - mLeft[2], 18) * wL;
+          horizWeight += wL;
+        }
+      }
+
+      if (rightStrip.enabled && rightStrip.cols > 0) {
+        const hCol = (pw - 1 - c) % rightStrip.cols;
+        const pRight = rightStrip.grid[r][hCol];
+        if (pRight) {
+          const mRight = rightStrip.rowMean[r];
+          const wR = u * 0.55;
+          horizR += clampDelta(pRight[0] - mRight[0], 18) * wR;
+          horizG += clampDelta(pRight[1] - mRight[1], 18) * wR;
+          horizB += clampDelta(pRight[2] - mRight[2], 18) * wR;
+          horizWeight += wR;
+        }
+      }
+
+      if (waveWeight > 0) {
+        outR += (waveR / waveWeight) * 0.65;
+        outG += (waveG / waveWeight) * 0.65;
+        outB += (waveB / waveWeight) * 0.65;
+      }
+      if (horizWeight > 0) {
+        outR += (horizR / horizWeight) * 0.45;
+        outG += (horizG / horizWeight) * 0.45;
+        outB += (horizB / horizWeight) * 0.45;
+      }
+
+      // Guard against accidental dark noise spikes relative to local card surface
       const idx4 = (r * pw + c) * 4;
-      dest[idx4] = clampByte(tPx[0] * (1 - v) + bPx[0] * v);
-      dest[idx4 + 1] = clampByte(tPx[1] * (1 - v) + bPx[1] * v);
-      dest[idx4 + 2] = clampByte(tPx[2] * (1 - v) + bPx[2] * v);
+      const candLum = outR * 0.299 + outG * 0.587 + outB * 0.114;
+      if (cardSurfaceLum - candLum > 36) {
+        dest[idx4] = clampByte(tPx[0] * (1 - v) + bPx[0] * v);
+        dest[idx4 + 1] = clampByte(tPx[1] * (1 - v) + bPx[1] * v);
+        dest[idx4 + 2] = clampByte(tPx[2] * (1 - v) + bPx[2] * v);
+      } else {
+        dest[idx4] = clampByte(outR);
+        dest[idx4 + 1] = clampByte(outG);
+        dest[idx4 + 2] = clampByte(outB);
+      }
       dest[idx4 + 3] = 255;
     }
   }
 
   oCtx.putImageData(patchImageData, 0, 0);
 
-  const avgRef: [number, number, number] = [
-    Math.round((globalTopRef[0] + globalBottomRef[0]) * 0.5),
-    Math.round((globalTopRef[1] + globalBottomRef[1]) * 0.5),
-    Math.round((globalTopRef[2] + globalBottomRef[2]) * 0.5),
-  ];
-
   const fallbackColor =
     '#' +
-    avgRef
+    cardSurfaceRef
       .map((n) => clampByte(n).toString(16).padStart(2, '0'))
       .join('');
 

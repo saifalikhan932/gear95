@@ -141,6 +141,8 @@ export interface DetectedImageFrame {
 
 export type PdfStandardFont = 'helvetica' | 'times' | 'courier';
 
+export type PdfFontWeight = 400 | 500 | 700;
+
 export interface DetectedTextSpan {
   id: string;
   pageIndex: number; // 0-based page index in original pdf
@@ -153,6 +155,7 @@ export interface DetectedTextSpan {
   /** Original PDF font size in points */
   fontSizePts: number;
   fontFamily: PdfStandardFont;
+  fontWeight?: PdfFontWeight;
   isBold: boolean;
   isItalic: boolean;
   textColor: string;
@@ -174,6 +177,7 @@ export interface TextEditPatch {
   newText: string;
   fontSizePts: number;
   fontFamily: PdfStandardFont;
+  fontWeight?: PdfFontWeight;
   isBold: boolean;
   isItalic: boolean;
   textColor: string;
@@ -182,6 +186,7 @@ export interface TextEditPatch {
   letterSpacingEm?: number;
   lineHeightRatio?: number;
   deleted: boolean;
+  styleChanged?: boolean;
 }
 
 export interface EditorObject {
@@ -197,6 +202,7 @@ export interface EditorObject {
   text?: string;
   fontSizePts?: number;
   fontFamily?: PdfStandardFont;
+  fontWeight?: PdfFontWeight;
   isBold?: boolean;
   isItalic?: boolean;
   color?: string;

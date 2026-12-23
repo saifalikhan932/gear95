@@ -1,6 +1,7 @@
 import * as pdfjsLib from 'pdfjs-dist';
-import type { DetectedTextSpan, PdfStandardFont } from '../types/pdf';
+import type { DetectedTextSpan, PdfFontWeight, PdfStandardFont } from '../types/pdf';
 import { yieldToUiThread } from './safeImageRuntime';
+import { getTargetFontCapHeightRatio } from './unicodePdfFonts';
 
 interface RawGlyphRun {
   str: string;
@@ -11,6 +12,7 @@ interface RawGlyphRun {
   baselineY: number; // CSS px
   fontSizePts: number;
   fontFamily: PdfStandardFont;
+  fontWeight: PdfFontWeight;
   isBold: boolean;
   isItalic: boolean;
 }
@@ -23,6 +25,20 @@ function rgbToHex(r: number, g: number, b: number): string {
       .map((n) => n.toString(16).padStart(2, '0'))
       .join('')
   );
+}
+
+function hexToTuple(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '').trim();
+  const full =
+    clean.length === 3
+      ? clean
+          .split('')
+          .map((c) => c + c)
+          .join('')
+      : clean.padEnd(6, '0').slice(0, 6);
+  const num = parseInt(full, 16);
+  if (Number.isNaN(num)) return [17, 24, 39];
+  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
 }
 
 function colorDistSq(a: [number, number, number], b: [number, number, number]): number {
@@ -77,11 +93,21 @@ function dominantBackgroundRgb(pixels: Array<[number, number, number]>): [number
   ];
 }
 
+export interface CanvasSampleStats {
+  bgColor: string;
+  textColor: string;
+  textRgb: [number, number, number];
+  inkRatio: number;
+  strokeRatio: number;
+  capHeightCss: number | null;
+}
+
 /**
  * Strict vertical-column background sampler & core-ink color extractor:
- * Prioritizes vertical columns strictly ABOVE and BELOW the text bounding box (never pulling
- * pale/bluish tints from far left/right areas), then extracts peak-contrast core ink color
- * and median stroke weight ratio so replacement ink matches original text darkness & weight.
+ * - Samples surface tint strictly from vertical columns ABOVE/BELOW (5px-12px outside halo).
+ * - Computes TRUE MEDIAN dark ink RGB from solid core glyph pixels (avoiding harsh #000000
+ *   artifacts on soft charcoal print inks such as #231F20).
+ * - Estimates empirical stroke thickness ratio (400 / 500 / 700) & cap-height in CSS px.
  */
 export function sampleColorsFromCanvas(
   ctx: CanvasRenderingContext2D,
@@ -89,8 +115,9 @@ export function sampleColorsFromCanvas(
   cssX: number,
   cssY: number,
   cssW: number,
-  cssH: number
-): { bgColor: string; textColor: string; inkRatio: number; strokeRatio: number } {
+  cssH: number,
+  baselineCssY?: number
+): CanvasSampleStats {
   const canvasW = ctx.canvas.width;
   const canvasH = ctx.canvas.height;
 
@@ -99,15 +126,22 @@ export function sampleColorsFromCanvas(
   const pw = Math.max(1, Math.floor(cssW * dpr));
   const ph = Math.max(1, Math.floor(cssH * dpr));
 
-  const outerPad = Math.max(6, Math.round(7 * dpr));
-  const haloGap = Math.max(2, Math.round(2 * dpr));
+  const outerPad = Math.max(8, Math.round(10 * dpr));
+  const haloGap = Math.max(3, Math.round(3 * dpr));
   const rx = Math.max(0, px - outerPad);
   const ry = Math.max(0, py - outerPad);
   const rw = Math.min(canvasW - rx, pw + outerPad * 2);
   const rh = Math.min(canvasH - ry, ph + outerPad * 2);
 
   if (rw <= 0 || rh <= 0) {
-    return { bgColor: '#ffffff', textColor: '#0f172a', inkRatio: 0.2, strokeRatio: 0.09 };
+    return {
+      bgColor: '#ffffff',
+      textColor: '#231f20',
+      textRgb: [35, 31, 32],
+      inkRatio: 0.2,
+      strokeRatio: 0.09,
+      capHeightCss: null,
+    };
   }
 
   const imgData = ctx.getImageData(rx, ry, rw, rh).data;
@@ -117,7 +151,7 @@ export function sampleColorsFromCanvas(
   const innerRight = innerLeft + pw;
   const innerBottom = innerTop + ph;
 
-  // Prefer vertical columns strictly ABOVE and BELOW inside [innerLeft .. innerRight]
+  // Sample strictly vertical columns ABOVE and BELOW (>= 3px outside text box)
   const vertBgPixels: Array<[number, number, number]> = [];
   const outerBgPixels: Array<[number, number, number]> = [];
 
@@ -151,10 +185,9 @@ export function sampleColorsFromCanvas(
         ]
       : rawBg;
 
-  // Sample interior glyph core pixels without skipping thin stems
   const bestPixels: Array<{ dist: number; rgb: [number, number, number] }> = [];
   const area = pw * ph;
-  const step = area <= 12000 ? 1 : Math.max(1, Math.floor(area / 3000));
+  const step = area <= 16000 ? 1 : Math.max(1, Math.floor(area / 4000));
   let counter = 0;
   let totalSampled = 0;
   let maxDist = 0;
@@ -174,44 +207,33 @@ export function sampleColorsFromCanvas(
   }
 
   const bgLum = bgRgb[0] * 0.299 + bgRgb[1] * 0.587 + bgRgb[2] * 0.114;
-  let textRgb: [number, number, number] = bgLum < 128 ? [255, 255, 255] : [15, 23, 42];
+  let textRgb: [number, number, number] = bgLum < 128 ? [255, 255, 255] : [35, 31, 32];
 
   if (bestPixels.length > 0) {
     bestPixels.sort((a, b) => b.dist - a.dist);
-    const coreThresh = Math.max(1600, maxDist * 0.72);
+    // Select genuine solid glyph center core pixels (median preserves exact print charcoal RGB
+    // like #231F20 without over-darkening to artificial #000000 or diluting with AA fringe)
+    const coreThresh = Math.max(1400, maxDist * 0.66);
     const strongPixels = bestPixels.filter((p) => p.dist >= coreThresh);
-    const pool = strongPixels.length >= 3 ? strongPixels : bestPixels;
-    const topSliceLen = Math.max(1, Math.min(pool.length, Math.ceil(pool.length * 0.08)));
-    const topSlice = pool.slice(0, Math.max(2, Math.min(pool.length, topSliceLen)));
+    const pool = strongPixels.length >= 4 ? strongPixels : bestPixels;
+    const coreSliceLen = Math.max(3, Math.min(pool.length, Math.ceil(pool.length * 0.22)));
+    const coreSlice = pool.slice(0, coreSliceLen);
 
     textRgb = [
-      medianChannel(topSlice.map((p) => p.rgb[0])),
-      medianChannel(topSlice.map((p) => p.rgb[1])),
-      medianChannel(topSlice.map((p) => p.rgb[2])),
+      medianChannel(coreSlice.map((p) => p.rgb[0])),
+      medianChannel(coreSlice.map((p) => p.rgb[1])),
+      medianChannel(coreSlice.map((p) => p.rgb[2])),
     ];
-
-    // Prevent raster AA halos from brightening dark neutral ink on light/tinted backgrounds
-    if (bgLum > 160) {
-      const maxCh = Math.max(textRgb[0], textRgb[1], textRgb[2]);
-      const minCh = Math.min(textRgb[0], textRgb[1], textRgb[2]);
-      if (maxCh <= 68 && maxCh - minCh <= 20) {
-        const darkestIdx = Math.max(0, Math.floor(topSlice.length * 0.2));
-        const dSortedR = topSlice.map((p) => p.rgb[0]).sort((a, b) => a - b);
-        const dSortedG = topSlice.map((p) => p.rgb[1]).sort((a, b) => a - b);
-        const dSortedB = topSlice.map((p) => p.rgb[2]).sort((a, b) => a - b);
-        textRgb = [dSortedR[darkestIdx], dSortedG[darkestIdx], dSortedB[darkestIdx]];
-      }
-    }
   }
 
-  // Estimate empirical stem thickness relative to font height to catch unlabelled Bold subsets
+  // Estimate empirical stem width relative to font height -> classifies Regular 400 / Medium 500 / Bold 700
   let strokeRatio = 0.09;
   const stemThreshSq = Math.max(900, maxDist * 0.42);
   if (pw >= 8 && ph >= 8 && maxDist > 900) {
     const runWidths: number[] = [];
     const r0 = Math.max(innerTop, Math.floor(innerTop + ph * 0.3));
     const r1 = Math.min(innerBottom, Math.ceil(innerTop + ph * 0.72));
-    for (let row = r0; row < r1; row += Math.max(1, Math.floor((r1 - r0) / 5))) {
+    for (let row = r0; row < r1; row += Math.max(1, Math.floor((r1 - r0) / 6))) {
       let curRun = 0;
       for (let col = Math.max(0, innerLeft); col < Math.min(rw, innerRight); col++) {
         const idx = (row * rw + col) * 4;
@@ -232,11 +254,43 @@ export function sampleColorsFromCanvas(
     }
   }
 
+  // Measure actual cap-height row from bitmap pixels when baselineCssY is available
+  let capHeightCss: number | null = null;
+  if (typeof baselineCssY === 'number' && ph >= 12 && pw >= 12 && maxDist > 1200) {
+    const baseLocalRow = Math.round(baselineCssY * dpr - ry);
+    const capThreshSq = Math.max(1100, maxDist * 0.5);
+    const rowDarkCounts: Array<{ row: number; count: number }> = [];
+    const rStart = Math.max(0, innerTop - 2);
+    const rEnd = Math.min(rh, Math.max(innerTop + 2, baseLocalRow - Math.floor(ph * 0.35)));
+    for (let row = rStart; row < rEnd; row++) {
+      let cnt = 0;
+      for (let col = Math.max(0, innerLeft); col < Math.min(rw, innerRight); col++) {
+        const idx = (row * rw + col) * 4;
+        const p: [number, number, number] = [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
+        if (colorDistSq(p, bgRgb) >= capThreshSq) cnt++;
+      }
+      rowDarkCounts.push({ row, count: cnt });
+    }
+    const maxRowInk = rowDarkCounts.reduce((m, r) => Math.max(m, r.count), 0);
+    if (maxRowInk >= 4) {
+      const capEdgeThresh = Math.max(2, Math.floor(maxRowInk * 0.25));
+      const firstCapRow = rowDarkCounts.find((r) => r.count >= capEdgeThresh);
+      if (firstCapRow) {
+        const capCss = (baseLocalRow - firstCapRow.row) / Math.max(0.5, dpr);
+        if (capCss >= 3 && capCss <= cssH * 1.15) {
+          capHeightCss = capCss;
+        }
+      }
+    }
+  }
+
   return {
     bgColor: rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]),
     textColor: rgbToHex(textRgb[0], textRgb[1], textRgb[2]),
+    textRgb,
     inkRatio: totalSampled > 0 ? bestPixels.length / totalSampled : 0.2,
     strokeRatio,
+    capHeightCss,
   };
 }
 
@@ -245,11 +299,15 @@ function classifyFont(
   styleFontFamily?: string,
   skewX = 0,
   commonFontName?: string
-): { fontFamily: PdfStandardFont; isBold: boolean; isItalic: boolean } {
+): { fontFamily: PdfStandardFont; fontWeight: PdfFontWeight; isBold: boolean; isItalic: boolean } {
   const combined = `${fontName} ${commonFontName || ''} ${styleFontFamily || ''}`.toLowerCase();
-  const isBold = /bold|black|heavy|semibold|demi|medi|\bw?600\b|\bw?700\b|\bw?800\b|\bw?900\b/.test(
-    combined
-  );
+  const isHeavyBold =
+    /bold|black|heavy|extrab|ultrab|\bw?700\b|\bw?800\b|\bw?900\b/.test(combined);
+  const isMedium =
+    !isHeavyBold &&
+    /medium|semibold|demibold|demi|\bmed\b|\bw?500\b|\bw?600\b/.test(combined);
+  const fontWeight: PdfFontWeight = isHeavyBold ? 700 : isMedium ? 500 : 400;
+  const isBold = fontWeight === 700;
   const isItalic =
     /italic|oblique|slant/.test(combined) || Math.abs(skewX) > 0.1;
 
@@ -264,7 +322,7 @@ function classifyFont(
     fontFamily = 'times';
   }
 
-  return { fontFamily, isBold, isItalic };
+  return { fontFamily, fontWeight, isBold, isItalic };
 }
 
 function containsIndicOrCombining(str: string): boolean {
@@ -276,13 +334,15 @@ function estimateLetterSpacingEm(
   cssWidth: number,
   cssFontHeight: number,
   fontFamily: PdfStandardFont,
-  isBold = false
+  isBold = false,
+  fontWeight: PdfFontWeight = 400
 ): number {
   if (containsIndicOrCombining(str)) return 0;
   const cleanLen = str.trim().length;
   if (cleanLen <= 1 || cssFontHeight <= 0) return 0;
   const baseAdvanceRatio = fontFamily === 'courier' ? 0.6 : fontFamily === 'times' ? 0.48 : 0.52;
-  const avgAdvanceRatio = baseAdvanceRatio + (isBold ? 0.035 : 0);
+  const wBoost = fontWeight === 700 || isBold ? 0.035 : fontWeight === 500 ? 0.015 : 0;
+  const avgAdvanceRatio = baseAdvanceRatio + wBoost;
   const expectedWidth = cleanLen * cssFontHeight * avgAdvanceRatio;
   const rawEm = (cssWidth - expectedWidth) / ((cleanLen - 1) * cssFontHeight);
   if (Math.abs(rawEm) < 0.015) return 0;
@@ -306,9 +366,7 @@ export async function extractEditableTextSpans(
     const str = item.str;
     if (!str || !str.trim()) continue;
 
-    // Multiply page viewport transform with item transform
     const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
-    // Font height in CSS px from the vertical scale vector (tx[2], tx[3]) or (tx[0], tx[1])
     const cssFontHeight = Math.hypot(tx[2], tx[3]) || Math.hypot(tx[0], tx[1]) || 12;
     const fontSizePts = cssFontHeight / Math.max(0.1, viewport.scale);
 
@@ -331,12 +389,11 @@ export async function extractEditableTextSpans(
         : 0.85;
     const rawCssW = (item.width || 0) * viewport.scale;
     const cssW = Math.max(4, rawCssW > 1 ? rawCssW : cssFontHeight * str.length * 0.52);
-    // Tightly bound box to glyph metrics so nearby table grid lines remain untouched
     const cssH = Math.max(6, cssFontHeight * 1.08);
     const topY = baselineY - cssFontHeight * ascentRatio;
 
     const skewRatio = tx[2] / Math.max(1, cssFontHeight);
-    const { fontFamily, isBold, isItalic } = classifyFont(
+    const { fontFamily, fontWeight, isBold, isItalic } = classifyFont(
       item.fontName || '',
       style?.fontFamily,
       skewRatio,
@@ -352,12 +409,12 @@ export async function extractEditableTextSpans(
       baselineY,
       fontSizePts,
       fontFamily,
+      fontWeight,
       isBold,
       isItalic,
     });
   }
 
-  // Sort top-to-bottom, left-to-right, and merge adjacent glyph runs/words on the same line
   runs.sort((a, b) => {
     if (Math.abs(a.baselineY - b.baselineY) <= Math.max(a.height, b.height) * 0.35) {
       return a.x - b.x;
@@ -375,6 +432,7 @@ export async function extractEditableTextSpans(
         run.str.trim() === prev.str.trim();
       if (isFauxBoldDup) {
         prev.isBold = true;
+        prev.fontWeight = 700;
         const rightEdge = Math.max(prev.x + prev.width, run.x + run.width);
         prev.width = rightEdge - prev.x;
         continue;
@@ -384,11 +442,9 @@ export async function extractEditableTextSpans(
       const similarSize = Math.abs(prev.fontSizePts - run.fontSizePts) <= 1.6;
       const sameStyle =
         prev.fontFamily === run.fontFamily &&
-        prev.isBold === run.isBold &&
+        prev.fontWeight === run.fontWeight &&
         prev.isItalic === run.isItalic;
       const gap = run.x - (prev.x + prev.width);
-      // Merge intra-word kerning splits (even slightly negative kerning or fallback glyph font switches)
-      // plus same-line words within normal space width without bridging across table columns
       const maxWordGap = prev.height * 1.2;
       const minNegKerning = -Math.max(4, prev.height * 0.45);
       const isTightContinuation = gap >= minNegKerning && gap <= prev.height * 0.14;
@@ -412,53 +468,155 @@ export async function extractEditableTextSpans(
   const vw = Math.max(1, viewport.width);
   const vh = Math.max(1, viewport.height);
 
-  const output: DetectedTextSpan[] = [];
+  interface EnrichedSpan {
+    span: DetectedTextSpan;
+    run: RawGlyphRun;
+    textRgb: [number, number, number];
+  }
+  const enriched: EnrichedSpan[] = [];
+
   for (let idx = 0; idx < merged.length; idx++) {
     if (idx > 0 && idx % 50 === 0) {
       await yieldToUiThread();
     }
     const run = merged[idx];
-    const colors = ctx
-      ? sampleColorsFromCanvas(ctx, dpr, run.x, run.y, run.width, run.height)
-      : { bgColor: '#ffffff', textColor: '#0f172a', inkRatio: 0.2, strokeRatio: 0.09 };
+    const sampled: CanvasSampleStats = ctx
+      ? sampleColorsFromCanvas(ctx, dpr, run.x, run.y, run.width, run.height, run.baselineY)
+      : {
+          bgColor: '#ffffff',
+          textColor: '#231f20',
+          textRgb: [35, 31, 32],
+          inkRatio: 0.2,
+          strokeRatio: 0.09,
+          capHeightCss: null,
+        };
 
-    const inferredBold =
-      run.isBold ||
-      (colors.strokeRatio >= 0.145 &&
-        colors.inkRatio >= 0.2 &&
-        run.str.trim().length >= 2 &&
-        run.width > run.height * 1.1);
+    // Match Regular (400), Medium (500), or Bold (700) stroke weight faithfully
+    let finalWeight: PdfFontWeight = run.fontWeight;
+    let finalBold = run.isBold;
+    if (
+      finalWeight === 400 &&
+      !finalBold &&
+      run.str.trim().length >= 2 &&
+      run.width > run.height * 1.1
+    ) {
+      if (sampled.strokeRatio >= 0.148 && sampled.inkRatio >= 0.2) {
+        finalWeight = 700;
+        finalBold = true;
+      } else if (sampled.strokeRatio >= 0.114 && sampled.inkRatio >= 0.15) {
+        finalWeight = 500;
+      }
+    }
 
-    const cssFontHeight = run.fontSizePts * Math.max(0.1, viewport.scale);
+    // Calibrate font size to match actual rendered cap-height for multi-char uppercase/digit spans
+    let calibratedPts = run.fontSizePts;
+    const capMatches = (run.str.match(/[A-Z0-9]/g) || []).length;
+    if (
+      capMatches >= 2 &&
+      !containsIndicOrCombining(run.str) &&
+      sampled.capHeightCss &&
+      viewport.scale > 0
+    ) {
+      const measuredCapPts = sampled.capHeightCss / viewport.scale;
+      const targetCapRatio = getTargetFontCapHeightRatio(run.fontFamily, finalBold, finalWeight);
+      const expectedCapPts = run.fontSizePts * targetCapRatio;
+      if (expectedCapPts > 2) {
+        const ratio = measuredCapPts / expectedCapPts;
+        if (ratio >= 0.85 && ratio <= 1.16) {
+          calibratedPts = Number((run.fontSizePts * ratio).toFixed(1));
+        }
+      }
+    }
+
+    const cssFontHeight = calibratedPts * Math.max(0.1, viewport.scale);
     const letterSpacingEm = estimateLetterSpacingEm(
       run.str,
       run.width,
       cssFontHeight,
       run.fontFamily,
-      inferredBold
+      finalBold,
+      finalWeight
     );
     const lineHeightRatio = Number(
       Math.max(1, Math.min(1.45, run.height / Math.max(1, cssFontHeight))).toFixed(2)
     );
 
-    output.push({
-      id: `p${pageIndex}-span-${idx}`,
-      pageIndex,
-      str: run.str,
-      nx: Math.max(0, run.x / vw),
-      ny: Math.max(0, run.y / vh),
-      nw: Math.min(1, run.width / vw),
-      nh: Math.min(1, run.height / vh),
-      fontSizePts: Number(run.fontSizePts.toFixed(1)),
-      fontFamily: run.fontFamily,
-      isBold: inferredBold,
-      isItalic: run.isItalic,
-      textColor: colors.textColor,
-      bgColor: colors.bgColor,
-      baselineOffsetRatio: (run.baselineY - run.y) / Math.max(1, run.height),
-      letterSpacingEm,
-      lineHeightRatio,
+    enriched.push({
+      run,
+      textRgb: sampled.textRgb,
+      span: {
+        id: `p${pageIndex}-span-${idx}`,
+        pageIndex,
+        str: run.str,
+        nx: Math.max(0, run.x / vw),
+        ny: Math.max(0, run.y / vh),
+        nw: Math.min(1, run.width / vw),
+        nh: Math.min(1, run.height / vh),
+        fontSizePts: Number(calibratedPts.toFixed(1)),
+        fontFamily: run.fontFamily,
+        fontWeight: finalWeight,
+        isBold: finalBold,
+        isItalic: run.isItalic,
+        textColor: sampled.textColor,
+        bgColor: sampled.bgColor,
+        baselineOffsetRatio: (run.baselineY - run.y) / Math.max(1, run.height),
+        letterSpacingEm,
+        lineHeightRatio,
+      },
     });
   }
+
+  // Same-line adjacent dark ink median refinement (eliminates harsh #000000 vs surrounding print ink)
+  const output: DetectedTextSpan[] = [];
+  for (let i = 0; i < enriched.length; i++) {
+    const cur = enriched[i];
+    const sameLineSamples: Array<[number, number, number]> = [];
+    const curLen = Math.min(12, Math.max(1, cur.run.str.trim().length));
+    for (let w = 0; w < Math.ceil(curLen * 0.5); w++) {
+      sameLineSamples.push(cur.textRgb);
+    }
+
+    for (let j = 0; j < enriched.length; j++) {
+      if (i === j) continue;
+      const other = enriched[j];
+      const sameBaseline =
+        Math.abs(other.run.baselineY - cur.run.baselineY) <=
+        Math.max(cur.run.height, other.run.height) * 0.35;
+      const sameSize = Math.abs(other.run.fontSizePts - cur.run.fontSizePts) <= 2.0;
+      const horizDist = Math.max(
+        0,
+        Math.max(
+          other.run.x - (cur.run.x + cur.run.width),
+          cur.run.x - (other.run.x + other.run.width)
+        )
+      );
+      if (
+        sameBaseline &&
+        sameSize &&
+        horizDist <= cur.run.height * 14 &&
+        colorDistSq(cur.textRgb, other.textRgb) <= 46 * 46
+      ) {
+        const weight = Math.min(8, Math.max(1, Math.floor(other.run.str.trim().length / 2)));
+        for (let k = 0; k < weight; k++) {
+          sameLineSamples.push(other.textRgb);
+        }
+      }
+    }
+
+    const refinedRgb: [number, number, number] =
+      sameLineSamples.length > 0
+        ? [
+            medianChannel(sameLineSamples.map((p) => p[0])),
+            medianChannel(sameLineSamples.map((p) => p[1])),
+            medianChannel(sameLineSamples.map((p) => p[2])),
+          ]
+        : hexToTuple(cur.span.textColor);
+
+    output.push({
+      ...cur.span,
+      textColor: rgbToHex(refinedRgb[0], refinedRgb[1], refinedRgb[2]),
+    });
+  }
+
   return output;
 }

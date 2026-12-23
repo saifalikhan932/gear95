@@ -1,14 +1,16 @@
 import fontkit from '@pdf-lib/fontkit';
 import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
-import type { PdfStandardFont } from '../types/pdf';
+import type { PdfFontWeight, PdfStandardFont } from '../types/pdf';
 import { releaseCanvasMemory } from './pdfCanvasCore';
 
 export type UnicodeFontKey =
   | 'devanagari-regular'
   | 'devanagari-bold'
   | 'sans-regular'
+  | 'sans-medium'
   | 'sans-bold'
   | 'serif-regular'
+  | 'serif-medium'
   | 'serif-bold'
   | 'mono-regular'
   | 'mono-bold';
@@ -36,6 +38,12 @@ const FONT_SPECS: Record<UnicodeFontKey, FontSourceSpec> = {
     cdnFallback:
       'https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/NotoSans/googlefonts/ttf/NotoSans-Regular.ttf',
   },
+  'sans-medium': {
+    localPath: '',
+    cdnFallback:
+      'https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/NotoSans/googlefonts/ttf/NotoSans-Medium.ttf',
+    fallbackKey: 'sans-regular',
+  },
   'sans-bold': {
     localPath: '',
     cdnFallback:
@@ -46,6 +54,12 @@ const FONT_SPECS: Record<UnicodeFontKey, FontSourceSpec> = {
     localPath: './fonts/NotoSerif-Regular.ttf',
     cdnFallback:
       'https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/NotoSerif/googlefonts/ttf/NotoSerif-Regular.ttf',
+  },
+  'serif-medium': {
+    localPath: '',
+    cdnFallback:
+      'https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/NotoSerif/googlefonts/ttf/NotoSerif-Medium.ttf',
+    fallbackKey: 'serif-regular',
   },
   'serif-bold': {
     localPath: '',
@@ -114,6 +128,7 @@ export function containsDevanagari(text: string): boolean {
 }
 
 let devanagariFontLoadPromise: Promise<void> | null = null;
+let latinFontLoadPromise: Promise<void> | null = null;
 
 /**
  * Registers bundled offline Noto Sans Devanagari fonts in document.fonts via FontFace API
@@ -126,18 +141,18 @@ export async function ensureBrowserDevanagariFontsLoaded(): Promise<void> {
   if (devanagariFontLoadPromise) return devanagariFontLoadPromise;
 
   devanagariFontLoadPromise = (async () => {
-    const variants: Array<{ key: UnicodeFontKey; weight: string }> = [
-      { key: 'devanagari-regular', weight: '400' },
-      { key: 'devanagari-bold', weight: '700' },
+    const variants: Array<{ key: UnicodeFontKey; family: string; weight: string }> = [
+      { key: 'devanagari-regular', family: 'Noto Sans Devanagari', weight: '400' },
+      { key: 'devanagari-bold', family: 'Noto Sans Devanagari', weight: '700' },
     ];
     await Promise.all(
-      variants.map(async ({ key, weight }) => {
+      variants.map(async ({ key, family, weight }) => {
         try {
           const bytes = await getCachedUnicodeFontBytes(key);
           if (!bytes) return;
           const copy = new Uint8Array(bytes.byteLength);
           copy.set(bytes);
-          const face = new FontFace('Noto Sans Devanagari', copy.buffer, {
+          const face = new FontFace(family, copy.buffer, {
             weight,
             style: 'normal',
           });
@@ -153,19 +168,112 @@ export async function ensureBrowserDevanagariFontsLoaded(): Promise<void> {
   return devanagariFontLoadPromise;
 }
 
+/**
+ * Also registers bundled NotoSans/NotoSerif/NotoSansMono (including Medium 500 when available)
+ * so preview and high-DPI canvas shaping use genuine print-grade stroke weights offline & online.
+ */
+export async function ensureBrowserPdfFontsLoaded(): Promise<void> {
+  await ensureBrowserDevanagariFontsLoaded();
+  if (typeof document === 'undefined' || typeof FontFace === 'undefined' || !document.fonts) {
+    return;
+  }
+  if (latinFontLoadPromise) return latinFontLoadPromise;
+
+  latinFontLoadPromise = (async () => {
+    const variants: Array<{ key: UnicodeFontKey; family: string; weight: string }> = [
+      { key: 'sans-regular', family: 'Noto Sans', weight: '400' },
+      { key: 'sans-medium', family: 'Noto Sans', weight: '500' },
+      { key: 'sans-bold', family: 'Noto Sans', weight: '700' },
+      { key: 'serif-regular', family: 'Noto Serif', weight: '400' },
+      { key: 'mono-regular', family: 'Noto Sans Mono', weight: '400' },
+    ];
+    await Promise.all(
+      variants.map(async ({ key, family, weight }) => {
+        try {
+          const spec = FONT_SPECS[key];
+          if (!spec) return;
+          let bytes = await fetchFontBytes(spec.localPath);
+          if (!bytes && spec.cdnFallback) {
+            bytes = await fetchFontBytes(spec.cdnFallback);
+          }
+          if (!bytes) return;
+          fontBytesCache.set(key, bytes);
+          const copy = new Uint8Array(bytes.byteLength);
+          copy.set(bytes);
+          const face = new FontFace(family, copy.buffer, {
+            weight,
+            style: 'normal',
+          });
+          const loaded = await face.load();
+          document.fonts.add(loaded);
+        } catch {
+          // graceful system fallback
+        }
+      })
+    );
+  })();
+
+  return latinFontLoadPromise;
+}
+
+export function resolveFontWeight(isBold = false, fontWeight?: PdfFontWeight): PdfFontWeight {
+  if (fontWeight === 400 || fontWeight === 500 || fontWeight === 700) {
+    return fontWeight;
+  }
+  return isBold ? 700 : 400;
+}
+
 function buildCanvasFontSpec(
   fontPx: number,
   family: PdfStandardFont = 'helvetica',
   isBold = false,
-  isItalic = false
+  isItalic = false,
+  fontWeight?: PdfFontWeight
 ): string {
+  const w = resolveFontWeight(isBold, fontWeight);
   const familyList =
     family === 'times'
-      ? 'Georgia, "Times New Roman", "Noto Sans Devanagari", "Nirmala UI", "Mangal", serif'
+      ? 'Georgia, "Times New Roman", "Noto Serif", "Noto Sans Devanagari", "Nirmala UI", "Mangal", serif'
       : family === 'courier'
         ? '"Courier New", "Noto Sans Mono", "Noto Sans Devanagari", monospace'
-        : 'Inter, Helvetica, Arial, "Noto Sans Devanagari", "Nirmala UI", "Mangal", sans-serif';
-  return `${isItalic ? 'italic ' : ''}${isBold ? '700' : '400'} ${fontPx}px ${familyList}`;
+        : '"Noto Sans", Inter, Helvetica, Arial, "Noto Sans Devanagari", "Nirmala UI", "Mangal", sans-serif';
+  return `${isItalic ? 'italic ' : ''}${w} ${fontPx}px ${familyList}`;
+}
+
+const capRatioCache = new Map<string, number>();
+
+/**
+ * Returns empirical CapHeight / Em ratio of our target rendering font so detected PDF spans
+ * can be size-calibrated to exact physical cap-height on custom Aadhaar / Voter ID fonts.
+ */
+export function getTargetFontCapHeightRatio(
+  family: PdfStandardFont = 'helvetica',
+  isBold = false,
+  fontWeight?: PdfFontWeight
+): number {
+  const w = resolveFontWeight(isBold, fontWeight);
+  const key = `${family}|${w}`;
+  const cached = capRatioCache.get(key);
+  if (cached !== undefined) return cached;
+
+  const defaultRatio = family === 'times' ? 0.662 : family === 'courier' ? 0.58 : 0.714;
+  if (typeof document === 'undefined') return defaultRatio;
+
+  const c = document.createElement('canvas');
+  try {
+    const ctx = c.getContext('2d');
+    if (!ctx) return defaultRatio;
+    ctx.font = buildCanvasFontSpec(100, family, isBold, false, w);
+    const m = ctx.measureText('H5E2Z');
+    const ratio =
+      typeof m.actualBoundingBoxAscent === 'number' && m.actualBoundingBoxAscent > 45
+        ? Math.max(0.52, Math.min(0.84, m.actualBoundingBoxAscent / 100))
+        : defaultRatio;
+    capRatioCache.set(key, ratio);
+    return ratio;
+  } finally {
+    releaseCanvasMemory(c);
+  }
 }
 
 export function measureShapedTextWidthPts(
@@ -174,7 +282,8 @@ export function measureShapedTextWidthPts(
   family: PdfStandardFont = 'helvetica',
   isBold = false,
   isItalic = false,
-  letterSpacingEm = 0
+  letterSpacingEm = 0,
+  fontWeight?: PdfFontWeight
 ): number {
   if (typeof document === 'undefined') {
     return text.length * fontSizePts * 0.54;
@@ -185,7 +294,7 @@ export function measureShapedTextWidthPts(
     if (!ctx) return text.length * fontSizePts * 0.54;
     const scale = 4;
     const pxSize = Math.max(8, fontSizePts * scale);
-    ctx.font = buildCanvasFontSpec(pxSize, family, isBold, isItalic);
+    ctx.font = buildCanvasFontSpec(pxSize, family, isBold, isItalic, fontWeight);
     if ('letterSpacing' in ctx && letterSpacingEm) {
       (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing = `${letterSpacingEm}em`;
     }
@@ -218,6 +327,7 @@ export async function renderShapedTextLinePngBytes(opts: {
   fontSizePts: number;
   family?: PdfStandardFont;
   isBold?: boolean;
+  fontWeight?: PdfFontWeight;
   isItalic?: boolean;
   colorHex: string;
   letterSpacingEm?: number;
@@ -237,7 +347,8 @@ export async function renderShapedTextLinePngBytes(opts: {
       pxSize,
       opts.family || 'helvetica',
       Boolean(opts.isBold),
-      Boolean(opts.isItalic)
+      Boolean(opts.isItalic),
+      opts.fontWeight
     );
     measureCtx.font = fontSpec;
     if ('letterSpacing' in measureCtx && opts.letterSpacingEm) {
@@ -349,15 +460,28 @@ export async function getCachedUnicodeFontBytes(
 
 export function resolveLatinUnicodeFontKey(
   family: PdfStandardFont = 'helvetica',
-  isBold = false
+  isBold = false,
+  fontWeight?: PdfFontWeight
 ): UnicodeFontKey {
-  if (family === 'times') return isBold ? 'serif-bold' : 'serif-regular';
-  if (family === 'courier') return isBold ? 'mono-bold' : 'mono-regular';
-  return isBold ? 'sans-bold' : 'sans-regular';
+  const w = resolveFontWeight(isBold, fontWeight);
+  if (family === 'times') {
+    if (w === 700) return 'serif-bold';
+    if (w === 500) return 'serif-medium';
+    return 'serif-regular';
+  }
+  if (family === 'courier') return w === 700 ? 'mono-bold' : 'mono-regular';
+  if (w === 700) return 'sans-bold';
+  if (w === 500) return 'sans-medium';
+  return 'sans-regular';
 }
 
-export function resolveDevanagariFontKey(isBold = false): UnicodeFontKey {
-  return isBold ? 'devanagari-bold' : 'devanagari-regular';
+export function resolveDevanagariFontKey(
+  isBold = false,
+  fontWeight?: PdfFontWeight
+): UnicodeFontKey {
+  return resolveFontWeight(isBold, fontWeight) === 700
+    ? 'devanagari-bold'
+    : 'devanagari-regular';
 }
 
 export async function loadUnicodeFontsForDoc(
@@ -474,15 +598,16 @@ export function measureMixedScriptTextWidth(
   fontSize: number,
   family: PdfStandardFont,
   isBold: boolean,
-  unicodeFonts: DocUnicodeFontSet
+  unicodeFonts: DocUnicodeFontSet,
+  fontWeight?: PdfFontWeight
 ): number {
-  const latinKey = resolveLatinUnicodeFontKey(family, isBold);
-  const devKey = resolveDevanagariFontKey(isBold);
+  const latinKey = resolveLatinUnicodeFontKey(family, isBold, fontWeight);
+  const devKey = resolveDevanagariFontKey(isBold, fontWeight);
   const lines = text.split(/\r?\n/);
   let maxW = 0;
   for (const line of lines) {
     if (containsDevanagari(line)) {
-      const shapedW = measureShapedTextWidthPts(line, fontSize, family, isBold);
+      const shapedW = measureShapedTextWidthPts(line, fontSize, family, isBold, false, 0, fontWeight);
       if (shapedW > maxW) maxW = shapedW;
       continue;
     }
@@ -508,12 +633,13 @@ export function drawMixedScriptTextLine(opts: {
   size: number;
   family: PdfStandardFont;
   isBold: boolean;
+  fontWeight?: PdfFontWeight;
   color: RGB;
   opacity?: number;
   unicodeFonts: DocUnicodeFontSet;
 }): number {
-  const latinKey = resolveLatinUnicodeFontKey(opts.family, opts.isBold);
-  const devKey = resolveDevanagariFontKey(opts.isBold);
+  const latinKey = resolveLatinUnicodeFontKey(opts.family, opts.isBold, opts.fontWeight);
+  const devKey = resolveDevanagariFontKey(opts.isBold, opts.fontWeight);
   const segs = segmentTextByFont(opts.text, latinKey, devKey, opts.unicodeFonts);
   let curX = opts.x;
 

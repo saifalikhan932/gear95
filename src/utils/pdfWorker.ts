@@ -45,7 +45,8 @@ export async function renderPdfPageToCanvas(
   scale: number,
   extraRotation = 0,
   renderDpr?: number,
-  activeTaskRef?: { current: pdfjsLib.RenderTask | null }
+  activeTaskRef?: { current: pdfjsLib.RenderTask | null },
+  maxBitmapEdge = 3600
 ): Promise<pdfjsLib.PageViewport> {
   const mySeq = (canvasRenderSeqMap.get(canvas) || 0) + 1;
   canvasRenderSeqMap.set(canvas, mySeq);
@@ -77,10 +78,10 @@ export async function renderPdfPageToCanvas(
       ? renderDpr
       : Math.max(2.4, Math.min(window.devicePixelRatio || 1, 3.0));
 
-  // Clamp backing bitmap dimensions safely <= 2800px edge so mobile GPU/WebView never blanks canvas
+  // Clamp backing bitmap dimensions safely to maxBitmapEdge (default 3600px enables full 4x / 300+ DPI)
   const maxDim = Math.max(1, viewport.width, viewport.height);
-  const maxAllowedDpr = 2800 / maxDim;
-  const effectiveDpr = Math.max(1, Math.min(requestedDpr, maxAllowedDpr));
+  const maxAllowedDpr = Math.max(1200, maxBitmapEdge) / maxDim;
+  const effectiveDpr = Math.max(0.5, Math.min(requestedDpr, maxAllowedDpr));
 
   const targetW = Math.max(1, Math.floor(viewport.width * effectiveDpr));
   const targetH = Math.max(1, Math.floor(viewport.height * effectiveDpr));

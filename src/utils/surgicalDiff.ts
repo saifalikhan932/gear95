@@ -1,5 +1,9 @@
-import type { PdfStandardFont } from '../types/pdf';
-import { containsDevanagari, measureShapedTextWidthPts } from './unicodePdfFonts';
+import type { PdfFontWeight, PdfStandardFont } from '../types/pdf';
+import {
+  containsDevanagari,
+  measureShapedTextWidthPts,
+  resolveFontWeight,
+} from './unicodePdfFonts';
 
 export interface SurgicalDiffPlan {
   prefixLen: number;
@@ -9,30 +13,49 @@ export interface SurgicalDiffPlan {
   splitRatio: number;
 }
 
-function measureSimpleLatinPts(
+/**
+ * Shared text advance width helper in PDF points supporting Hindi/Devanagari and Latin
+ * Regular (400), Medium (500), and Bold (700) weights consistently across preview & export.
+ */
+export function measureTextWidthPts(
   text: string,
   fontSizePts: number,
   family: PdfStandardFont,
   isBold: boolean,
-  isItalic: boolean
+  isItalic: boolean,
+  fontWeight?: PdfFontWeight,
+  letterSpacingEm = 0
 ): number {
   if (!text) return 0;
+  if (containsDevanagari(text)) {
+    return measureShapedTextWidthPts(
+      text,
+      fontSizePts,
+      family,
+      isBold,
+      isItalic,
+      letterSpacingEm,
+      fontWeight
+    );
+  }
   if (typeof document === 'undefined') return text.length * fontSizePts * 0.52;
   const c = document.createElement('canvas');
   try {
     const ctx = c.getContext('2d');
     if (!ctx) return text.length * fontSizePts * 0.52;
     const scale = 4;
+    const w = resolveFontWeight(isBold, fontWeight);
     const fam =
       family === 'times'
-        ? 'Georgia, "Times New Roman", serif'
+        ? 'Georgia, "Times New Roman", "Noto Serif", serif'
         : family === 'courier'
-          ? '"Courier New", monospace'
-          : 'Inter, Helvetica, Arial, sans-serif';
-    ctx.font = `${isItalic ? 'italic ' : ''}${isBold ? '700' : '400'} ${Math.max(
-      8,
-      fontSizePts * scale
-    )}px ${fam}`;
+          ? '"Courier New", "Noto Sans Mono", monospace'
+          : '"Noto Sans", Inter, Helvetica, Arial, sans-serif';
+    ctx.font = `${isItalic ? 'italic ' : ''}${w} ${Math.max(8, fontSizePts * scale)}px ${fam}`;
+    if ('letterSpacing' in ctx && letterSpacingEm) {
+      (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing =
+        `${letterSpacingEm}em`;
+    }
     return ctx.measureText(text).width / scale;
   } finally {
     c.width = 0;
@@ -40,16 +63,12 @@ function measureSimpleLatinPts(
   }
 }
 
-/**
- * Computes a word/separator-aligned sub-string surgical diff so untouched leading Hindi or English
- * text (e.g., "जन्म तिथि: " or "Name: ") remains 100% pixel-identical on the original PDF,
- * while ONLY the changed substring gets texture-erased and redrawn.
- */
 export function computeSurgicalTextDiff(opts: {
   originalText: string;
   newText: string;
   fontSizePts: number;
   fontFamily: PdfStandardFont;
+  fontWeight?: PdfFontWeight;
   isBold: boolean;
   isItalic: boolean;
   srcCanvas?: HTMLCanvasElement | null;
@@ -63,6 +82,7 @@ export function computeSurgicalTextDiff(opts: {
     newText,
     fontSizePts,
     fontFamily,
+    fontWeight,
     isBold,
     isItalic,
     srcCanvas,
@@ -126,9 +146,8 @@ export function computeSurgicalTextDiff(opts: {
   const oldTailText = originalText.slice(safePrefix);
   const newTailText = newText.slice(safePrefix);
 
-  const measureFn = containsDevanagari(originalText)
-    ? (s: string) => measureShapedTextWidthPts(s, fontSizePts, fontFamily, isBold, isItalic)
-    : (s: string) => measureSimpleLatinPts(s, fontSizePts, fontFamily, isBold, isItalic);
+  const measureFn = (s: string) =>
+    measureTextWidthPts(s, fontSizePts, fontFamily, isBold, isItalic, fontWeight);
 
   const totalW = Math.max(1, measureFn(originalText));
   const prefW = measureFn(untouchedPrefix);

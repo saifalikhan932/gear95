@@ -72,9 +72,10 @@ import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
 import {
   containsDevanagari,
-  ensureBrowserDevanagariFontsLoaded,
+  ensureBrowserPdfFontsLoaded,
+  resolveFontWeight,
 } from '../utils/unicodePdfFonts';
-import { computeSurgicalTextDiff } from '../utils/surgicalDiff';
+import { computeSurgicalTextDiff, measureTextWidthPts } from '../utils/surgicalDiff';
 import type {
   CropRect,
   DetectedImageFrame,
@@ -84,6 +85,7 @@ import type {
   EditorSnapshot,
   EditorTab,
   EditorToolMode,
+  PdfFontWeight,
   PdfStandardFont,
   TextEditPatch,
 } from '../types/pdf';
@@ -98,10 +100,10 @@ const cssBaselineRatioCache = new Map<string, number>();
 function getCssTextBaselineFromTopPx(
   fontSizePx: number,
   cssFontFamily: string,
-  isBold: boolean,
+  fontWeight: PdfFontWeight,
   isItalic: boolean
 ): number {
-  const key = `${cssFontFamily}|${isBold ? 1 : 0}|${isItalic ? 1 : 0}`;
+  const key = `${cssFontFamily}|${fontWeight}|${isItalic ? 1 : 0}`;
   const cachedRatio = cssBaselineRatioCache.get(key);
   if (cachedRatio !== undefined) {
     return fontSizePx * cachedRatio;
@@ -114,7 +116,7 @@ function getCssTextBaselineFromTopPx(
     const ctx = c.getContext('2d');
     if (!ctx) return fontSizePx * 0.82;
     const probeSize = 100;
-    ctx.font = `${isItalic ? 'italic ' : ''}${isBold ? '700' : '400'} ${probeSize}px ${cssFontFamily}`;
+    ctx.font = `${isItalic ? 'italic ' : ''}${fontWeight} ${probeSize}px ${cssFontFamily}`;
     const m = ctx.measureText('Ag5052');
     const ascent = m.fontBoundingBoxAscent;
     const descent = m.fontBoundingBoxDescent;
@@ -440,23 +442,26 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
   } | null>(null);
 
   useEffect(() => {
-    void ensureBrowserDevanagariFontsLoaded();
+    void ensureBrowserPdfFontsLoaded();
   }, []);
 
-  // Render underlying PDF canvas strictly once per page/rotation at base scale 1 (zoom uses 60fps GPU CSS transform)
+  // Render underlying PDF canvas at 4x print-DPI on desktop (3.0x on mobile WebView) so zoomed views & sampling stay razor sharp
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const page = await pdfDoc.getPage(pageState.originalPageIndex + 1);
         if (cancelled || !canvasRef.current) return;
+        const previewDpr = isNativeApp() ? 3.0 : 4.0;
+        const previewMaxEdge = isNativeApp() ? 3000 : 3600;
         const vp = await renderPdfPageToCanvas(
           page,
           canvasRef.current,
           1,
           pageState.rotationDelta,
-          undefined,
-          renderTaskRef
+          previewDpr,
+          renderTaskRef,
+          previewMaxEdge
         );
         if (cancelled) return;
         lastViewportRef.current = vp;
@@ -889,12 +894,17 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
         {detectedSpans.map((span) => {
           const patch = snapshot.textPatches[span.id];
           const isEditingThis = toolMode === 'edit-text' && activeSpanId === span.id;
+          const spanWeight = resolveFontWeight(span.isBold, span.fontWeight);
+          const patchWeight = patch
+            ? resolveFontWeight(patch.isBold, patch.fontWeight)
+            : spanWeight;
           const isModified = Boolean(
             patch &&
               (patch.deleted ||
                 patch.newText !== span.str ||
                 patch.fontSizePts !== span.fontSizePts ||
                 patch.fontFamily !== span.fontFamily ||
+                patchWeight !== spanWeight ||
                 patch.isBold !== span.isBold ||
                 patch.isItalic !== span.isItalic ||
                 patch.textColor !== span.textColor)
@@ -903,7 +913,8 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           const textColor = patch ? patch.textColor : span.textColor;
           const fontSizePx = patch ? patch.fontSizePts : span.fontSizePts;
           const fontFamily = patch ? patch.fontFamily : span.fontFamily;
-          const isBold = patch ? patch.isBold : span.isBold;
+          const fontWeight = patchWeight;
+          const isBold = fontWeight === 700 || (patch ? patch.isBold : span.isBold);
           const isItalic = patch ? patch.isItalic : span.isItalic;
           const isDevanagariLine = containsDevanagari(displayText);
           const letterSpacingEm = isDevanagariLine
@@ -912,10 +923,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 
           const cssFontFamily =
             fontFamily === 'times'
-              ? 'Georgia, "Times New Roman", "Noto Sans Devanagari", "Nirmala UI", "Mangal", serif'
+              ? 'Georgia, "Times New Roman", "Noto Serif", "Noto Sans Devanagari", "Nirmala UI", "Mangal", serif'
               : fontFamily === 'courier'
                 ? '"Courier New", "Noto Sans Mono", "Noto Sans Devanagari", monospace'
-                : 'Inter, Helvetica, Arial, "Noto Sans Devanagari", "Nirmala UI", "Mangal", sans-serif';
+                : '"Noto Sans", Inter, Helvetica, Arial, "Noto Sans Devanagari", "Nirmala UI", "Mangal", sans-serif';
 
           const showAsClickable = toolMode === 'edit-text';
 
@@ -933,6 +944,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                   newText: displayText,
                   fontSizePts: fontSizePx,
                   fontFamily,
+                  fontWeight,
                   isBold,
                   isItalic,
                   srcCanvas: canvasRef.current,
@@ -959,7 +971,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           const cssBaselineOffsetPx = getCssTextBaselineFromTopPx(
             trueFontSizePx,
             cssFontFamily,
-            isBold,
+            fontWeight,
             isItalic
           );
           const textTopOffsetPx = Number((exactBaselineLocalPx - cssBaselineOffsetPx).toFixed(2));
@@ -972,13 +984,26 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             Math.floor(pageSize.width * (1 - effectiveNx) - 6)
           );
 
-          // Expand erase rectangle by 0px left (never clips ":" in "DOB: ") and +3px right/top/bottom
-          // and reconstruct 100% opaque background strictly via vertical-column pixel interpolation
+          const measuredNewWidthPts =
+            !patch?.deleted && (isModified || isEditingThis)
+              ? measureTextWidthPts(
+                  renderedDisplayText,
+                  trueFontSizePx,
+                  fontFamily,
+                  isBold,
+                  isItalic,
+                  fontWeight,
+                  letterSpacingEm
+                )
+              : 0;
+
+          // Expand erase box to Math.max(oldWidth, newWidth) + 4px (0px left overhang so ":" never clips)
           const eraseRect =
             (isModified || isEditingThis) && canvasRef.current
               ? computeExpandedEraseRect(effectiveNx, span.ny, effectiveNw, span.nh, {
                   pageWidthPts: pageSize.width,
                   pageHeightPts: pageSize.height,
+                  targetNewWidthPts: measuredNewWidthPts,
                   srcCanvas: canvasRef.current,
                   hasUntouchedPrefix: useSurgicalSlice,
                   selfSpanId: span.id,
@@ -1088,7 +1113,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     style={{
                       fontFamily: cssFontFamily,
                       fontSize: `${trueFontSizePx}px`,
-                      fontWeight: isBold ? 700 : 400,
+                      fontWeight,
                       fontStyle: isItalic ? 'italic' : 'normal',
                       letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                       lineHeight: 1,
@@ -1123,6 +1148,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                         newText: span.str,
                         fontSizePts: span.fontSizePts,
                         fontFamily: span.fontFamily,
+                        fontWeight: spanWeight,
                         isBold: span.isBold,
                         isItalic: span.isItalic,
                         textColor: span.textColor,
@@ -1141,7 +1167,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     style={{
                       fontFamily: cssFontFamily,
                       fontSize: `${trueFontSizePx}px`,
-                      fontWeight: isBold ? 700 : 400,
+                      fontWeight,
                       fontStyle: isItalic ? 'italic' : 'normal',
                       letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                       lineHeight: 1,
@@ -1165,7 +1191,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     left: '0px',
                     fontFamily: cssFontFamily,
                     fontSize: `${trueFontSizePx}px`,
-                    fontWeight: isBold ? 700 : 400,
+                    fontWeight,
                     fontStyle: isItalic ? 'italic' : 'normal',
                     letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                     lineHeight: 1,
@@ -2123,6 +2149,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       newText: activeSpan.str,
       fontSizePts: activeSpan.fontSizePts,
       fontFamily: activeSpan.fontFamily,
+      fontWeight: resolveFontWeight(activeSpan.isBold, activeSpan.fontWeight),
       isBold: activeSpan.isBold,
       isItalic: activeSpan.isItalic,
       textColor: activeSpan.textColor,
@@ -2136,7 +2163,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       ...prev,
       textPatches: {
         ...prev.textPatches,
-        [activeSpan.id]: { ...base, ...updates },
+        [activeSpan.id]: { ...base, ...updates, styleChanged: true },
       },
     }));
   };
@@ -2841,15 +2868,38 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
                   }
                   className="w-14 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
                 />
+                <select
+                  aria-label="Font Weight"
+                  value={resolveFontWeight(
+                    activePatch?.isBold ?? activeSpan.isBold,
+                    activePatch?.fontWeight ?? activeSpan.fontWeight
+                  )}
+                  onChange={(e) => {
+                    const w = Number(e.target.value) as PdfFontWeight;
+                    updateActivePatchStyle({ fontWeight: w, isBold: w === 700 });
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-medium dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <option value={400}>Regular (400)</option>
+                  <option value={500}>Medium (500)</option>
+                  <option value={700}>Bold (700)</option>
+                </select>
                 <button
                   type="button"
-                  onClick={() =>
-                    updateActivePatchStyle({
-                      isBold: !(activePatch?.isBold ?? activeSpan.isBold),
-                    })
-                  }
+                  title="Bold (700)"
+                  onClick={() => {
+                    const curW = resolveFontWeight(
+                      activePatch?.isBold ?? activeSpan.isBold,
+                      activePatch?.fontWeight ?? activeSpan.fontWeight
+                    );
+                    const nextW: PdfFontWeight = curW === 700 ? 400 : 700;
+                    updateActivePatchStyle({ fontWeight: nextW, isBold: nextW === 700 });
+                  }}
                   className={`rounded-lg p-1.5 ${
-                    (activePatch?.isBold ?? activeSpan.isBold)
+                    resolveFontWeight(
+                      activePatch?.isBold ?? activeSpan.isBold,
+                      activePatch?.fontWeight ?? activeSpan.fontWeight
+                    ) === 700
                       ? 'bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-300'
                       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300'
                   }`}

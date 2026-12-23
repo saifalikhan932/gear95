@@ -1,9 +1,10 @@
 import { createWorker, type Worker } from 'tesseract.js';
 import * as pdfjsLib from 'pdfjs-dist';
-import type { DetectedTextSpan, PdfStandardFont } from '../types/pdf';
+import type { DetectedTextSpan, PdfFontWeight, PdfStandardFont } from '../types/pdf';
 import { releaseCanvasMemory } from './pdfCanvasCore';
 import { yieldToUiThread } from './safeImageRuntime';
 import { sampleColorsFromCanvas } from './textDetection';
+import { getTargetFontCapHeightRatio } from './unicodePdfFonts';
 
 export type AutoOcrLang = 'eng' | 'eng+hin';
 
@@ -47,17 +48,22 @@ function classifyOcrFont(
   ocrFontName: string | undefined,
   avgInkDensity: number,
   strokeRatio = 0.09
-): { fontFamily: PdfStandardFont; isBold: boolean; isItalic: boolean } {
+): { fontFamily: PdfStandardFont; fontWeight: PdfFontWeight; isBold: boolean; isItalic: boolean } {
   const lower = (ocrFontName || '').toLowerCase();
   const isItalic = /italic|oblique/.test(lower);
   const isBold =
-    /bold|black|heavy|semibold/.test(lower) ||
+    /bold|black|heavy/.test(lower) ||
     avgInkDensity > 0.36 ||
-    (strokeRatio >= 0.145 && avgInkDensity >= 0.18);
+    (strokeRatio >= 0.148 && avgInkDensity >= 0.18);
+  const isMedium =
+    !isBold &&
+    (/medium|semibold|demi|med|500|600/.test(lower) ||
+      (strokeRatio >= 0.114 && avgInkDensity >= 0.15));
+  const fontWeight: PdfFontWeight = isBold ? 700 : isMedium ? 500 : 400;
   let fontFamily: PdfStandardFont = 'helvetica';
   if (/times|serif|georgia|cambria|garamond/.test(lower)) fontFamily = 'times';
   else if (/courier|mono|consolas|typewriter/.test(lower)) fontFamily = 'courier';
-  return { fontFamily, isBold, isItalic };
+  return { fontFamily, fontWeight, isBold, isItalic };
 }
 
 /**
@@ -183,17 +189,34 @@ export async function extractOcrEditableTextSpans(opts: {
       const cssW = nw * displayViewport.width;
       const cssH = nh * displayViewport.height;
 
+      const baselineCssY = cssY + cssH * seg.baselineRatio;
       const sampled = displayCtx
-        ? sampleColorsFromCanvas(displayCtx, dpr, cssX, cssY, cssW, cssH)
-        : { bgColor: '#ffffff', textColor: '#111827', inkRatio: 0.25, strokeRatio: 0.09 };
+        ? sampleColorsFromCanvas(displayCtx, dpr, cssX, cssY, cssW, cssH, baselineCssY)
+        : {
+            bgColor: '#ffffff',
+            textColor: '#231f20',
+            textRgb: [35, 31, 32] as [number, number, number],
+            inkRatio: 0.25,
+            strokeRatio: 0.09,
+            capHeightCss: null,
+          };
 
-      const { fontFamily, isBold, isItalic } = classifyOcrFont(
+      const { fontFamily, fontWeight, isBold, isItalic } = classifyOcrFont(
         seg.fontName,
         sampled.inkRatio,
         sampled.strokeRatio
       );
       const boxHeightPts = nh * vp1.height;
-      const fontSizePts = Number(Math.max(6, Math.min(72, boxHeightPts * 0.86)).toFixed(1));
+      let fontSizePts = Number(Math.max(5.5, Math.min(72, boxHeightPts * 0.86)).toFixed(1));
+      const capMatches = (seg.str.match(/[A-Z0-9]/g) || []).length;
+      if (capMatches >= 2 && sampled.capHeightCss && displayViewport.scale > 0) {
+        const capPts = sampled.capHeightCss / displayViewport.scale;
+        const targetCapRatio = getTargetFontCapHeightRatio(fontFamily, isBold, fontWeight);
+        const calibrated = capPts / Math.max(0.45, targetCapRatio);
+        if (calibrated >= fontSizePts * 0.82 && calibrated <= fontSizePts * 1.18) {
+          fontSizePts = Number(calibrated.toFixed(1));
+        }
+      }
 
       spans.push({
         id: `p${pageIndex}-ocr-${idx}`,
@@ -205,6 +228,7 @@ export async function extractOcrEditableTextSpans(opts: {
         nh,
         fontSizePts,
         fontFamily,
+        fontWeight,
         isBold,
         isItalic,
         textColor: sampled.textColor,
