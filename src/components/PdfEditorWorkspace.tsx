@@ -64,7 +64,10 @@ import { reportSystemError } from '../utils/systemErrorTracker';
 import { useAuth } from '../contexts/AuthContext';
 import { extractEditableTextSpans } from '../utils/textDetection';
 import type { AutoOcrLang } from '../utils/ocrTextDetection';
-import { generateInpaintedPatchDataUrl } from '../utils/bgInpainting';
+import {
+  computeExpandedEraseRect,
+  generateInpaintedPatchDataUrl,
+} from '../utils/bgInpainting';
 import { extractEmbeddedImageFrames } from '../utils/imageDetection';
 import { exportEditedPdf } from '../utils/pdfExport';
 import {
@@ -912,25 +915,48 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             Math.floor(pageSize.width * (1 - effectiveNx) - 6)
           );
 
-          // Erase strictly old glyph pixels over the effective box (never touching unchanged prefix or diagonal patterns)
+          // Expand erase rectangle by +4px on all sides (protecting untouched prefix & neighbor rows)
+          // and reconstruct 100% opaque background strictly via vertical-column pixel interpolation
+          const eraseRect =
+            (isModified || isEditingThis) && canvasRef.current
+              ? computeExpandedEraseRect(effectiveNx, span.ny, effectiveNw, span.nh, {
+                  pageWidthPts: pageSize.width,
+                  pageHeightPts: pageSize.height,
+                  srcCanvas: canvasRef.current,
+                  hasUntouchedPrefix: useSurgicalSlice,
+                  selfSpanId: span.id,
+                  neighborSpans: detectedSpans,
+                })
+              : null;
+
           let patchTextureBg: string | undefined;
-          if ((isModified || isEditingThis) && canvasRef.current && canvasRenderSeq > 0) {
-            const texKey = `${canvasRenderSeq}:${span.id}:${useSurgicalSlice ? surgical!.prefixLen : 'full'}`;
+          if (eraseRect && canvasRef.current && canvasRenderSeq > 0) {
+            const texKey = `${canvasRenderSeq}:${span.id}:${useSurgicalSlice ? surgical!.prefixLen : 'full'}:${eraseRect.nx.toFixed(4)}:${eraseRect.nw.toFixed(4)}`;
             const cached = patchTextureCacheRef.current.get(texKey);
             if (cached) {
               patchTextureBg = cached;
             } else {
               const generated = generateInpaintedPatchDataUrl(
                 canvasRef.current,
-                effectiveNx,
-                span.ny,
-                effectiveNw,
-                span.nh
+                eraseRect.nx,
+                eraseRect.ny,
+                eraseRect.nw,
+                eraseRect.nh,
+                { pageWidthPts: pageSize.width }
               );
               patchTextureCacheRef.current.set(texKey, generated);
               patchTextureBg = generated;
             }
           }
+
+          const padLeftPx = eraseRect ? Number((eraseRect.padLeftNorm * pageSize.width).toFixed(2)) : 0;
+          const padTopPx = eraseRect ? Number((eraseRect.padTopNorm * pageSize.height).toFixed(2)) : 0;
+          const eraseWidthPx = eraseRect
+            ? Math.max(4, Number((eraseRect.nw * pageSize.width).toFixed(2)))
+            : originalWidthPx;
+          const eraseHeightPx = eraseRect
+            ? Math.max(4, Number((eraseRect.nh * pageSize.height).toFixed(2)))
+            : spanHeightPx;
 
           return (
             <div
@@ -951,16 +977,6 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 minHeight: `${spanHeightPx}px`,
                 paddingTop: `${baselinePadTop}px`,
                 backgroundColor: 'transparent',
-                ...(isModified || isEditingThis
-                  ? patchTextureBg
-                    ? {
-                        backgroundImage: `url(${patchTextureBg})`,
-                        backgroundSize: `${originalWidthPx}px ${spanHeightPx}px`,
-                        backgroundPosition: 'left top',
-                        backgroundRepeat: 'no-repeat',
-                      }
-                    : {}
-                  : {}),
               }}
               className={`absolute leading-none ${
                 showAsClickable ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
@@ -972,6 +988,23 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     : ''
               }`}
             >
+              {(isModified || isEditingThis) && patchTextureBg && (
+                <div
+                  aria-hidden="true"
+                  style={{
+                    left: `${-padLeftPx}px`,
+                    top: `${-padTopPx}px`,
+                    width: `${eraseWidthPx}px`,
+                    height: `${eraseHeightPx}px`,
+                    backgroundImage: `url(${patchTextureBg})`,
+                    backgroundSize: '100% 100%',
+                    backgroundPosition: 'left top',
+                    backgroundRepeat: 'no-repeat',
+                  }}
+                  className="pointer-events-none absolute z-0"
+                />
+              )}
+
               {isEditingThis ? (
                 <div
                   style={{
@@ -979,7 +1012,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     width: 'max-content',
                     maxWidth: `${maxEditableWidthPx}px`,
                   }}
-                  className="inline-grid grid-cols-1 grid-rows-1 items-baseline bg-transparent"
+                  className="relative z-10 inline-grid grid-cols-1 grid-rows-1 items-baseline bg-transparent"
                 >
                   {/* Hidden auto-sizer guarantees zero clipping ("rectang"/"triang") as user types */}
                   <span
@@ -992,7 +1025,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                       letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                       lineHeight: 1,
                     }}
-                    className="invisible col-start-1 row-start-1 whitespace-pre px-1"
+                    className="invisible col-start-1 row-start-1 whitespace-pre pr-1"
                   >
                     {(patch ? patch.newText : span.str) || ' '}
                   </span>
@@ -1036,10 +1069,11 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                       letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                       lineHeight: 1,
                       color: textColor,
+                      opacity: 1,
                       backgroundColor: 'transparent',
                       minWidth: `${originalWidthPx}px`,
                     }}
-                    className="col-start-1 row-start-1 w-full appearance-none border-none bg-transparent px-0.5 outline-none"
+                    className="col-start-1 row-start-1 w-full appearance-none border-none bg-transparent px-0 outline-none"
                   />
                 </div>
               ) : isModified && !patch?.deleted ? (
@@ -1052,10 +1086,12 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                     lineHeight: 1,
                     color: textColor,
+                    opacity: 1,
                     whiteSpace: 'pre',
                     display: 'inline-block',
                     backgroundColor: 'transparent',
                   }}
+                  className="relative z-10"
                 >
                   {renderedDisplayText}
                 </span>

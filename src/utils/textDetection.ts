@@ -78,10 +78,10 @@ function dominantBackgroundRgb(pixels: Array<[number, number, number]>): [number
 }
 
 /**
- * Multi-point surrounding background color sampler:
- * Reads 4 exterior bands (top, bottom, left endcap, right endcap separated by 2px from ink)
- * so anti-aliased glyph halos and nearby table grid lines never contaminate paper/card tints,
- * then extracts dominant ink color from interior pixels.
+ * Strict vertical-column background sampler & core-ink color extractor:
+ * Prioritizes vertical columns strictly ABOVE and BELOW the text bounding box (never pulling
+ * pale/bluish tints from far left/right areas), then extracts peak-contrast core ink color
+ * and median stroke weight ratio so replacement ink matches original text darkness & weight.
  */
 export function sampleColorsFromCanvas(
   ctx: CanvasRenderingContext2D,
@@ -90,7 +90,7 @@ export function sampleColorsFromCanvas(
   cssY: number,
   cssW: number,
   cssH: number
-): { bgColor: string; textColor: string; inkRatio: number } {
+): { bgColor: string; textColor: string; inkRatio: number; strokeRatio: number } {
   const canvasW = ctx.canvas.width;
   const canvasH = ctx.canvas.height;
 
@@ -99,25 +99,27 @@ export function sampleColorsFromCanvas(
   const pw = Math.max(1, Math.floor(cssW * dpr));
   const ph = Math.max(1, Math.floor(cssH * dpr));
 
-  const outerPad = Math.max(4, Math.round(5 * dpr));
-  const haloGap = Math.max(1, Math.round(1.5 * dpr));
+  const outerPad = Math.max(6, Math.round(7 * dpr));
+  const haloGap = Math.max(2, Math.round(2 * dpr));
   const rx = Math.max(0, px - outerPad);
   const ry = Math.max(0, py - outerPad);
   const rw = Math.min(canvasW - rx, pw + outerPad * 2);
   const rh = Math.min(canvasH - ry, ph + outerPad * 2);
 
   if (rw <= 0 || rh <= 0) {
-    return { bgColor: '#ffffff', textColor: '#0f172a', inkRatio: 0.2 };
+    return { bgColor: '#ffffff', textColor: '#0f172a', inkRatio: 0.2, strokeRatio: 0.09 };
   }
 
   const imgData = ctx.getImageData(rx, ry, rw, rh).data;
 
-  // 4-band exterior sampling (skip haloGap adjacent to glyph edge to keep pure surface tint)
-  const bgPixels: Array<[number, number, number]> = [];
   const innerLeft = px - rx;
   const innerTop = py - ry;
   const innerRight = innerLeft + pw;
   const innerBottom = innerTop + ph;
+
+  // Prefer vertical columns strictly ABOVE and BELOW inside [innerLeft .. innerRight]
+  const vertBgPixels: Array<[number, number, number]> = [];
+  const outerBgPixels: Array<[number, number, number]> = [];
 
   for (let row = 0; row < rh; row++) {
     for (let col = 0; col < rw; col++) {
@@ -125,22 +127,21 @@ export function sampleColorsFromCanvas(
       const outsideHaloBottom = row >= innerBottom + haloGap;
       const outsideHaloLeft = col < innerLeft - haloGap;
       const outsideHaloRight = col >= innerRight + haloGap;
-      const inOuterRing =
-        outsideHaloTop || outsideHaloBottom || outsideHaloLeft || outsideHaloRight;
-      if (inOuterRing) {
+      const inVertCol = col >= innerLeft && col < innerRight && (outsideHaloTop || outsideHaloBottom);
+
+      if (inVertCol) {
         const idx = (row * rw + col) * 4;
-        bgPixels.push([imgData[idx], imgData[idx + 1], imgData[idx + 2]]);
+        vertBgPixels.push([imgData[idx], imgData[idx + 1], imgData[idx + 2]]);
+      } else if (outsideHaloTop || outsideHaloBottom || outsideHaloLeft || outsideHaloRight) {
+        const idx = (row * rw + col) * 4;
+        outerBgPixels.push([imgData[idx], imgData[idx + 1], imgData[idx + 2]]);
       }
     }
   }
 
-  const rawBg = dominantBackgroundRgb(
-    bgPixels.length >= 6
-      ? bgPixels
-      : [[255, 255, 255]]
-  );
-  // Refine bgRgb using only exterior samples close to dominant cluster (eliminates nearby borders)
-  const cleanBgCluster = bgPixels.filter((p) => colorDistSq(p, rawBg) < 900);
+  const bgPool = vertBgPixels.length >= 8 ? vertBgPixels : outerBgPixels;
+  const rawBg = dominantBackgroundRgb(bgPool.length >= 4 ? bgPool : [[255, 255, 255]]);
+  const cleanBgCluster = bgPool.filter((p) => colorDistSq(p, rawBg) < 900);
   const bgRgb: [number, number, number] =
     cleanBgCluster.length > 0
       ? [
@@ -150,11 +151,14 @@ export function sampleColorsFromCanvas(
         ]
       : rawBg;
 
-  // Sample interior pixels with highest contrast against bgRgb for crisp original ink matching
+  // Sample interior glyph core pixels without skipping thin stems
   const bestPixels: Array<{ dist: number; rgb: [number, number, number] }> = [];
-  const step = Math.max(1, Math.floor((pw * ph) / 1400));
+  const area = pw * ph;
+  const step = area <= 12000 ? 1 : Math.max(1, Math.floor(area / 3000));
   let counter = 0;
   let totalSampled = 0;
+  let maxDist = 0;
+
   for (let row = Math.max(0, innerTop); row < Math.min(rh, innerBottom); row++) {
     for (let col = Math.max(0, innerLeft); col < Math.min(rw, innerRight); col++) {
       if (counter++ % step !== 0) continue;
@@ -162,31 +166,77 @@ export function sampleColorsFromCanvas(
       const idx = (row * rw + col) * 4;
       const pxRgb: [number, number, number] = [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
       const dist = colorDistSq(pxRgb, bgRgb);
-      if (dist > 600) {
+      if (dist > 550) {
         bestPixels.push({ dist, rgb: pxRgb });
+        if (dist > maxDist) maxDist = dist;
       }
     }
   }
 
-  let textRgb: [number, number, number] =
-    bgRgb[0] + bgRgb[1] + bgRgb[2] < 380 ? [255, 255, 255] : [17, 24, 39];
+  const bgLum = bgRgb[0] * 0.299 + bgRgb[1] * 0.587 + bgRgb[2] * 0.114;
+  let textRgb: [number, number, number] = bgLum < 128 ? [255, 255, 255] : [15, 23, 42];
 
   if (bestPixels.length > 0) {
     bestPixels.sort((a, b) => b.dist - a.dist);
-    const strongPixels = bestPixels.filter((p) => p.dist > 1600);
-    const pool = strongPixels.length >= 4 ? strongPixels : bestPixels;
-    const topSlice = pool.slice(0, Math.max(1, Math.ceil(pool.length * 0.18)));
+    const coreThresh = Math.max(1600, maxDist * 0.72);
+    const strongPixels = bestPixels.filter((p) => p.dist >= coreThresh);
+    const pool = strongPixels.length >= 3 ? strongPixels : bestPixels;
+    const topSliceLen = Math.max(1, Math.min(pool.length, Math.ceil(pool.length * 0.08)));
+    const topSlice = pool.slice(0, Math.max(2, Math.min(pool.length, topSliceLen)));
+
     textRgb = [
       medianChannel(topSlice.map((p) => p.rgb[0])),
       medianChannel(topSlice.map((p) => p.rgb[1])),
       medianChannel(topSlice.map((p) => p.rgb[2])),
     ];
+
+    // Prevent raster AA halos from brightening dark neutral ink on light/tinted backgrounds
+    if (bgLum > 160) {
+      const maxCh = Math.max(textRgb[0], textRgb[1], textRgb[2]);
+      const minCh = Math.min(textRgb[0], textRgb[1], textRgb[2]);
+      if (maxCh <= 68 && maxCh - minCh <= 20) {
+        const darkestIdx = Math.max(0, Math.floor(topSlice.length * 0.2));
+        const dSortedR = topSlice.map((p) => p.rgb[0]).sort((a, b) => a - b);
+        const dSortedG = topSlice.map((p) => p.rgb[1]).sort((a, b) => a - b);
+        const dSortedB = topSlice.map((p) => p.rgb[2]).sort((a, b) => a - b);
+        textRgb = [dSortedR[darkestIdx], dSortedG[darkestIdx], dSortedB[darkestIdx]];
+      }
+    }
+  }
+
+  // Estimate empirical stem thickness relative to font height to catch unlabelled Bold subsets
+  let strokeRatio = 0.09;
+  const stemThreshSq = Math.max(900, maxDist * 0.42);
+  if (pw >= 8 && ph >= 8 && maxDist > 900) {
+    const runWidths: number[] = [];
+    const r0 = Math.max(innerTop, Math.floor(innerTop + ph * 0.3));
+    const r1 = Math.min(innerBottom, Math.ceil(innerTop + ph * 0.72));
+    for (let row = r0; row < r1; row += Math.max(1, Math.floor((r1 - r0) / 5))) {
+      let curRun = 0;
+      for (let col = Math.max(0, innerLeft); col < Math.min(rw, innerRight); col++) {
+        const idx = (row * rw + col) * 4;
+        const p: [number, number, number] = [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
+        if (colorDistSq(p, bgRgb) >= stemThreshSq) {
+          curRun++;
+        } else if (curRun > 0) {
+          if (curRun <= ph * 0.45) runWidths.push(curRun);
+          curRun = 0;
+        }
+      }
+      if (curRun > 0 && curRun <= ph * 0.45) runWidths.push(curRun);
+    }
+    if (runWidths.length >= 3) {
+      runWidths.sort((a, b) => a - b);
+      const medianRunBitmap = runWidths[Math.floor(runWidths.length * 0.5)];
+      strokeRatio = medianRunBitmap / Math.max(4, ph);
+    }
   }
 
   return {
     bgColor: rgbToHex(bgRgb[0], bgRgb[1], bgRgb[2]),
     textColor: rgbToHex(textRgb[0], textRgb[1], textRgb[2]),
     inkRatio: totalSampled > 0 ? bestPixels.length / totalSampled : 0.2,
+    strokeRatio,
   };
 }
 
@@ -319,6 +369,17 @@ export async function extractEditableTextSpans(
   for (const run of runs) {
     const prev = merged[merged.length - 1];
     if (prev) {
+      const isFauxBoldDup =
+        Math.abs(run.x - prev.x) <= 2.2 &&
+        Math.abs(run.baselineY - prev.baselineY) <= 2.2 &&
+        run.str.trim() === prev.str.trim();
+      if (isFauxBoldDup) {
+        prev.isBold = true;
+        const rightEdge = Math.max(prev.x + prev.width, run.x + run.width);
+        prev.width = rightEdge - prev.x;
+        continue;
+      }
+
       const sameLine = Math.abs(prev.baselineY - run.baselineY) <= Math.max(prev.height, run.height) * 0.35;
       const similarSize = Math.abs(prev.fontSizePts - run.fontSizePts) <= 1.6;
       const sameStyle =
@@ -359,7 +420,14 @@ export async function extractEditableTextSpans(
     const run = merged[idx];
     const colors = ctx
       ? sampleColorsFromCanvas(ctx, dpr, run.x, run.y, run.width, run.height)
-      : { bgColor: '#ffffff', textColor: '#0f172a' };
+      : { bgColor: '#ffffff', textColor: '#0f172a', inkRatio: 0.2, strokeRatio: 0.09 };
+
+    const inferredBold =
+      run.isBold ||
+      (colors.strokeRatio >= 0.145 &&
+        colors.inkRatio >= 0.2 &&
+        run.str.trim().length >= 2 &&
+        run.width > run.height * 1.1);
 
     const cssFontHeight = run.fontSizePts * Math.max(0.1, viewport.scale);
     const letterSpacingEm = estimateLetterSpacingEm(
@@ -367,7 +435,7 @@ export async function extractEditableTextSpans(
       run.width,
       cssFontHeight,
       run.fontFamily,
-      run.isBold
+      inferredBold
     );
     const lineHeightRatio = Number(
       Math.max(1, Math.min(1.45, run.height / Math.max(1, cssFontHeight))).toFixed(2)
@@ -383,7 +451,7 @@ export async function extractEditableTextSpans(
       nh: Math.min(1, run.height / vh),
       fontSizePts: Number(run.fontSizePts.toFixed(1)),
       fontFamily: run.fontFamily,
-      isBold: run.isBold,
+      isBold: inferredBold,
       isItalic: run.isItalic,
       textColor: colors.textColor,
       bgColor: colors.bgColor,

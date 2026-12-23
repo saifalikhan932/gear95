@@ -14,9 +14,12 @@ import type {
   PdfStandardFont,
 } from '../types/pdf';
 import { yieldToUiThread } from './safeImageRuntime';
-import { generateInpaintedPatchPngBytes } from './bgInpainting';
+import {
+  computeExpandedEraseRect,
+  generateInpaintedPatchPngBytes,
+} from './bgInpainting';
 import { releaseCanvasMemory } from './pdfCanvasCore';
-import { loadPdfJsDocument, renderPdfPageToCanvas } from './pdfWorker';
+import { loadPdfJsDocument, pdfjsLib, renderPdfPageToCanvas } from './pdfWorker';
 import {
   containsDevanagari,
   containsNonWinAnsi,
@@ -254,6 +257,7 @@ export async function exportEditedPdf(
     );
 
     let hiResPageCanvas: HTMLCanvasElement | null = null;
+    let exportNeighborSpans: Array<{ id?: string; nx: number; ny: number; nw: number; nh: number }> = [];
     if (patches.length > 0 && pdfJsDoc) {
       try {
         const pageJs = await pdfJsDoc.getPage(pageState.originalPageIndex + 1);
@@ -262,6 +266,28 @@ export async function exportEditedPdf(
         const dpiScale = Math.max(2.2, Math.min(300 / 72, 3400 / Math.max(1, vp1.width, vp1.height)));
         hiResPageCanvas = document.createElement('canvas');
         await renderPdfPageToCanvas(pageJs, hiResPageCanvas, dpiScale, 0, 1);
+
+        try {
+          const tc = await pageJs.getTextContent();
+          const vw1 = Math.max(1, vp1.width);
+          const vh1 = Math.max(1, vp1.height);
+          for (const item of tc.items) {
+            if (!('str' in item) || !item.str.trim()) continue;
+            const tx = pdfjsLib.Util.transform(vp1.transform, item.transform);
+            const fh = Math.hypot(tx[2], tx[3]) || Math.hypot(tx[0], tx[1]) || 12;
+            const w = Math.max(4, (item.width || 0) > 1 ? item.width : fh * item.str.length * 0.52);
+            const h = Math.max(6, fh * 1.08);
+            const topY = tx[5] - fh * 0.85;
+            exportNeighborSpans.push({
+              nx: Math.max(0, tx[4] / vw1),
+              ny: Math.max(0, topY / vh1),
+              nw: Math.min(1, w / vw1),
+              nh: Math.min(1, h / vh1),
+            });
+          }
+        } catch {
+          exportNeighborSpans = [];
+        }
       } catch {
         releaseCanvasMemory(hiResPageCanvas);
         hiResPageCanvas = null;
@@ -305,28 +331,36 @@ export async function exportEditedPdf(
         const textToRender = hasUntouchedPrefix ? surgical.newTailText : patch.newText;
         const isUnicode = !patch.deleted && containsNonWinAnsi(textToRender);
 
-        const padX = hasUntouchedPrefix ? 0.3 : 0.8;
-        const padY = 0.5;
-        const rectX = Math.max(box.x, box.x + effectiveNx * box.width - padX);
-        // Scope erase patch strictly to the changed substring region so untouched Hindi/English text stays intact
-        const origEraseW = effectiveNw * box.width + padX * 2;
-        const rectW = Math.min(box.x + box.width - rectX, Math.max(3, origEraseW));
-        const rectH = Math.max(4, patch.nh * box.height + padY * 2);
-        const rectY = box.y + (1 - (patch.ny + patch.nh)) * box.height - padY;
+        // Expand erase rectangle by +4px on all sides (protecting untouched prefix & neighbor rows)
+        const eraseRect = computeExpandedEraseRect(
+          effectiveNx,
+          patch.ny,
+          effectiveNw,
+          patch.nh,
+          {
+            pageWidthPts: box.width,
+            pageHeightPts: box.height,
+            srcCanvas: hiResPageCanvas,
+            hasUntouchedPrefix,
+            neighborSpans: exportNeighborSpans,
+          }
+        );
+
+        const rectX = box.x + eraseRect.nx * box.width;
+        const rectW = Math.max(3, eraseRect.nw * box.width);
+        const rectH = Math.max(4, eraseRect.nh * box.height);
+        const rectY = box.y + (1 - (eraseRect.ny + eraseRect.nh)) * box.height;
 
         let drewTexturePatch = false;
         if (hiResPageCanvas && (!hasUntouchedPrefix || surgical.oldTailText.trim().length > 0)) {
           try {
-            const normX = Math.max(0, (rectX - box.x) / Math.max(1, box.width));
-            const normY = Math.max(0, 1 - (rectY + rectH - box.y) / Math.max(1, box.height));
-            const normW = Math.min(1 - normX, rectW / Math.max(1, box.width));
-            const normH = Math.min(1 - normY, rectH / Math.max(1, box.height));
             const patchPng = await generateInpaintedPatchPngBytes(
               hiResPageCanvas,
-              normX,
-              normY,
-              normW,
-              normH
+              eraseRect.nx,
+              eraseRect.ny,
+              eraseRect.nw,
+              eraseRect.nh,
+              { pageWidthPts: box.width }
             );
             const embeddedPatch = await outDoc.embedPng(patchPng);
             page.drawImage(embeddedPatch, {
@@ -371,6 +405,7 @@ export async function exportEditedPdf(
                 isItalic: patch.isItalic,
                 colorHex,
                 letterSpacingEm: patch.letterSpacingEm,
+                opacity: 1,
               });
               if (sprite) {
                 const embeddedSprite = await outDoc.embedPng(sprite.pngBytes);
@@ -398,6 +433,7 @@ export async function exportEditedPdf(
                 family: patch.fontFamily,
                 isBold: patch.isBold,
                 color: inkColor,
+                opacity: 1,
                 unicodeFonts,
               });
             } else {
@@ -417,6 +453,7 @@ export async function exportEditedPdf(
                 lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
                 font: winFont,
                 color: inkColor,
+                opacity: 1,
               });
               if (charSpacingPts !== 0) {
                 page.pushOperators(setCharacterSpacing(0));

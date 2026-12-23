@@ -146,37 +146,36 @@ export function computeSurgicalTextDiff(opts: {
       const ph = Math.max(4, Math.min(ch - py, Math.ceil(nh * ch)));
 
       try {
+        const refRowTop = Math.max(0, py - 3);
+        const refRowBot = Math.min(ch - 1, py + ph + 2);
+        const topBuf = ctx.getImageData(px, refRowTop, pw, 1).data;
+        const botBuf = ctx.getImageData(px, refRowBot, pw, 1).data;
         const data = ctx.getImageData(px, py, pw, ph).data;
-        // Sample exterior top corners of patch as background surface reference
-        const refSamples = [
-          0,
-          (pw - 1) * 4,
-          ((ph - 1) * pw) * 4,
-          ((ph - 1) * pw + (pw - 1)) * 4,
-        ];
-        let rRef = 0;
-        let gRef = 0;
-        let bRef = 0;
-        for (const off of refSamples) {
-          rRef += data[off];
-          gRef += data[off + 1];
-          bRef += data[off + 2];
-        }
-        rRef /= 4;
-        gRef /= 4;
-        bRef /= 4;
 
         const targetCol = Math.round(splitRatio * pw);
         const searchRad = Math.max(6, Math.round(ph * 0.75));
         const cStart = Math.max(2, targetCol - searchRad);
         const cEnd = Math.min(pw - 2, targetCol + searchRad);
-        const yStart = Math.max(1, Math.floor(ph * 0.16));
-        const yEnd = Math.min(ph - 1, Math.ceil(ph * 0.84));
+        const yStart = Math.max(1, Math.floor(ph * 0.08));
+        const yEnd = Math.min(ph - 1, Math.ceil(ph * 0.92));
 
-        let bestCol = targetCol;
-        let bestInkScore = Infinity;
-        let bestDist = Infinity;
+        // Build clean local background reference strictly from vertical bands above/below gutter
+        let rSum = 0;
+        let gSum = 0;
+        let bSum = 0;
+        let rCnt = 0;
+        for (let col = cStart; col <= cEnd; col++) {
+          const i4 = col * 4;
+          rSum += topBuf[i4] + botBuf[i4];
+          gSum += topBuf[i4 + 1] + botBuf[i4 + 1];
+          bSum += topBuf[i4 + 2] + botBuf[i4 + 2];
+          rCnt += 2;
+        }
+        const rRef = rCnt > 0 ? rSum / rCnt : 255;
+        const gRef = rCnt > 0 ? gSum / rCnt : 255;
+        const bRef = rCnt > 0 ? bSum / rCnt : 255;
 
+        const colInkScores: Array<{ col: number; ink: number }> = [];
         for (let col = cStart; col <= cEnd; col++) {
           let colInk = 0;
           for (let row = yStart; row < yEnd; row++) {
@@ -185,20 +184,55 @@ export function computeSurgicalTextDiff(opts: {
             const dg = data[idx + 1] - gRef;
             const db = data[idx + 2] - bRef;
             const dSq = dr * dr + dg * dg + db * db;
-            if (dSq > 34 * 34) {
+            if (dSq > 22 * 22) {
               colInk++;
             }
           }
-          const distFromTarget = Math.abs(col - targetCol);
-          if (colInk < bestInkScore || (colInk === bestInkScore && distFromTarget < bestDist)) {
-            bestInkScore = colInk;
-            bestCol = col;
-            bestDist = distFromTarget;
+          colInkScores.push({ col, ink: colInk });
+        }
+
+        // Find contiguous zero-ink whitespace gutter run closest to targetCol and center inside it
+        let bestZeroCenter = -1;
+        let bestZeroDist = Infinity;
+        let idx = 0;
+        while (idx < colInkScores.length) {
+          if (colInkScores[idx].ink === 0) {
+            let end = idx;
+            while (end + 1 < colInkScores.length && colInkScores[end + 1].ink === 0) {
+              end++;
+            }
+            const centerCol = Math.round((colInkScores[idx].col + colInkScores[end].col) / 2);
+            const dist = Math.abs(centerCol - targetCol);
+            if (dist < bestZeroDist) {
+              bestZeroDist = dist;
+              bestZeroCenter = centerCol;
+            }
+            idx = end + 1;
+          } else {
+            idx++;
           }
         }
 
-        if (bestInkScore <= 1) {
-          splitRatio = Math.max(0.02, Math.min(0.95, bestCol / pw));
+        if (bestZeroCenter >= 0) {
+          splitRatio = Math.max(0.02, Math.min(0.95, bestZeroCenter / pw));
+        } else {
+          let bestCol = targetCol;
+          let bestInkScore = Infinity;
+          let bestDist = Infinity;
+          for (const entry of colInkScores) {
+            const distFromTarget = Math.abs(entry.col - targetCol);
+            if (
+              entry.ink < bestInkScore ||
+              (entry.ink === bestInkScore && distFromTarget < bestDist)
+            ) {
+              bestInkScore = entry.ink;
+              bestCol = entry.col;
+              bestDist = distFromTarget;
+            }
+          }
+          if (bestInkScore <= 2) {
+            splitRatio = Math.max(0.02, Math.min(0.95, bestCol / pw));
+          }
         }
       } catch {
         // fallback cleanly to proportional width ratio
