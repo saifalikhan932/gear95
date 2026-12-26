@@ -2,6 +2,7 @@ import * as pdfjsLib from 'pdfjs-dist';
 import type { DetectedTextSpan, PdfFontWeight, PdfStandardFont } from '../types/pdf';
 import { yieldToUiThread } from './safeImageRuntime';
 import { getTargetFontCapHeightRatio } from './unicodePdfFonts';
+import { measureTextWidthPts } from './surgicalDiff';
 
 interface RawGlyphRun {
   str: string;
@@ -335,18 +336,27 @@ function estimateLetterSpacingEm(
   cssFontHeight: number,
   fontFamily: PdfStandardFont,
   isBold = false,
-  fontWeight: PdfFontWeight = 400
+  fontWeight: PdfFontWeight = 400,
+  viewportScale = 1,
+  calibratedPts?: number
 ): number {
   if (containsIndicOrCombining(str)) return 0;
-  const cleanLen = str.trim().length;
+  const cleanStr = str.trim();
+  const cleanLen = cleanStr.length;
   if (cleanLen <= 1 || cssFontHeight <= 0) return 0;
-  const baseAdvanceRatio = fontFamily === 'courier' ? 0.6 : fontFamily === 'times' ? 0.48 : 0.52;
-  const wBoost = fontWeight === 700 || isBold ? 0.035 : fontWeight === 500 ? 0.015 : 0;
-  const avgAdvanceRatio = baseAdvanceRatio + wBoost;
-  const expectedWidth = cleanLen * cssFontHeight * avgAdvanceRatio;
-  const rawEm = (cssWidth - expectedWidth) / ((cleanLen - 1) * cssFontHeight);
-  if (Math.abs(rawEm) < 0.015) return 0;
-  return Number(Math.max(-0.03, Math.min(0.16, rawEm)).toFixed(3));
+  const pts = calibratedPts ?? cssFontHeight / Math.max(0.1, viewportScale);
+  const actualWidthPts = cssWidth / Math.max(0.1, viewportScale);
+  const expectedWidthPts = measureTextWidthPts(
+    str,
+    pts,
+    fontFamily,
+    isBold,
+    false,
+    fontWeight
+  );
+  const rawEm = (actualWidthPts - expectedWidthPts) / ((cleanLen - 1) * pts);
+  if (Math.abs(rawEm) < 0.012) return 0;
+  return Number(Math.max(-0.03, Math.min(0.14, rawEm)).toFixed(3));
 }
 
 export async function extractEditableTextSpans(
@@ -535,7 +545,9 @@ export async function extractEditableTextSpans(
       cssFontHeight,
       run.fontFamily,
       finalBold,
-      finalWeight
+      finalWeight,
+      viewport.scale,
+      calibratedPts
     );
     const lineHeightRatio = Number(
       Math.max(1, Math.min(1.45, run.height / Math.max(1, cssFontHeight))).toFixed(2)

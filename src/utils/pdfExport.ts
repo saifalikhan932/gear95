@@ -20,26 +20,25 @@ import type {
 } from '../types/pdf';
 import { yieldToUiThread } from './safeImageRuntime';
 import {
+  classifyEraseBackgroundSurface,
   computeExpandedEraseRect,
-  renderInpaintedPatchCanvas,
+  generateInpaintedPatchPngBytes,
 } from './bgInpainting';
 import { canvasToBlob, loadImageElement, releaseCanvasMemory } from './pdfCanvasCore';
 import { loadPdfJsDocument, pdfjsLib, renderPdfPageToCanvas } from './pdfWorker';
 import {
   containsDevanagari,
-  containsNonWinAnsi,
   drawMixedScriptTextLine,
   ensureBrowserPdfFontsLoaded,
   loadUnicodeFontsForDoc,
   measureMixedScriptTextWidth,
-  renderShapedTextLinePngBytes,
   resolveDevanagariFontKey,
   resolveFontWeight,
   resolveLatinUnicodeFontKey,
   type DocUnicodeFontSet,
   type UnicodeFontKey,
 } from './unicodePdfFonts';
-import { computeSurgicalTextDiff, measureTextWidthPts } from './surgicalDiff';
+import { computeSurgicalTextDiff } from './surgicalDiff';
 
 function hexToRgb(hex: string) {
   const clean = hex.replace('#', '').trim();
@@ -154,8 +153,8 @@ async function drawImageObjectOnPage(
 }
 
 /**
- * Samples median dark ink RGB directly from the untouched surgical prefix region on the 4x canvas
- * so edited tail characters match the adjacent untouched label (e.g. "Name: ") pixel-for-pixel.
+ * Samples exact median dark ink RGB directly from untouched prefix characters on the same line
+ * (so replaced text matches adjacent original text darkness pixel-for-pixel instead of harsh #000000).
  */
 function sampleUntouchedPrefixInkHex(
   srcCanvas: HTMLCanvasElement,
@@ -219,6 +218,11 @@ function sampleUntouchedPrefixInkHex(
   }
 }
 
+/**
+ * Always collects TrueType font keys (Noto Sans, Noto Serif, Noto Sans Mono, and Noto Sans
+ * Devanagari) for ALL edited text patches, added text objects, and watermarks so every character
+ * renders as 100% native PDF vector outlines via @pdf-lib/fontkit + page.drawText().
+ */
 function collectNeededUnicodeFontKeys(snapshot: EditorSnapshot): UnicodeFontKey[] {
   const needed = new Set<UnicodeFontKey>();
   const scanText = (
@@ -228,17 +232,12 @@ function collectNeededUnicodeFontKeys(snapshot: EditorSnapshot): UnicodeFontKey[
     fontWeight?: PdfFontWeight
   ) => {
     const w = resolveFontWeight(isBold, fontWeight);
-    if (w === 500 && family !== 'courier') {
-      needed.add(family === 'times' ? 'serif-medium' : 'sans-medium');
-    }
-    if (!containsNonWinAnsi(txt)) return;
-    const hasDev = /[\u0900-\u097F\uA8E0-\uA8FF]/.test(txt);
-    if (hasDev) {
+    needed.add(resolveLatinUnicodeFontKey(family, isBold, w));
+    needed.add('sans-regular');
+    if (containsDevanagari(txt)) {
       needed.add(resolveDevanagariFontKey(isBold, w));
       needed.add('devanagari-regular');
     }
-    needed.add(resolveLatinUnicodeFontKey(family, isBold, w));
-    needed.add('sans-regular');
   };
 
   Object.values(snapshot.textPatches).forEach((patch) => {
@@ -251,7 +250,7 @@ function collectNeededUnicodeFontKeys(snapshot: EditorSnapshot): UnicodeFontKey[
       scanText(obj.text, obj.fontFamily || 'helvetica', Boolean(obj.isBold), obj.fontWeight);
     }
   });
-  if (snapshot.watermark.enabled && snapshot.watermark.text) {
+  if (snapshot.watermark.enabled && snapshot.watermark.text.trim()) {
     scanText(snapshot.watermark.text, 'helvetica', true, 700);
   }
   return Array.from(needed);
@@ -262,11 +261,11 @@ export async function exportEditedPdf(
   snapshot: EditorSnapshot
 ): Promise<Uint8Array> {
   const srcDoc = await PDFDocument.load(originalBytes, { ignoreEncryption: true });
-  // Flatten interactive AcroForm fields upfront so double-text overlays never appear over patches
+  // Flatten interactive AcroForm fields upfront so widget annotations never draw on top of vector edits
   try {
     srcDoc.getForm().flatten();
   } catch {
-    // ignore if PDF has no AcroForm or non-standard widgets
+    // ignore PDFs without AcroForms
   }
 
   const outDoc = await PDFDocument.create();
@@ -283,7 +282,11 @@ export async function exportEditedPdf(
       ? await loadUnicodeFontsForDoc(outDoc, neededUnicodeKeys)
       : {};
 
-  const totalOutPages = snapshot.pages.length;
+  // Preserve original vector PDF pages directly via copyPages (untouched text/logos stay infinite vector)
+  const pageIndices = snapshot.pages.map((p) => p.originalPageIndex);
+  const copiedPages = await outDoc.copyPages(srcDoc, pageIndices);
+  const totalOutPages = copiedPages.length;
+
   let pdfJsDoc: Awaited<ReturnType<typeof loadPdfJsDocument>> | null = null;
   if (hasAnyInlinePatches) {
     try {
@@ -294,79 +297,52 @@ export async function exportEditedPdf(
   }
 
   try {
-    for (let i = 0; i < snapshot.pages.length; i++) {
+    for (let i = 0; i < copiedPages.length; i++) {
       if (i > 0) {
         await yieldToUiThread();
       }
+      const page = copiedPages[i];
       const pageState = snapshot.pages[i];
+      outDoc.addPage(page);
+
+      if (pageState.rotationDelta !== 0) {
+        const currentRot = page.getRotation().angle;
+        page.setRotation(degrees((currentRot + pageState.rotationDelta) % 360));
+      }
+
+      const box = getPageBox(page);
+
+      // 0. Draw any cleaned scan backgrounds underneath text patches and annotations
+      const cleanBgObjects = snapshot.objects.filter(
+        (obj) =>
+          obj.pageIndex === pageState.originalPageIndex &&
+          obj.id.startsWith('clean-bg-')
+      );
+      for (const bgObj of cleanBgObjects) {
+        await drawImageObjectOnPage(outDoc, page, box, bgObj);
+      }
+
+      // 1. Inline text edits: remove/mask ONLY old text box, then draw 100% True Native Vector text
       const patches = Object.values(snapshot.textPatches).filter(
         (p) =>
           p.pageIndex === pageState.originalPageIndex &&
           (p.deleted || p.newText !== p.originalText || Boolean(p.styleChanged))
       );
 
-      const cleanBgObjects = snapshot.objects.filter(
-        (obj) =>
-          obj.pageIndex === pageState.originalPageIndex &&
-          obj.id.startsWith('clean-bg-')
-      );
-
-      interface PendingVectorDraw {
-        text: string;
-        effectiveNx: number;
-        patch: (typeof patches)[number];
-        colorHex: string;
-        fontWeight: PdfFontWeight;
-      }
-
-      const pendingDraws: PendingVectorDraw[] = [];
-      let page: PDFPage;
-      let box: { x: number; y: number; width: number; height: number };
+      let hiResPageCanvas: HTMLCanvasElement | null = null;
+      let exportNeighborSpans: Array<{ id?: string; nx: number; ny: number; nw: number; nh: number }> = [];
 
       if (patches.length > 0 && pdfJsDoc) {
-        // High-resolution 4x+ (300+ DPI) fresh clean base page reconstruction
-        // -> prevents double-text overlays, CropBox/rotation shifts, & low-DPI blur
-        let refCanvas: HTMLCanvasElement | null = document.createElement('canvas');
-        let cleanBaseCanvas: HTMLCanvasElement | null = document.createElement('canvas');
         try {
           const pageJs = await pdfJsDoc.getPage(pageState.originalPageIndex + 1);
-          const totalRotation = ((pageJs.rotate || 0) + pageState.rotationDelta) % 360;
-          const vp1 = pageJs.getViewport({ scale: 1, rotation: totalRotation });
+          const vp1 = pageJs.getViewport({ scale: 1 });
           const dpiScale = Math.max(
             4.0,
-            Math.min(300 / 72, 3800 / Math.max(1, vp1.width, vp1.height))
+            Math.min(4.3, 3650 / Math.max(1, vp1.width, vp1.height))
           );
+          hiResPageCanvas = document.createElement('canvas');
+          await renderPdfPageToCanvas(pageJs, hiResPageCanvas, dpiScale, 0, 1, undefined, 3800);
 
-          await renderPdfPageToCanvas(pageJs, refCanvas, dpiScale, pageState.rotationDelta, 1, undefined, 3800);
-
-          cleanBaseCanvas.width = refCanvas.width;
-          cleanBaseCanvas.height = refCanvas.height;
-          const cleanCtx = cleanBaseCanvas.getContext('2d', { willReadFrequently: true });
-          if (!cleanCtx) {
-            throw new Error('Failed to create clean 4x export canvas context');
-          }
-          cleanCtx.imageSmoothingEnabled = true;
-          cleanCtx.imageSmoothingQuality = 'high';
-          cleanCtx.drawImage(refCanvas, 0, 0);
-
-          // Apply any clean-scan overlay onto base before extracting/erasing text
-          for (const bgObj of cleanBgObjects) {
-            if (!bgObj.imageDataUrl) continue;
-            try {
-              const bgImg = await loadImageElement(bgObj.imageDataUrl);
-              cleanCtx.drawImage(
-                bgImg,
-                bgObj.nx * cleanBaseCanvas.width,
-                bgObj.ny * cleanBaseCanvas.height,
-                bgObj.nw * cleanBaseCanvas.width,
-                bgObj.nh * cleanBaseCanvas.height
-              );
-            } catch {
-              // ignore invalid clean scan image
-            }
-          }
-
-          let exportNeighborSpans: Array<{ id?: string; nx: number; ny: number; nw: number; nh: number }> = [];
           try {
             const tc = await pageJs.getTextContent();
             const vw1 = Math.max(1, vp1.width);
@@ -388,293 +364,214 @@ export async function exportEditedPdf(
           } catch {
             exportNeighborSpans = [];
           }
-
-          // Pass 1 on 4x canvas: Erase ALL modified spans onto fresh cleanBaseCanvas
-          for (const patch of patches) {
-            const fontSize = Math.max(5, patch.fontSizePts);
-            const resolvedWeight = resolveFontWeight(patch.isBold, patch.fontWeight);
-            const surgical = patch.deleted
-              ? {
-                  prefixLen: 0,
-                  untouchedPrefix: '',
-                  oldTailText: patch.originalText,
-                  newTailText: '',
-                  splitRatio: 0,
-                }
-              : computeSurgicalTextDiff({
-                  originalText: patch.originalText,
-                  newText: patch.newText,
-                  fontSizePts: fontSize,
-                  fontFamily: patch.fontFamily,
-                  fontWeight: resolvedWeight,
-                  isBold: patch.isBold,
-                  isItalic: patch.isItalic,
-                  srcCanvas: refCanvas,
-                  nx: patch.nx,
-                  ny: patch.ny,
-                  nw: patch.nw,
-                  nh: patch.nh,
-                });
-
-            const hasUntouchedPrefix = surgical.prefixLen > 0 && !patch.deleted;
-            const effectiveNx = hasUntouchedPrefix
-              ? patch.nx + patch.nw * surgical.splitRatio
-              : patch.nx;
-            const effectiveNw = hasUntouchedPrefix
-              ? Math.max(0.002, patch.nw * (1 - surgical.splitRatio))
-              : patch.nw;
-            const textToRender = hasUntouchedPrefix ? surgical.newTailText : patch.newText;
-
-            const newWidthPts =
-              !patch.deleted && textToRender.trim().length > 0
-                ? measureTextWidthPts(
-                    textToRender,
-                    fontSize,
-                    patch.fontFamily,
-                    patch.isBold,
-                    patch.isItalic,
-                    resolvedWeight,
-                    patch.letterSpacingEm || 0
-                  )
-                : 0;
-
-            const eraseRect = computeExpandedEraseRect(
-              effectiveNx,
-              patch.ny,
-              effectiveNw,
-              patch.nh,
-              {
-                pageWidthPts: vp1.width,
-                pageHeightPts: vp1.height,
-                targetNewWidthPts: newWidthPts,
-                srcCanvas: refCanvas,
-                hasUntouchedPrefix,
-                neighborSpans: exportNeighborSpans,
-              }
-            );
-
-            if (!hasUntouchedPrefix || surgical.oldTailText.trim().length > 0 || newWidthPts > 0) {
-              const { canvas: patchCanvas } = renderInpaintedPatchCanvas(
-                refCanvas,
-                eraseRect.nx,
-                eraseRect.ny,
-                eraseRect.nw,
-                eraseRect.nh,
-                { pageWidthPts: vp1.width }
-              );
-              try {
-                cleanCtx.drawImage(
-                  patchCanvas,
-                  eraseRect.nx * cleanBaseCanvas.width,
-                  eraseRect.ny * cleanBaseCanvas.height,
-                  eraseRect.nw * cleanBaseCanvas.width,
-                  eraseRect.nh * cleanBaseCanvas.height
-                );
-              } finally {
-                releaseCanvasMemory(patchCanvas);
-              }
-            }
-
-            if (!patch.deleted && textToRender.trim().length > 0) {
-              const resolvedInkHex =
-                hasUntouchedPrefix && !patch.styleChanged
-                  ? sampleUntouchedPrefixInkHex(
-                      refCanvas,
-                      patch.nx,
-                      patch.ny,
-                      Math.max(0.002, effectiveNx - patch.nx),
-                      patch.nh,
-                      patch.textColor || '#231f20'
-                    )
-                  : patch.textColor || '#231f20';
-
-              pendingDraws.push({
-                text: textToRender,
-                effectiveNx,
-                patch,
-                colorHex: resolvedInkHex,
-                fontWeight: resolvedWeight,
-              });
-            }
-          }
-
-          // Embed the 4x erased base page cleanly onto a brand-new fresh PDF page
-          const cleanBasePng = await canvasToBlob(cleanBaseCanvas, 'image/png', 1);
-          const embeddedBase = await outDoc.embedPng(await cleanBasePng.arrayBuffer());
-          page = outDoc.addPage([vp1.width, vp1.height]);
-          box = { x: 0, y: 0, width: vp1.width, height: vp1.height };
-          page.drawImage(embeddedBase, {
-            x: 0,
-            y: 0,
-            width: vp1.width,
-            height: vp1.height,
-          });
-        } finally {
-          releaseCanvasMemory(refCanvas);
-          releaseCanvasMemory(cleanBaseCanvas);
-          refCanvas = null;
-          cleanBaseCanvas = null;
+        } catch {
+          releaseCanvasMemory(hiResPageCanvas);
+          hiResPageCanvas = null;
         }
-      } else {
-        // Untouched page: lossless vector copy + any fallback patches if pdfJs failed
-        const [copied] = await outDoc.copyPages(srcDoc, [pageState.originalPageIndex]);
-        page = copied;
-        outDoc.addPage(page);
+      }
 
-        if (pageState.rotationDelta !== 0) {
-          const currentRot = page.getRotation().angle;
-          page.setRotation(degrees((currentRot + pageState.rotationDelta) % 360));
-        }
-
-        box = getPageBox(page);
-        for (const bgObj of cleanBgObjects) {
-          await drawImageObjectOnPage(outDoc, page, box, bgObj);
-        }
-
+      try {
         for (const patch of patches) {
           const fontSize = Math.max(5, patch.fontSizePts);
           const resolvedWeight = resolveFontWeight(patch.isBold, patch.fontWeight);
-          const newWidthPts = !patch.deleted
-            ? measureTextWidthPts(
-                patch.newText,
-                fontSize,
-                patch.fontFamily,
-                patch.isBold,
-                patch.isItalic,
-                resolvedWeight,
-                patch.letterSpacingEm || 0
-              )
-            : 0;
-          const eraseRect = computeExpandedEraseRect(patch.nx, patch.ny, patch.nw, patch.nh, {
-            pageWidthPts: box.width,
-            pageHeightPts: box.height,
-            targetNewWidthPts: newWidthPts,
-          });
-          page.drawRectangle({
-            x: box.x + eraseRect.nx * box.width,
-            y: box.y + (1 - (eraseRect.ny + eraseRect.nh)) * box.height,
-            width: Math.max(3, eraseRect.nw * box.width),
-            height: Math.max(4, eraseRect.nh * box.height),
-            color: hexToRgb(patch.bgColor || '#ffffff'),
-          });
-          if (!patch.deleted && patch.newText.trim().length > 0) {
-            pendingDraws.push({
-              text: patch.newText,
-              effectiveNx: patch.nx,
-              patch,
-              colorHex: patch.textColor || '#231f20',
-              fontWeight: resolvedWeight,
-            });
-          }
-        }
-      }
 
-      // Draw all replacement text strings at infinite vector DPI / 600-DPI Devanagari shaping
-      for (const drawItem of pendingDraws) {
-        const { text: textToRender, effectiveNx, patch, colorHex, fontWeight } = drawItem;
-        const fontSize = Math.max(5, patch.fontSizePts);
-        const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
-        const baselineY = box.y + (1 - (patch.ny + patch.nh * baselineRatio)) * box.height;
-        const inkColor = hexToRgb(colorHex);
-        const cleanLineText = textToRender.replace(/\r?\n/g, ' ');
-        const drawStartX = box.x + effectiveNx * box.width;
-        const isUnicode = containsNonWinAnsi(textToRender);
-
-        let drewShapedDevanagari = false;
-        if (containsDevanagari(cleanLineText)) {
-          try {
-            const sprite = await renderShapedTextLinePngBytes({
-              text: cleanLineText,
-              fontSizePts: fontSize,
-              family: patch.fontFamily,
-              isBold: patch.isBold,
-              fontWeight,
-              isItalic: patch.isItalic,
-              colorHex,
-              letterSpacingEm: patch.letterSpacingEm,
-              opacity: 1,
-            });
-            if (sprite) {
-              const embeddedSprite = await outDoc.embedPng(sprite.pngBytes);
-              page.drawImage(embeddedSprite, {
-                x: drawStartX - sprite.leftOffsetPts,
-                y: baselineY - sprite.descentPts,
-                width: sprite.widthPts,
-                height: sprite.heightPts,
+          const surgical = patch.deleted
+            ? {
+                prefixLen: 0,
+                untouchedPrefix: '',
+                oldTailText: patch.originalText,
+                newTailText: '',
+                splitRatio: 0,
+              }
+            : computeSurgicalTextDiff({
+                originalText: patch.originalText,
+                newText: patch.newText,
+                fontSizePts: fontSize,
+                fontFamily: patch.fontFamily,
+                fontWeight: resolvedWeight,
+                isBold: patch.isBold,
+                isItalic: patch.isItalic,
+                srcCanvas: hiResPageCanvas,
+                nx: patch.nx,
+                ny: patch.ny,
+                nw: patch.nw,
+                nh: patch.nh,
               });
-              drewShapedDevanagari = true;
+
+          const hasUntouchedPrefix = surgical.prefixLen > 0 && !patch.deleted;
+          const effectiveNx = hasUntouchedPrefix
+            ? patch.nx + patch.nw * surgical.splitRatio
+            : patch.nx;
+          const effectiveNw = hasUntouchedPrefix
+            ? Math.max(0.002, patch.nw * (1 - surgical.splitRatio))
+            : patch.nw;
+          const textToRender = hasUntouchedPrefix ? surgical.newTailText : patch.newText;
+
+          // Mask ONLY the old text bounding box (0px left overhang, +4px right/top/bottom AA guard)
+          const eraseRect = computeExpandedEraseRect(
+            effectiveNx,
+            patch.ny,
+            effectiveNw,
+            patch.nh,
+            {
+              pageWidthPts: box.width,
+              pageHeightPts: box.height,
+              srcCanvas: hiResPageCanvas,
+              hasUntouchedPrefix,
+              selfSpanId: patch.spanId,
+              neighborSpans: exportNeighborSpans,
             }
-          } catch {
-            drewShapedDevanagari = false;
+          );
+
+          const rectX = box.x + eraseRect.nx * box.width;
+          const rectW = Math.max(3, eraseRect.nw * box.width);
+          const rectH = Math.max(4, eraseRect.nh * box.height);
+          const rectY = box.y + (1 - (eraseRect.ny + eraseRect.nh)) * box.height;
+
+          const needsMask =
+            patch.deleted || !hasUntouchedPrefix || surgical.oldTailText.trim().length > 0;
+
+          if (needsMask) {
+            let masked = false;
+            if (hiResPageCanvas) {
+              try {
+                const surface = classifyEraseBackgroundSurface(
+                  hiResPageCanvas,
+                  eraseRect.nx,
+                  eraseRect.ny,
+                  eraseRect.nw,
+                  eraseRect.nh,
+                  { pageWidthPts: box.width }
+                );
+                if (surface.isUniformSolid) {
+                  // Pure crisp vector rectangle for white/uniform tinted PDFs
+                  page.drawRectangle({
+                    x: rectX,
+                    y: rectY,
+                    width: rectW,
+                    height: rectH,
+                    color: hexToRgb(surface.solidColorHex),
+                  });
+                  masked = true;
+                } else {
+                  // 4x vertical-column + wave-texture patch strictly for patterned cards (e.g. Voter ID)
+                  const patchPng = await generateInpaintedPatchPngBytes(
+                    hiResPageCanvas,
+                    eraseRect.nx,
+                    eraseRect.ny,
+                    eraseRect.nw,
+                    eraseRect.nh,
+                    { pageWidthPts: box.width }
+                  );
+                  const embeddedPatch = await outDoc.embedPng(patchPng);
+                  page.drawImage(embeddedPatch, {
+                    x: rectX,
+                    y: rectY,
+                    width: rectW,
+                    height: rectH,
+                  });
+                  masked = true;
+                }
+              } catch {
+                masked = false;
+              }
+            }
+
+            if (!masked) {
+              page.drawRectangle({
+                x: rectX,
+                y: rectY,
+                width: rectW,
+                height: rectH,
+                color: hexToRgb(patch.bgColor || '#ffffff'),
+              });
+            }
           }
-        }
 
-        if (!drewShapedDevanagari) {
-          const mediumKey =
-            patch.fontFamily === 'times' ? 'serif-medium' : 'sans-medium';
-          const hasEmbeddedMedium =
-            fontWeight === 500 &&
-            patch.fontFamily !== 'courier' &&
-            Boolean(unicodeFonts[mediumKey]);
-
-          if ((isUnicode || hasEmbeddedMedium) && Object.keys(unicodeFonts).length > 0) {
-            drawMixedScriptTextLine({
-              page,
-              text: cleanLineText,
-              x: drawStartX,
-              y: baselineY,
-              size: fontSize,
-              family: patch.fontFamily,
-              isBold: patch.isBold,
-              fontWeight,
-              color: inkColor,
-              opacity: 1,
-              unicodeFonts,
-            });
-          } else {
-            const winFont = pickFont(
-              fontMap,
-              patch.fontFamily,
-              fontWeight === 700 || patch.isBold,
-              patch.isItalic
-            );
-            const safeText = sanitizeWinAnsiText(textToRender);
+          // Draw ALL edited text via true native vector page.drawText() + @pdf-lib/fontkit TrueType fonts
+          if (!patch.deleted && textToRender.trim().length > 0) {
+            const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
+            const baselineY =
+              box.y + (1 - (patch.ny + patch.nh * baselineRatio)) * box.height;
+            const colorHex =
+              hasUntouchedPrefix && hiResPageCanvas && !patch.styleChanged
+                ? sampleUntouchedPrefixInkHex(
+                    hiResPageCanvas,
+                    patch.nx,
+                    patch.ny,
+                    Math.max(0.002, effectiveNx - patch.nx),
+                    patch.nh,
+                    patch.textColor || '#231f20'
+                  )
+                : patch.textColor || '#231f20';
+            const inkColor = hexToRgb(colorHex);
+            const cleanLineText = textToRender.replace(/\r?\n/g, ' ');
+            const drawStartX = box.x + effectiveNx * box.width;
             const charSpacingPts =
-              patch.letterSpacingEm && Math.abs(patch.letterSpacingEm) >= 0.012
+              !containsDevanagari(cleanLineText) &&
+              patch.letterSpacingEm &&
+              Math.abs(patch.letterSpacingEm) >= 0.01
                 ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
                 : 0;
 
-            const useMediumStroke = fontWeight === 500 && !patch.isBold;
-            if (charSpacingPts !== 0) {
-              page.pushOperators(setCharacterSpacing(charSpacingPts));
-            }
-            if (useMediumStroke) {
-              page.pushOperators(
-                setTextRenderingMode(TextRenderingMode.FillAndOutline),
-                setLineWidth(Number((fontSize * 0.016).toFixed(3))),
-                setStrokingColor(inkColor)
+            if (Object.keys(unicodeFonts).length > 0) {
+              drawMixedScriptTextLine({
+                page,
+                text: cleanLineText,
+                x: drawStartX,
+                y: baselineY,
+                size: fontSize,
+                family: patch.fontFamily,
+                isBold: patch.isBold,
+                fontWeight: resolvedWeight,
+                color: inkColor,
+                opacity: 1,
+                charSpacingPts,
+                unicodeFonts,
+              });
+            } else {
+              const winFont = pickFont(
+                fontMap,
+                patch.fontFamily,
+                resolvedWeight === 700 || patch.isBold,
+                patch.isItalic
               );
-            }
-            page.drawText(safeText, {
-              x: drawStartX,
-              y: baselineY,
-              size: fontSize,
-              lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
-              font: winFont,
-              color: inkColor,
-              opacity: 1,
-            });
-            if (useMediumStroke) {
-              page.pushOperators(setTextRenderingMode(TextRenderingMode.Fill));
-            }
-            if (charSpacingPts !== 0) {
-              page.pushOperators(setCharacterSpacing(0));
+              const safeText = sanitizeWinAnsiText(cleanLineText);
+              const useMediumStroke = resolvedWeight === 500 && !patch.isBold;
+              if (charSpacingPts !== 0) {
+                page.pushOperators(setCharacterSpacing(charSpacingPts));
+              }
+              if (useMediumStroke) {
+                page.pushOperators(
+                  setTextRenderingMode(TextRenderingMode.FillAndOutline),
+                  setLineWidth(Number((fontSize * 0.016).toFixed(3))),
+                  setStrokingColor(inkColor)
+                );
+              }
+              page.drawText(safeText, {
+                x: drawStartX,
+                y: baselineY,
+                size: fontSize,
+                lineHeight: fontSize * (patch.lineHeightRatio ?? 1.15),
+                font: winFont,
+                color: inkColor,
+                opacity: 1,
+              });
+              if (useMediumStroke) {
+                page.pushOperators(setTextRenderingMode(TextRenderingMode.Fill));
+              }
+              if (charSpacingPts !== 0) {
+                page.pushOperators(setCharacterSpacing(0));
+              }
             }
           }
         }
+      } finally {
+        releaseCanvasMemory(hiResPageCanvas);
+        hiResPageCanvas = null;
       }
 
-      // Apply placed objects (text, images, signatures, shapes, drawings, whiteouts, redactions)
+      // 2. Apply placed objects (text via native TrueType vector, images, signatures, shapes, whiteouts)
       const pageObjects = snapshot.objects.filter(
         (obj) =>
           obj.pageIndex === pageState.originalPageIndex &&
@@ -766,56 +663,9 @@ export async function exportEditedPdf(
           const startY = objY + objH - fontSize;
           const colorHex = obj.color || '#111827';
           const inkColor = hexToRgb(colorHex);
-          const isUnicodeObj = containsNonWinAnsi(obj.text);
           const objWeight = resolveFontWeight(Boolean(obj.isBold), obj.fontWeight);
 
-          if (containsDevanagari(obj.text)) {
-            for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
-              const line = lines[lineIdx];
-              if (!line.trim()) continue;
-              const baselineY = startY - lineIdx * lineHeight;
-              let drewSprite = false;
-              try {
-                const sprite = await renderShapedTextLinePngBytes({
-                  text: line,
-                  fontSizePts: fontSize,
-                  family: obj.fontFamily || 'helvetica',
-                  isBold: Boolean(obj.isBold),
-                  fontWeight: objWeight,
-                  isItalic: Boolean(obj.isItalic),
-                  colorHex,
-                  opacity: 1,
-                });
-                if (sprite) {
-                  const embeddedSprite = await outDoc.embedPng(sprite.pngBytes);
-                  page.drawImage(embeddedSprite, {
-                    x: objX - sprite.leftOffsetPts,
-                    y: baselineY - sprite.descentPts,
-                    width: sprite.widthPts,
-                    height: sprite.heightPts,
-                  });
-                  drewSprite = true;
-                }
-              } catch {
-                drewSprite = false;
-              }
-              if (!drewSprite && Object.keys(unicodeFonts).length > 0) {
-                drawMixedScriptTextLine({
-                  page,
-                  text: line,
-                  x: objX,
-                  y: baselineY,
-                  size: fontSize,
-                  family: obj.fontFamily || 'helvetica',
-                  isBold: Boolean(obj.isBold),
-                  fontWeight: objWeight,
-                  color: inkColor,
-                  opacity: 1,
-                  unicodeFonts,
-                });
-              }
-            }
-          } else if (isUnicodeObj && Object.keys(unicodeFonts).length > 0) {
+          if (Object.keys(unicodeFonts).length > 0) {
             lines.forEach((line, lineIdx) => {
               drawMixedScriptTextLine({
                 page,
@@ -849,7 +699,7 @@ export async function exportEditedPdf(
         }
       }
 
-      // Apply crop if configured
+      // 3. Crop
       if (pageState.crop) {
         const { top, right, bottom, left } = pageState.crop;
         const newX = box.x + left * box.width;
@@ -862,21 +712,23 @@ export async function exportEditedPdf(
 
       const activeBox = page.getCropBox() || page.getMediaBox();
 
-      // Watermark
+      // 4. Watermark (native vector)
       if (snapshot.watermark.enabled && snapshot.watermark.text.trim()) {
         const rawWm = snapshot.watermark.text.trim();
         const wmSize = snapshot.watermark.fontSize;
         const wmColor = hexToRgb(snapshot.watermark.color);
-        if (containsNonWinAnsi(rawWm) && Object.keys(unicodeFonts).length > 0) {
+        const rad = (snapshot.watermark.rotation * Math.PI) / 180;
+        if (Object.keys(unicodeFonts).length > 0) {
           const textWidth = measureMixedScriptTextWidth(
             rawWm,
             wmSize,
             'helvetica',
             true,
-            unicodeFonts
+            unicodeFonts,
+            700
           );
-          const cx = activeBox.x + activeBox.width / 2 - textWidth / 2;
-          const cy = activeBox.y + activeBox.height / 2;
+          const cx = activeBox.x + activeBox.width / 2 - (textWidth / 2) * Math.cos(rad);
+          const cy = activeBox.y + activeBox.height / 2 - (textWidth / 2) * Math.sin(rad);
           drawMixedScriptTextLine({
             page,
             text: rawWm,
@@ -888,13 +740,13 @@ export async function exportEditedPdf(
             fontWeight: 700,
             color: wmColor,
             opacity: snapshot.watermark.opacity,
+            rotate: degrees(snapshot.watermark.rotation),
             unicodeFonts,
           });
         } else {
           const wmFont = fontMap.helvetica.bold;
           const wmText = sanitizeWinAnsiText(rawWm);
           const textWidth = wmFont.widthOfTextAtSize(wmText, wmSize);
-          const rad = (snapshot.watermark.rotation * Math.PI) / 180;
           const cx = activeBox.x + activeBox.width / 2 - (textWidth / 2) * Math.cos(rad);
           const cy = activeBox.y + activeBox.height / 2 - (textWidth / 2) * Math.sin(rad);
 
@@ -910,7 +762,7 @@ export async function exportEditedPdf(
         }
       }
 
-      // Page Numbers
+      // 5. Page Numbers
       if (snapshot.pageNumbers.enabled) {
         const pnFont = fontMap.helvetica.normal;
         const num = snapshot.pageNumbers.startFrom + i;

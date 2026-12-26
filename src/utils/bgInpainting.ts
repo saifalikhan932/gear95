@@ -766,6 +766,119 @@ export function generateInpaintedPatchDataUrl(
   return generateInpaintedPatchResult(srcCanvas, nx, ny, nw, nh, opts).dataUrl;
 }
 
+export interface SurfaceClassification {
+  isUniformSolid: boolean;
+  solidColorHex: string;
+}
+
+/**
+ * Inspects clean background samples strictly 5px-12px directly above & below the erase box
+ * (excluding any dark ink pixels within 3px) to determine whether the PDF region is a uniform
+ * white/tinted solid fill (suitable for a crisp pure vector rectangle) or a textured/patterned/
+ * gradient surface (such as Voter ID golden-cream guilloche waves).
+ */
+export function classifyEraseBackgroundSurface(
+  srcCanvas: HTMLCanvasElement,
+  nx: number,
+  ny: number,
+  nw: number,
+  nh: number,
+  opts?: InpaintPatchOptions
+): SurfaceClassification {
+  const cw = srcCanvas.width;
+  const ch = srcCanvas.height;
+  const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true });
+  if (!srcCtx || cw < 4 || ch < 4) {
+    return { isUniformSolid: true, solidColorHex: '#FFFFFF' };
+  }
+
+  const px = Math.max(0, Math.min(cw - 1, Math.floor(nx * cw)));
+  const py = Math.max(0, Math.min(ch - 1, Math.floor(ny * ch)));
+  const xEnd = Math.min(cw, Math.max(px + 4, Math.ceil((nx + nw) * cw)));
+  const yEnd = Math.min(ch, Math.max(py + 4, Math.ceil((ny + nh) * ch)));
+  const pw = xEnd - px;
+  const ph = yEnd - py;
+
+  const effectiveDpr = opts?.pageWidthPts ? cw / Math.max(1, opts.pageWidthPts) : 2.5;
+  const bandScale = Math.max(1, Math.min(2.2, effectiveDpr / 2.5));
+  const bandMin = Math.max(5, Math.round(5 * bandScale));
+  const bandMax = Math.max(12, Math.round(12 * bandScale));
+
+  const ry = Math.max(0, py - bandMax);
+  const ryEnd = Math.min(ch, py + ph + bandMax);
+  const rh = Math.max(1, ryEnd - ry);
+
+  try {
+    const imgData = srcCtx.getImageData(px, ry, pw, rh).data;
+    const getColPx = (col: number, absY: number): [number, number, number] => {
+      const c = Math.max(0, Math.min(pw - 1, col));
+      const y = Math.max(ry, Math.min(ryEnd - 1, absY)) - ry;
+      const idx = (y * pw + c) * 4;
+      return [imgData[idx], imgData[idx + 1], imgData[idx + 2]];
+    };
+
+    const aboveYStart = Math.max(0, py - bandMax);
+    const aboveYEnd = Math.max(0, py - bandMin);
+    const hasAbove = py - bandMin >= 0 && aboveYEnd >= aboveYStart;
+
+    const bottomEdgeY = py + ph - 1;
+    const belowYStart = Math.min(ch - 1, bottomEdgeY + bandMin);
+    const belowYEnd = Math.min(ch - 1, bottomEdgeY + bandMax);
+    const hasBelow = bottomEdgeY + bandMin < ch && belowYEnd >= belowYStart;
+
+    const collectPts = (y0: number, y1: number): Array<[number, number, number]> => {
+      const pts: Array<[number, number, number]> = [];
+      const cStep = Math.max(1, Math.floor(pw / 48));
+      for (let c = 0; c < pw; c += cStep) {
+        for (let ay = y0; ay <= y1; ay++) {
+          pts.push(getColPx(c, ay));
+        }
+      }
+      return pts;
+    };
+
+    const abovePts = hasAbove ? collectPts(aboveYStart, aboveYEnd) : [];
+    const belowPts = hasBelow ? collectPts(belowYStart, belowYEnd) : [];
+    const combined = [...abovePts, ...belowPts];
+    if (combined.length < 6) {
+      return { isUniformSolid: true, solidColorHex: '#FFFFFF' };
+    }
+
+    const topRef = abovePts.length > 0 ? findSurfaceReferenceRgb(abovePts) : findSurfaceReferenceRgb(belowPts);
+    const botRef = belowPts.length > 0 ? findSurfaceReferenceRgb(belowPts) : topRef;
+    const surfRef: [number, number, number] = [
+      Math.round((topRef[0] + botRef[0]) * 0.5),
+      Math.round((topRef[1] + botRef[1]) * 0.5),
+      Math.round((topRef[2] + botRef[2]) * 0.5),
+    ];
+
+    // Filter out adjacent-line dark ink outliers so adjacent glyphs don't mimic a pattern
+    const cleanPts = combined.filter(
+      (p) => rgbLuminance(surfRef) - rgbLuminance(p) <= 32 && colorDistSq(p, surfRef) <= 44 * 44
+    );
+    const pool = cleanPts.length >= 6 ? cleanPts : combined;
+
+    const rs = pool.map((p) => p[0]).sort((a, b) => a - b);
+    const gs = pool.map((p) => p[1]).sort((a, b) => a - b);
+    const bs = pool.map((p) => p[2]).sort((a, b) => a - b);
+    const lo = Math.floor(pool.length * 0.1);
+    const hi = Math.max(lo, Math.floor(pool.length * 0.9));
+    const maxSpread = Math.max(rs[hi] - rs[lo], gs[hi] - gs[lo], bs[hi] - bs[lo]);
+    const topBotDistSq = colorDistSq(topRef, botRef);
+
+    const solidColorHex =
+      '#' +
+      surfRef.map((n) => clampByte(n).toString(16).padStart(2, '0')).join('');
+
+    return {
+      isUniformSolid: maxSpread <= 7 && topBotDistSq <= 6 * 6,
+      solidColorHex,
+    };
+  } catch {
+    return { isUniformSolid: true, solidColorHex: '#FFFFFF' };
+  }
+}
+
 export async function generateInpaintedPatchPngBytes(
   srcCanvas: HTMLCanvasElement,
   nx: number,

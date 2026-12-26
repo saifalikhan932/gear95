@@ -75,7 +75,7 @@ import {
   ensureBrowserPdfFontsLoaded,
   resolveFontWeight,
 } from '../utils/unicodePdfFonts';
-import { computeSurgicalTextDiff, measureTextWidthPts } from '../utils/surgicalDiff';
+import { computeSurgicalTextDiff } from '../utils/surgicalDiff';
 import type {
   CropRect,
   DetectedImageFrame,
@@ -984,26 +984,12 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             Math.floor(pageSize.width * (1 - effectiveNx) - 6)
           );
 
-          const measuredNewWidthPts =
-            !patch?.deleted && (isModified || isEditingThis)
-              ? measureTextWidthPts(
-                  renderedDisplayText,
-                  trueFontSizePx,
-                  fontFamily,
-                  isBold,
-                  isItalic,
-                  fontWeight,
-                  letterSpacingEm
-                )
-              : 0;
-
-          // Expand erase box to Math.max(oldWidth, newWidth) + 4px (0px left overhang so ":" never clips)
+          // Mask ONLY the old text bounding box (0px left overhang so ":" never clips, +4px right/top/bottom)
           const eraseRect =
             (isModified || isEditingThis) && canvasRef.current
               ? computeExpandedEraseRect(effectiveNx, span.ny, effectiveNw, span.nh, {
                   pageWidthPts: pageSize.width,
                   pageHeightPts: pageSize.height,
-                  targetNewWidthPts: measuredNewWidthPts,
                   srcCanvas: canvasRef.current,
                   hasUntouchedPrefix: useSurgicalSlice,
                   selfSpanId: span.id,

@@ -1,5 +1,17 @@
+import 'regenerator-runtime/runtime';
 import fontkit from '@pdf-lib/fontkit';
-import type { PDFDocument, PDFFont, PDFPage, RGB } from 'pdf-lib';
+import {
+  TextRenderingMode,
+  setCharacterSpacing,
+  setLineWidth,
+  setStrokingColor,
+  setTextRenderingMode,
+  type PDFDocument,
+  type PDFFont,
+  type PDFPage,
+  type RGB,
+  type Rotation,
+} from 'pdf-lib';
 import type { PdfFontWeight, PdfStandardFont } from '../types/pdf';
 import { releaseCanvasMemory } from './pdfCanvasCore';
 
@@ -81,12 +93,15 @@ const FONT_SPECS: Record<UnicodeFontKey, FontSourceSpec> = {
 };
 
 const fontBytesCache = new Map<UnicodeFontKey, Uint8Array>();
+const fontFallbackFlags = new Map<UnicodeFontKey, boolean>();
 const fontFetchPromises = new Map<UnicodeFontKey, Promise<Uint8Array | null>>();
 const registeredDocs = new WeakSet<PDFDocument>();
 
 export interface EmbeddedUnicodeFont {
+  key: UnicodeFontKey;
   font: PDFFont;
   charset: Set<number>;
+  isFallbackWeight: boolean;
 }
 
 export type DocUnicodeFontSet = Partial<Record<UnicodeFontKey, EmbeddedUnicodeFont>>;
@@ -309,121 +324,25 @@ export function measureShapedTextWidthPts(
   }
 }
 
-export interface ShapedTextSpriteResult {
-  pngBytes: Uint8Array;
-  widthPts: number;
-  heightPts: number;
-  descentPts: number;
-  leftOffsetPts: number;
-}
-
-/**
- * Renders Devanagari / complex Indic Unicode strings using the browser's full HarfBuzz shaping
- * engine onto a 600-DPI transparent PNG sprite so pre-base i-matras ("जन्म तिथि") and conjuncts
- * never suffer pdf-lib CIDFont reordering in PDF viewers.
- */
-export async function renderShapedTextLinePngBytes(opts: {
-  text: string;
-  fontSizePts: number;
-  family?: PdfStandardFont;
-  isBold?: boolean;
-  fontWeight?: PdfFontWeight;
-  isItalic?: boolean;
-  colorHex: string;
-  letterSpacingEm?: number;
-  opacity?: number;
-}): Promise<ShapedTextSpriteResult | null> {
-  if (typeof document === 'undefined' || !opts.text) return null;
-  await ensureBrowserDevanagariFontsLoaded();
-
-  const dpiScale = 600 / 72; // 600 DPI equivalent (~8.333x PDF pt resolution)
-  const pxSize = Math.max(10, opts.fontSizePts * dpiScale);
-  const canvas = document.createElement('canvas');
-
-  try {
-    const measureCtx = canvas.getContext('2d');
-    if (!measureCtx) return null;
-    const fontSpec = buildCanvasFontSpec(
-      pxSize,
-      opts.family || 'helvetica',
-      Boolean(opts.isBold),
-      Boolean(opts.isItalic),
-      opts.fontWeight
-    );
-    measureCtx.font = fontSpec;
-    if ('letterSpacing' in measureCtx && opts.letterSpacingEm) {
-      (measureCtx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing =
-        `${opts.letterSpacingEm}em`;
-    }
-
-    const metrics = measureCtx.measureText(opts.text);
-    const leftExtra = Math.max(2, Math.ceil(metrics.actualBoundingBoxLeft ?? 2));
-    const rightSpan = Math.max(
-      Math.ceil(metrics.width),
-      Math.ceil(metrics.actualBoundingBoxRight ?? metrics.width)
-    );
-    const ascent = Math.max(
-      Math.ceil(pxSize * 0.85),
-      Math.ceil(metrics.actualBoundingBoxAscent || pxSize * 0.92)
-    );
-    const descent = Math.max(
-      Math.ceil(pxSize * 0.28),
-      Math.ceil(metrics.actualBoundingBoxDescent || pxSize * 0.32)
-    );
-
-    const padX = Math.max(4, Math.ceil(pxSize * 0.08));
-    const padTop = Math.max(3, Math.ceil(pxSize * 0.08));
-    const padBottom = Math.max(3, Math.ceil(pxSize * 0.08));
-
-    const cw = Math.max(8, Math.min(3600, leftExtra + rightSpan + padX * 2));
-    const ch = Math.max(8, Math.min(900, ascent + descent + padTop + padBottom));
-    canvas.width = cw;
-    canvas.height = ch;
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.clearRect(0, 0, cw, ch);
-    ctx.font = fontSpec;
-    if ('letterSpacing' in ctx && opts.letterSpacingEm) {
-      (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing =
-        `${opts.letterSpacingEm}em`;
-    }
-    ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = opts.colorHex || '#111827';
-    ctx.globalAlpha = typeof opts.opacity === 'number' ? Math.max(0, Math.min(1, opts.opacity)) : 1;
-
-    const drawX = padX + leftExtra;
-    const baselineCanvasY = padTop + ascent;
-    ctx.fillText(opts.text, drawX, baselineCanvasY);
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob((b) => resolve(b), 'image/png', 1)
-    );
-    if (!blob) return null;
-    const pngBytes = new Uint8Array(await blob.arrayBuffer());
-
-    return {
-      pngBytes,
-      widthPts: cw / dpiScale,
-      heightPts: ch / dpiScale,
-      descentPts: (ch - baselineCanvasY) / dpiScale,
-      leftOffsetPts: drawX / dpiScale,
-    };
-  } finally {
-    releaseCanvasMemory(canvas);
-  }
-}
-
 async function fetchFontBytes(url: string): Promise<Uint8Array | null> {
   if (!url) return null;
-  try {
-    const res = await fetch(url, { cache: 'force-cache' });
-    if (!res.ok) return null;
-    const buf = await res.arrayBuffer();
-    return buf.byteLength > 1000 ? new Uint8Array(buf) : null;
-  } catch {
-    return null;
+  const candidates = [url];
+  if (url.startsWith('./')) {
+    candidates.push('/' + url.slice(2));
   }
+  for (const candidate of candidates) {
+    try {
+      const res = await fetch(candidate, { cache: 'force-cache' });
+      if (!res.ok) continue;
+      const buf = await res.arrayBuffer();
+      if (buf.byteLength > 1000) {
+        return new Uint8Array(buf);
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
 }
 
 export async function getCachedUnicodeFontBytes(
@@ -437,15 +356,18 @@ export async function getCachedUnicodeFontBytes(
 
   const loader = (async (): Promise<Uint8Array | null> => {
     const spec = FONT_SPECS[key];
+    let isFallback = false;
     let bytes = await fetchFontBytes(spec.localPath);
     if (!bytes && spec.cdnFallback) {
       bytes = await fetchFontBytes(spec.cdnFallback);
     }
     if (!bytes && spec.fallbackKey) {
+      isFallback = true;
       bytes = await getCachedUnicodeFontBytes(spec.fallbackKey);
     }
     if (bytes) {
       fontBytesCache.set(key, bytes);
+      fontFallbackFlags.set(key, isFallback);
     }
     return bytes;
   })();
@@ -501,12 +423,25 @@ export async function loadUnicodeFontsForDoc(
     unique.map(async (k) => ({ key: k, bytes: await getCachedUnicodeFontBytes(k) }))
   );
 
+  // Deduplicate identical cached font byte buffers (e.g. offline fallback from bold -> regular)
+  const embeddedByBytesRef = new Map<Uint8Array, { font: PDFFont; charset: Set<number> }>();
+
   for (const { key, bytes } of byteEntries) {
     if (!bytes) continue;
     try {
-      const font = await doc.embedFont(bytes, { subset: true });
-      const charset = new Set<number>(font.getCharacterSet());
-      out[key] = { font, charset };
+      let cachedEmbed = embeddedByBytesRef.get(bytes);
+      if (!cachedEmbed) {
+        const font = await doc.embedFont(bytes, { subset: true });
+        const charset = new Set<number>(font.getCharacterSet());
+        cachedEmbed = { font, charset };
+        embeddedByBytesRef.set(bytes, cachedEmbed);
+      }
+      out[key] = {
+        key,
+        font: cachedEmbed.font,
+        charset: cachedEmbed.charset,
+        isFallbackWeight: Boolean(fontFallbackFlags.get(key)),
+      };
     } catch {
       // ignore failed optional variant and rely on base fallback
     }
@@ -636,28 +571,86 @@ export function drawMixedScriptTextLine(opts: {
   fontWeight?: PdfFontWeight;
   color: RGB;
   opacity?: number;
+  charSpacingPts?: number;
+  rotate?: Rotation;
   unicodeFonts: DocUnicodeFontSet;
 }): number {
   const latinKey = resolveLatinUnicodeFontKey(opts.family, opts.isBold, opts.fontWeight);
   const devKey = resolveDevanagariFontKey(opts.isBold, opts.fontWeight);
   const segs = segmentTextByFont(opts.text, latinKey, devKey, opts.unicodeFonts);
+  const resolvedW = resolveFontWeight(opts.isBold, opts.fontWeight);
+  const baseSpacingPts =
+    typeof opts.charSpacingPts === 'number' && Math.abs(opts.charSpacingPts) >= 0.01
+      ? Number(opts.charSpacingPts.toFixed(3))
+      : 0;
+  const angleRad =
+    opts.rotate && typeof opts.rotate.angle === 'number'
+      ? (opts.rotate.angle * Math.PI) / 180
+      : 0;
   let curX = opts.x;
+  let curY = opts.y;
 
   for (const seg of segs) {
     if (!seg.text) continue;
+    const isIndicSeg = containsDevanagari(seg.text);
+    const segSpacing = isIndicSeg ? 0 : baseSpacingPts;
+    const useVectorStrokeWeight =
+      seg.entry.isFallbackWeight && (resolvedW === 500 || resolvedW === 700 || opts.isBold);
+
     try {
+      if (segSpacing !== 0) {
+        opts.page.pushOperators(setCharacterSpacing(segSpacing));
+      }
+      if (useVectorStrokeWeight) {
+        const strokeMult = resolvedW === 700 || opts.isBold ? 0.032 : 0.016;
+        opts.page.pushOperators(
+          setTextRenderingMode(TextRenderingMode.FillAndOutline),
+          setLineWidth(Number((opts.size * strokeMult).toFixed(3))),
+          setStrokingColor(opts.color)
+        );
+      }
+
       opts.page.drawText(seg.text, {
         x: curX,
-        y: opts.y,
+        y: curY,
         size: opts.size,
         font: seg.entry.font,
         color: opts.color,
         ...(typeof opts.opacity === 'number' ? { opacity: opts.opacity } : {}),
+        ...(opts.rotate ? { rotate: opts.rotate } : {}),
       });
-      curX += seg.entry.font.widthOfTextAtSize(seg.text, opts.size);
+
+      if (useVectorStrokeWeight) {
+        opts.page.pushOperators(setTextRenderingMode(TextRenderingMode.Fill));
+      }
+      if (segSpacing !== 0) {
+        opts.page.pushOperators(setCharacterSpacing(0));
+      }
+
+      const glyWidth = seg.entry.font.widthOfTextAtSize(seg.text, opts.size);
+      const glyphCount = Array.from(seg.text).length;
+      const adv = glyWidth + segSpacing * glyphCount;
+      curX += adv * Math.cos(angleRad);
+      curY += adv * Math.sin(angleRad);
     } catch {
-      curX += seg.text.length * opts.size * 0.52;
+      if (useVectorStrokeWeight) {
+        try {
+          opts.page.pushOperators(setTextRenderingMode(TextRenderingMode.Fill));
+        } catch {
+          // ignore operator cleanup error
+        }
+      }
+      if (segSpacing !== 0) {
+        try {
+          opts.page.pushOperators(setCharacterSpacing(0));
+        } catch {
+          // ignore operator cleanup error
+        }
+      }
+      const adv = seg.text.length * opts.size * 0.52;
+      curX += adv * Math.cos(angleRad);
+      curY += adv * Math.sin(angleRad);
     }
   }
-  return curX - opts.x;
+  return Math.hypot(curX - opts.x, curY - opts.y);
 }
