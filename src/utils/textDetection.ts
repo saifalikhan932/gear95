@@ -299,14 +299,21 @@ function classifyFont(
   fontName: string,
   styleFontFamily?: string,
   skewX = 0,
-  commonFontName?: string
+  commonFontName?: string,
+  metaBold = false,
+  metaWeight?: number
 ): { fontFamily: PdfStandardFont; fontWeight: PdfFontWeight; isBold: boolean; isItalic: boolean } {
   const combined = `${fontName} ${commonFontName || ''} ${styleFontFamily || ''}`.toLowerCase();
   const isHeavyBold =
-    /bold|black|heavy|extrab|ultrab|\bw?700\b|\bw?800\b|\bw?900\b/.test(combined);
+    metaBold ||
+    (typeof metaWeight === 'number' && metaWeight >= 650) ||
+    /bold|black|heavy|extrab|ultrab|strong|-bd\b|_bd\b|\bw?700\b|\bw?800\b|\bw?900\b/.test(
+      combined
+    );
   const isMedium =
     !isHeavyBold &&
-    /medium|semibold|demibold|demi|\bmed\b|\bw?500\b|\bw?600\b/.test(combined);
+    ((typeof metaWeight === 'number' && metaWeight >= 500) ||
+      /medium|semibold|demibold|demi|\bmed\b|\bw?500\b|\bw?600\b/.test(combined));
   const fontWeight: PdfFontWeight = isHeavyBold ? 700 : isMedium ? 500 : 400;
   const isBold = fontWeight === 700;
   const isItalic =
@@ -384,22 +391,28 @@ export async function extractEditableTextSpans(
     const baselineY = tx[5];
     const style = textContent.styles?.[item.fontName];
     let commonFontName = '';
+    let metaBold = false;
+    let metaWeight: number | undefined;
     try {
       if (item.fontName && page.commonObjs.has(item.fontName)) {
-        const obj = page.commonObjs.get(item.fontName) as { name?: string } | undefined;
+        const obj = page.commonObjs.get(item.fontName) as
+          | { name?: string; bold?: boolean; black?: boolean; weight?: number }
+          | undefined;
         commonFontName = obj?.name || '';
+        metaBold = Boolean(obj?.bold || obj?.black);
+        metaWeight = typeof obj?.weight === 'number' ? obj.weight : undefined;
       }
     } catch {
       // ignore unavailable font metadata
     }
     const styleAscent = (style as { ascent?: number } | undefined)?.ascent;
     const ascentRatio =
-      typeof styleAscent === 'number' && styleAscent > 0.55 && styleAscent < 1.08
+      typeof styleAscent === 'number' && styleAscent >= 0.85 && styleAscent < 1.15
         ? styleAscent
-        : 0.85;
+        : 0.92;
     const rawCssW = (item.width || 0) * viewport.scale;
-    const cssW = Math.max(4, rawCssW > 1 ? rawCssW : cssFontHeight * str.length * 0.52);
-    const cssH = Math.max(6, cssFontHeight * 1.08);
+    const cssW = Math.max(4, rawCssW > 1 ? rawCssW : cssFontHeight * str.length * 0.54);
+    const cssH = Math.max(6, cssFontHeight * Math.max(1.2, ascentRatio + 0.28));
     const topY = baselineY - cssFontHeight * ascentRatio;
 
     const skewRatio = tx[2] / Math.max(1, cssFontHeight);
@@ -407,7 +420,9 @@ export async function extractEditableTextSpans(
       item.fontName || '',
       style?.fontFamily,
       skewRatio,
-      commonFontName
+      commonFontName,
+      metaBold,
+      metaWeight
     );
 
     runs.push({
@@ -455,9 +470,9 @@ export async function extractEditableTextSpans(
         prev.fontWeight === run.fontWeight &&
         prev.isItalic === run.isItalic;
       const gap = run.x - (prev.x + prev.width);
-      const maxWordGap = prev.height * 1.2;
-      const minNegKerning = -Math.max(4, prev.height * 0.45);
-      const isTightContinuation = gap >= minNegKerning && gap <= prev.height * 0.14;
+      const maxWordGap = prev.height * 1.25;
+      const minNegKerning = -Math.max(4, prev.height * 0.55);
+      const isTightContinuation = gap >= minNegKerning && gap <= prev.height * 0.22;
 
       if (sameLine && similarSize && gap >= minNegKerning && (sameStyle ? gap <= maxWordGap : isTightContinuation)) {
         const indicRun = containsIndicOrCombining(prev.str) || containsIndicOrCombining(run.str);
@@ -501,19 +516,21 @@ export async function extractEditableTextSpans(
           capHeightCss: null,
         };
 
-    // Match Regular (400), Medium (500), or Bold (700) stroke weight faithfully
+    // Match Regular (400), Medium (500), or Bold (700) stroke weight faithfully via pixel stroke density
     let finalWeight: PdfFontWeight = run.fontWeight;
     let finalBold = run.isBold;
     if (
-      finalWeight === 400 &&
       !finalBold &&
       run.str.trim().length >= 2 &&
-      run.width > run.height * 1.1
+      run.width > run.height * 0.95
     ) {
-      if (sampled.strokeRatio >= 0.148 && sampled.inkRatio >= 0.2) {
+      if (
+        (sampled.strokeRatio >= 0.125 && sampled.inkRatio >= 0.15) ||
+        (sampled.strokeRatio >= 0.112 && sampled.inkRatio >= 0.27)
+      ) {
         finalWeight = 700;
         finalBold = true;
-      } else if (sampled.strokeRatio >= 0.114 && sampled.inkRatio >= 0.15) {
+      } else if (finalWeight === 400 && sampled.strokeRatio >= 0.106 && sampled.inkRatio >= 0.14) {
         finalWeight = 500;
       }
     }

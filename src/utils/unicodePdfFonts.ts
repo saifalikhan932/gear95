@@ -51,13 +51,13 @@ const FONT_SPECS: Record<UnicodeFontKey, FontSourceSpec> = {
       'https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/NotoSans/googlefonts/ttf/NotoSans-Regular.ttf',
   },
   'sans-medium': {
-    localPath: '',
+    localPath: './fonts/NotoSans-Medium.ttf',
     cdnFallback:
       'https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/NotoSans/googlefonts/ttf/NotoSans-Medium.ttf',
     fallbackKey: 'sans-regular',
   },
   'sans-bold': {
-    localPath: '',
+    localPath: './fonts/NotoSans-Bold.ttf',
     cdnFallback:
       'https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/NotoSans/googlefonts/ttf/NotoSans-Bold.ttf',
     fallbackKey: 'sans-regular',
@@ -74,7 +74,7 @@ const FONT_SPECS: Record<UnicodeFontKey, FontSourceSpec> = {
     fallbackKey: 'serif-regular',
   },
   'serif-bold': {
-    localPath: '',
+    localPath: './fonts/NotoSerif-Bold.ttf',
     cdnFallback:
       'https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/NotoSerif/googlefonts/ttf/NotoSerif-Bold.ttf',
     fallbackKey: 'serif-regular',
@@ -200,6 +200,7 @@ export async function ensureBrowserPdfFontsLoaded(): Promise<void> {
       { key: 'sans-medium', family: 'Noto Sans', weight: '500' },
       { key: 'sans-bold', family: 'Noto Sans', weight: '700' },
       { key: 'serif-regular', family: 'Noto Serif', weight: '400' },
+      { key: 'serif-bold', family: 'Noto Serif', weight: '700' },
       { key: 'mono-regular', family: 'Noto Sans Mono', weight: '400' },
     ];
     await Promise.all(

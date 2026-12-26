@@ -38,7 +38,7 @@ import {
   type DocUnicodeFontSet,
   type UnicodeFontKey,
 } from './unicodePdfFonts';
-import { computeSurgicalTextDiff } from './surgicalDiff';
+import { computeSurgicalTextDiff, measureTextWidthPts } from './surgicalDiff';
 
 function hexToRgb(hex: string) {
   const clean = hex.replace('#', '').trim();
@@ -347,19 +347,42 @@ export async function exportEditedPdf(
             const tc = await pageJs.getTextContent();
             const vw1 = Math.max(1, vp1.width);
             const vh1 = Math.max(1, vp1.height);
+            const rawBoxes: Array<{ nx: number; ny: number; nw: number; nh: number; baselineY: number }> = [];
             for (const item of tc.items) {
               if (!('str' in item) || !item.str.trim()) continue;
               const tx = pdfjsLib.Util.transform(vp1.transform, item.transform);
               const fh = Math.hypot(tx[2], tx[3]) || Math.hypot(tx[0], tx[1]) || 12;
-              const w = Math.max(4, (item.width || 0) > 1 ? item.width : fh * item.str.length * 0.52);
-              const h = Math.max(6, fh * 1.08);
-              const topY = tx[5] - fh * 0.85;
-              exportNeighborSpans.push({
+              const w = Math.max(4, (item.width || 0) > 1 ? item.width : fh * item.str.length * 0.54);
+              const h = Math.max(6, fh * 1.18);
+              const topY = tx[5] - fh * 0.92;
+              rawBoxes.push({
                 nx: Math.max(0, tx[4] / vw1),
                 ny: Math.max(0, topY / vh1),
                 nw: Math.min(1, w / vw1),
                 nh: Math.min(1, h / vh1),
+                baselineY: tx[5],
               });
+            }
+            rawBoxes.sort((a, b) =>
+              Math.abs(a.baselineY - b.baselineY) <= Math.max(a.nh, b.nh) * vh1 * 0.35
+                ? a.nx - b.nx
+                : a.baselineY - b.baselineY
+            );
+            for (const rb of rawBoxes) {
+              const prev = exportNeighborSpans[exportNeighborSpans.length - 1];
+              if (
+                prev &&
+                Math.abs(rb.ny - prev.ny) <= Math.max(prev.nh, rb.nh) * 0.4 &&
+                rb.nx - (prev.nx + prev.nw) >= -prev.nh * 0.5 &&
+                rb.nx - (prev.nx + prev.nw) <= prev.nh * 1.1
+              ) {
+                const right = Math.max(prev.nx + prev.nw, rb.nx + rb.nw);
+                prev.nw = right - prev.nx;
+                prev.ny = Math.min(prev.ny, rb.ny);
+                prev.nh = Math.max(prev.nh, rb.nh);
+              } else {
+                exportNeighborSpans.push({ nx: rb.nx, ny: rb.ny, nw: rb.nw, nh: rb.nh });
+              }
             }
           } catch {
             exportNeighborSpans = [];
@@ -407,7 +430,20 @@ export async function exportEditedPdf(
             : patch.nw;
           const textToRender = hasUntouchedPrefix ? surgical.newTailText : patch.newText;
 
-          // Mask ONLY the old text bounding box (0px left overhang, +4px right/top/bottom AA guard)
+          const newTextWidthPts =
+            !patch.deleted && textToRender.trim().length > 0
+              ? measureTextWidthPts(
+                  textToRender,
+                  fontSize,
+                  patch.fontFamily,
+                  patch.isBold,
+                  patch.isItalic,
+                  resolvedWeight,
+                  patch.letterSpacingEm || 0
+                )
+              : 0;
+
+          // Expand erase box to full ascender-descender height (+3px top/bottom) and Math.max(oldWidth, newTextWidth) + 6px (0px left)
           const eraseRect = computeExpandedEraseRect(
             effectiveNx,
             patch.ny,
@@ -416,6 +452,7 @@ export async function exportEditedPdf(
             {
               pageWidthPts: box.width,
               pageHeightPts: box.height,
+              targetNewWidthPts: newTextWidthPts,
               srcCanvas: hiResPageCanvas,
               hasUntouchedPrefix,
               selfSpanId: patch.spanId,

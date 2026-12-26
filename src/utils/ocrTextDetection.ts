@@ -52,13 +52,14 @@ function classifyOcrFont(
   const lower = (ocrFontName || '').toLowerCase();
   const isItalic = /italic|oblique/.test(lower);
   const isBold =
-    /bold|black|heavy/.test(lower) ||
-    avgInkDensity > 0.36 ||
-    (strokeRatio >= 0.148 && avgInkDensity >= 0.18);
+    /bold|black|heavy|-bd\b/.test(lower) ||
+    avgInkDensity > 0.31 ||
+    (strokeRatio >= 0.125 && avgInkDensity >= 0.15) ||
+    (strokeRatio >= 0.112 && avgInkDensity >= 0.27);
   const isMedium =
     !isBold &&
     (/medium|semibold|demi|med|500|600/.test(lower) ||
-      (strokeRatio >= 0.114 && avgInkDensity >= 0.15));
+      (strokeRatio >= 0.106 && avgInkDensity >= 0.14));
   const fontWeight: PdfFontWeight = isBold ? 700 : isMedium ? 500 : 400;
   let fontFamily: PdfStandardFont = 'helvetica';
   if (/times|serif|georgia|cambria|garamond/.test(lower)) fontFamily = 'times';

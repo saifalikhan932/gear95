@@ -19,21 +19,37 @@ function clampDelta(v: number, maxAbs = 22): number {
   return Math.max(-maxAbs, Math.min(maxAbs, v));
 }
 
+const DARK_INK_LUMINANCE_CUTOFF = 165;
+
+function isDarkInkSample(
+  p: [number, number, number],
+  surfaceLum: number
+): boolean {
+  const lum = rgbLuminance(p);
+  if (surfaceLum >= DARK_INK_LUMINANCE_CUTOFF) {
+    return lum < DARK_INK_LUMINANCE_CUTOFF || surfaceLum - lum > 30;
+  }
+  return surfaceLum - lum > 30;
+}
+
 /**
- * Estimates dominant surface RGB using quantized bucketing so thin borders or occasional
- * adjacent text pixels never bias surface estimation.
+ * Estimates dominant surface RGB using quantized bucketing, strictly rejecting dark ink pixels
+ * (luminance < 165) when light/tinted card samples exist so adjacent dark lines never pull down tint.
  */
 function findSurfaceReferenceRgb(
   samples: Array<[number, number, number]>
 ): [number, number, number] {
   if (samples.length === 0) return [255, 255, 255];
 
+  const brightSamples = samples.filter((p) => rgbLuminance(p) >= DARK_INK_LUMINANCE_CUTOFF);
+  const pool = brightSamples.length >= 4 ? brightSamples : samples;
+
   const buckets = new Map<
     string,
     { count: number; sumR: number; sumG: number; sumB: number }
   >();
 
-  for (const [r, g, b] of samples) {
+  for (const [r, g, b] of pool) {
     const key = `${r >> 3},${g >> 3},${b >> 3}`;
     const entry = buckets.get(key);
     if (entry) {
@@ -135,7 +151,7 @@ export interface ErasePatchRect {
 export interface EraseRectOptions {
   pageWidthPts: number;
   pageHeightPts: number;
-  /** Optional rendered width of replacement text in PDF points; expands box to max(oldWidth, newWidth) + 4px */
+  /** Rendered width of replacement text in PDF points; expands box to max(oldWidth, newWidth) + 6px */
   targetNewWidthPts?: number;
   srcCanvas?: HTMLCanvasElement | null;
   hasUntouchedPrefix?: boolean;
@@ -150,9 +166,9 @@ export interface EraseRectOptions {
 }
 
 /**
- * Expands the clean erase box to Math.max(oldWidth, newWidth) + 4px with 0px left overhang
- * (so ":" in "DOB:" never clips) and +4px right/top/bottom (safely clamped against
- * adjacent rows and separate right-hand neighbor fields so surrounding text stays untouched).
+ * Expands the clean erase box vertically to full ascender-to-descender ink bounds (+3px above top
+ * ascenders and +3px below bottom descenders) and horizontally to Math.max(oldWidth, newTextWidth) + 6px
+ * with 0px left overhang (keeping left labels like ":" in "DOB:" / "Address:" 100% intact).
  */
 export function computeExpandedEraseRect(
   nx: number,
@@ -168,8 +184,10 @@ export function computeExpandedEraseRect(
   const ch = canvas?.height || phPts;
   const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
 
-  const basePadPts = 4;
-  const minBitmapPx = 4;
+  const rightPadPts = 6;
+  const minRightBitmapPx = 6;
+  const vertPadPts = 3;
+  const minVertBitmapPx = 3;
 
   // NEVER expand to the left of the selected text item's exact X-origin
   const padLeftNorm = 0;
@@ -180,14 +198,19 @@ export function computeExpandedEraseRect(
       : nw;
   const coreNormW = Math.max(nw, newNormW);
 
-  let rightUnclamped = nx + coreNormW + Math.max(basePadPts / pwPts, minBitmapPx / cw);
-  let padTopNorm = Math.max(basePadPts / phPts, minBitmapPx / ch);
-  let padBottomNorm = Math.max(basePadPts / phPts, minBitmapPx / ch);
+  let effectiveTopNorm = ny;
+  let effectiveBottomNorm = ny + nh;
+  let rightUnclamped = nx + coreNormW + Math.max(rightPadPts / pwPts, minRightBitmapPx / cw);
+  let padTopNorm = Math.max(vertPadPts / phPts, minVertBitmapPx / ch);
+  let padBottomNorm = Math.max(vertPadPts / phPts, minVertBitmapPx / ch);
 
-  // 1. Clamp cleanly against known neighbor spans so adjacent rows/columns stay intact
+  // 1. Canvas ink-aware ascender/descender detector so top glyph caps ("S/O Tofeek Khan") are 100% captured
+  let maxSafeTopNorm = Math.max(0, ny - Math.max((vertPadPts + 6) / phPts, 10 / ch));
+  let maxSafeBottomNorm = Math.min(1, ny + nh + Math.max((vertPadPts + 6) / phPts, 10 / ch));
+
   if (opts.neighborSpans && opts.neighborSpans.length > 0) {
     const hPadMargin = 1.2 / pwPts;
-    const vPadMargin = 1.2 / phPts;
+    const vPadMargin = 1.0 / phPts;
     for (const nb of opts.neighborSpans) {
       if (opts.selfSpanId && nb.id === opts.selfSpanId) continue;
 
@@ -198,30 +221,23 @@ export function computeExpandedEraseRect(
 
       if (xOverlapOld) {
         if (nb.ny + nb.nh <= ny + 0.002) {
-          const gapAbove = Math.max(0, ny - (nb.ny + nb.nh));
-          padTopNorm = Math.min(
-            padTopNorm,
-            Math.max(minBitmapPx / ch, gapAbove - vPadMargin)
-          );
+          maxSafeTopNorm = Math.max(maxSafeTopNorm, nb.ny + nb.nh + vPadMargin);
         }
         if (nb.ny >= ny + nh - 0.002) {
-          const gapBelow = Math.max(0, nb.ny - (ny + nh));
-          padBottomNorm = Math.min(
-            padBottomNorm,
-            Math.max(minBitmapPx / ch, gapBelow - vPadMargin)
-          );
+          maxSafeBottomNorm = Math.min(maxSafeBottomNorm, nb.ny - vPadMargin);
         }
       }
 
+      // Clamp right ONLY against separate non-overlapping right-hand columns (never self-split word chunks)
       if (yOverlap && !opts.hasUntouchedPrefix) {
-        if (nb.nx >= nx + nw - 0.002 && nb.nx < rightUnclamped) {
+        if (nb.nx > nx + nw + 1.5 / pwPts && nb.nx < rightUnclamped) {
           rightUnclamped = Math.max(nx + nw, nb.nx - hPadMargin);
         }
       }
     }
   }
 
-  // 2. Canvas ink-aware guard: keeps adjacent lines/borders intact when spacing is tight
+  let usedCanvasVertGuard = false;
   if (ctx && cw > 16 && ch > 16) {
     try {
       const boxPxX = Math.max(0, Math.min(cw - 1, Math.floor(nx * cw)));
@@ -229,14 +245,15 @@ export function computeExpandedEraseRect(
       const boxPxW = Math.max(4, Math.min(cw - boxPxX, Math.ceil(nw * cw)));
       const boxPxH = Math.max(4, Math.min(ch - boxPxY, Math.ceil(nh * ch)));
 
-      const probePad = Math.max(
-        14,
-        Math.min(36, Math.ceil(Math.max(padTopNorm * ch, padBottomNorm * ch)) + 6)
-      );
-      const pX = Math.max(0, boxPxX - probePad);
-      const pY = Math.max(0, boxPxY - probePad);
-      const pW = Math.min(cw - pX, boxPxW + probePad * 2);
-      const pH = Math.min(ch - pY, boxPxH + probePad * 2);
+      const vertDpr = ch / phPts;
+      const scanExtPx = Math.max(8, Math.round(8 * vertDpr));
+      const padVertPx = Math.max(minVertBitmapPx, Math.round(vertPadPts * vertDpr));
+      const totalReachPx = scanExtPx + padVertPx + 4;
+
+      const pX = Math.max(0, boxPxX);
+      const pY = Math.max(0, boxPxY - totalReachPx);
+      const pW = Math.min(cw - pX, boxPxW);
+      const pH = Math.min(ch - pY, boxPxH + totalReachPx * 2);
       const buf = ctx.getImageData(pX, pY, pW, pH).data;
       const getBufPx = (ax: number, ay: number): [number, number, number] => {
         const lx = Math.max(0, Math.min(pW - 1, ax - pX));
@@ -246,54 +263,101 @@ export function computeExpandedEraseRect(
       };
 
       const surfSamples: Array<[number, number, number]> = [];
-      for (let c = boxPxX; c < boxPxX + boxPxW; c += Math.max(1, Math.floor(boxPxW / 24))) {
-        if (boxPxY - 5 >= pY) surfSamples.push(getBufPx(c, boxPxY - 5));
-        if (boxPxY + boxPxH + 4 < pY + pH) surfSamples.push(getBufPx(c, boxPxY + boxPxH + 4));
+      for (let c = boxPxX; c < boxPxX + pW; c += Math.max(1, Math.floor(pW / 24))) {
+        if (boxPxY - 6 >= pY) surfSamples.push(getBufPx(c, boxPxY - 6));
+        if (boxPxY + boxPxH + 5 < pY + pH) surfSamples.push(getBufPx(c, boxPxY + boxPxH + 5));
       }
       const surfRef = findSurfaceReferenceRgb(surfSamples);
-      const inkThreshSq = 36 * 36;
+      const surfLum = rgbLuminance(surfRef);
 
-      const scanVerticalGuard = (dir: -1 | 1, currentNorm: number): number => {
-        const maxSteps = Math.min(
-          dir === -1 ? boxPxY : ch - (boxPxY + boxPxH),
-          Math.max(minBitmapPx, Math.round(currentNorm * ch))
-        );
-        if (maxSteps <= minBitmapPx) return Math.min(currentNorm, maxSteps / ch);
-
-        let cleanRowStreak = 0;
-        let lastSafeStep = minBitmapPx;
-        for (let d = 1; d <= maxSteps; d++) {
-          const ay = dir === -1 ? boxPxY - d : boxPxY + boxPxH - 1 + d;
-          let rowInkCols = 0;
-          for (let c = boxPxX; c < boxPxX + boxPxW; c++) {
-            if (colorDistSq(getBufPx(c, ay), surfRef) > inkThreshSq) {
-              rowInkCols++;
-            }
-          }
-          const inkFrac = rowInkCols / Math.max(1, boxPxW);
-          if (inkFrac < 0.025) {
-            cleanRowStreak++;
-            lastSafeStep = d;
-          } else if (cleanRowStreak >= 2 && inkFrac >= 0.04) {
-            return Math.min(currentNorm, Math.max(minBitmapPx, lastSafeStep - 1) / ch);
-          } else if (cleanRowStreak === 0) {
-            lastSafeStep = d;
+      const measureRowInkFrac = (ay: number): number => {
+        let darkCols = 0;
+        for (let c = boxPxX; c < boxPxX + pW; c++) {
+          const p = getBufPx(c, ay);
+          if (isDarkInkSample(p, surfLum) || colorDistSq(p, surfRef) > 38 * 38) {
+            darkCols++;
           }
         }
-        return currentNorm;
+        return darkCols / Math.max(1, pW);
       };
 
-      padTopNorm = scanVerticalGuard(-1, padTopNorm);
-      padBottomNorm = scanVerticalGuard(1, padBottomNorm);
+      // Walk upward/downward from [boxPxY .. boxPxY + boxPxH] to capture true full ascenders & descenders
+      let visualTopPx = boxPxY;
+      let cleanStreakUp = 0;
+      for (let d = 1; d <= scanExtPx && boxPxY - d >= pY; d++) {
+        const frac = measureRowInkFrac(boxPxY - d);
+        if (frac >= 0.014) {
+          if (cleanStreakUp >= 2) break; // crossed clean gap into separate upper line
+          visualTopPx = boxPxY - d;
+          cleanStreakUp = 0;
+        } else {
+          cleanStreakUp++;
+          if (cleanStreakUp >= 2) break;
+        }
+      }
+
+      let visualBotPx = boxPxY + boxPxH;
+      let cleanStreakDown = 0;
+      for (let d = 0; d < scanExtPx && boxPxY + boxPxH + d < pY + pH; d++) {
+        const frac = measureRowInkFrac(boxPxY + boxPxH + d);
+        if (frac >= 0.014) {
+          if (cleanStreakDown >= 2) break;
+          visualBotPx = boxPxY + boxPxH + d + 1;
+          cleanStreakDown = 0;
+        } else {
+          cleanStreakDown++;
+          if (cleanStreakDown >= 2) break;
+        }
+      }
+
+      effectiveTopNorm = visualTopPx / ch;
+      effectiveBottomNorm = visualBotPx / ch;
+
+      // Guard the extra +3px clearance against touching a neighboring line across a blank gap
+      const scanCleanClearance = (startY: number, dir: -1 | 1): number => {
+        let lastSafe = minVertBitmapPx;
+        let streak = 0;
+        for (let d = 1; d <= padVertPx; d++) {
+          const ay = dir === -1 ? startY - d : startY + d - 1;
+          if (ay < pY || ay >= pY + pH) break;
+          const frac = measureRowInkFrac(ay);
+          if (frac < 0.02) {
+            streak++;
+            lastSafe = d;
+          } else if (streak >= 1 && frac >= 0.04) {
+            return Math.max(minVertBitmapPx, lastSafe);
+          } else {
+            lastSafe = d;
+          }
+        }
+        return padVertPx;
+      };
+
+      padTopNorm = scanCleanClearance(visualTopPx, -1) / ch;
+      padBottomNorm = scanCleanClearance(visualBotPx, 1) / ch;
+      usedCanvasVertGuard = true;
     } catch {
-      // keep neighbor-clamped padding on read error
+      // keep safe vertical bounds on canvas read error
     }
   }
 
+  const desiredTop = effectiveTopNorm - padTopNorm;
+  const top = Math.max(
+    0,
+    !usedCanvasVertGuard && opts.neighborSpans && opts.neighborSpans.length > 0
+      ? Math.max(maxSafeTopNorm, desiredTop)
+      : desiredTop
+  );
+  const desiredBottom = effectiveBottomNorm + padBottomNorm;
+  const bottom = Math.min(
+    1,
+    !usedCanvasVertGuard && opts.neighborSpans && opts.neighborSpans.length > 0
+      ? Math.max(effectiveBottomNorm, Math.min(maxSafeBottomNorm, desiredBottom))
+      : desiredBottom
+  );
+
   const left = Math.max(0, nx);
-  const top = Math.max(0, ny - padTopNorm);
   const right = Math.min(1, Math.max(nx + nw, rightUnclamped));
-  const bottom = Math.min(1, ny + nh + padBottomNorm);
 
   return {
     nx: left,
@@ -302,8 +366,8 @@ export function computeExpandedEraseRect(
     nh: Math.max(0.002, bottom - top),
     padLeftNorm,
     padRightNorm: right - (nx + nw),
-    padTopNorm: ny - top,
-    padBottomNorm: bottom - (ny + nh),
+    padTopNorm: Math.max(0, ny - top),
+    padBottomNorm: Math.max(0, bottom - (ny + nh)),
   };
 }
 
@@ -398,12 +462,30 @@ export function renderInpaintedPatchCanvas(
 
   const aboveRawPts = hasAbove ? collectVertSamples(aboveYStart, aboveYEnd) : [];
   const belowRawPts = hasBelow ? collectVertSamples(belowYStart, belowYEnd) : [];
-  const topGlobalRef =
-    aboveRawPts.length > 0
-      ? findSurfaceReferenceRgb(aboveRawPts)
-      : findSurfaceReferenceRgb(belowRawPts);
-  const bottomGlobalRef =
-    belowRawPts.length > 0 ? findSurfaceReferenceRgb(belowRawPts) : topGlobalRef;
+  const aboveBright = aboveRawPts.filter((p) => rgbLuminance(p) >= DARK_INK_LUMINANCE_CUTOFF);
+  const belowBright = belowRawPts.filter((p) => rgbLuminance(p) >= DARK_INK_LUMINANCE_CUTOFF);
+
+  let topGlobalRef =
+    aboveBright.length >= 4
+      ? findSurfaceReferenceRgb(aboveBright)
+      : belowBright.length >= 4
+        ? findSurfaceReferenceRgb(belowBright)
+        : findSurfaceReferenceRgb(aboveRawPts.length > 0 ? aboveRawPts : belowRawPts);
+  let bottomGlobalRef =
+    belowBright.length >= 4
+      ? findSurfaceReferenceRgb(belowBright)
+      : aboveBright.length >= 4
+        ? findSurfaceReferenceRgb(aboveBright)
+        : findSurfaceReferenceRgb(belowRawPts.length > 0 ? belowRawPts : aboveRawPts);
+
+  const topLum = rgbLuminance(topGlobalRef);
+  const botLum = rgbLuminance(bottomGlobalRef);
+  if (topLum < DARK_INK_LUMINANCE_CUTOFF && botLum >= DARK_INK_LUMINANCE_CUTOFF) {
+    topGlobalRef = bottomGlobalRef;
+  } else if (botLum < DARK_INK_LUMINANCE_CUTOFF && topLum >= DARK_INK_LUMINANCE_CUTOFF) {
+    bottomGlobalRef = topGlobalRef;
+  }
+
   const cardSurfaceRef: [number, number, number] = [
     Math.round((topGlobalRef[0] + bottomGlobalRef[0]) * 0.5),
     Math.round((topGlobalRef[1] + bottomGlobalRef[1]) * 0.5),
@@ -412,7 +494,7 @@ export function renderInpaintedPatchCanvas(
   const cardSurfaceLum = rgbLuminance(cardSurfaceRef);
 
   // Build strict 3px-dilated dark-ink exclusion mask across the full outer window
-  // NEVER sample inside the erase box OR within 3px of any dark character ink!
+  // Filtering ALL dark ink pixels (luminance < 165 on bright/colored cards) + 3px halo
   const inkExcluded = new Uint8Array(rw * rh);
   const rawDark = new Uint8Array(rw * rh);
 
@@ -433,9 +515,8 @@ export function renderInpaintedPatchCanvas(
       const p = getPx(absX, absY);
       const ref = absY < py + ph * 0.5 ? topGlobalRef : bottomGlobalRef;
       const refLum = rgbLuminance(ref);
-      const pLum = rgbLuminance(p);
-      // Filter dark ink while preserving gentle golden/cream diagonal wave lines
-      if (refLum - pLum > 34 || colorDistSq(p, ref) > 48 * 48) {
+      // Strictly exclude all dark ink pixels (luminance < 165) from adjacent lines above/below
+      if (isDarkInkSample(p, Math.max(refLum, cardSurfaceLum)) || colorDistSq(p, ref) > 46 * 46) {
         rawDark[y * rw + x] = 1;
       }
     }
@@ -486,9 +567,11 @@ export function renderInpaintedPatchCanvas(
     }
 
     const validPts: Array<[number, number, number]> = [];
+    const localLum = rgbLuminance(localRef);
     for (let ay = y0; ay <= y1; ay++) {
       if (!isCleanValid(absX, ay)) continue;
       const p = getPx(absX, ay);
+      if (isDarkInkSample(p, Math.max(localLum, cardSurfaceLum))) continue;
       if (colorDistSq(p, localRef) <= cleanToleranceSq) {
         validPts.push(p);
       }
@@ -499,18 +582,22 @@ export function renderInpaintedPatchCanvas(
 
   const topRaw: Array<[number, number, number] | null> = new Array(pw);
   const bottomRaw: Array<[number, number, number] | null> = new Array(pw);
+  let topValidCount = 0;
+  let bottomValidCount = 0;
 
   for (let c = 0; c < pw; c++) {
     topRaw[c] = hasAbove ? sampleVertColumn(c, aboveYStart, aboveYEnd, topGlobalRef) : null;
+    if (topRaw[c] !== null) topValidCount++;
     bottomRaw[c] = hasBelow ? sampleVertColumn(c, belowYStart, belowYEnd, bottomGlobalRef) : null;
+    if (bottomRaw[c] !== null) bottomValidCount++;
   }
 
   let topLine = interpolateScanline(topRaw, topGlobalRef);
   let bottomLine = interpolateScanline(bottomRaw, bottomGlobalRef);
 
-  if (!hasAbove && hasBelow) {
+  if ((!hasAbove || topValidCount < pw * 0.2) && bottomValidCount >= Math.max(2, pw * 0.35)) {
     topLine = bottomLine.map((p) => [...p]);
-  } else if (!hasBelow && hasAbove) {
+  } else if ((!hasBelow || bottomValidCount < pw * 0.2) && topValidCount >= Math.max(2, pw * 0.35)) {
     bottomLine = topLine.map((p) => [...p]);
   }
 
@@ -709,10 +796,14 @@ export function renderInpaintedPatchCanvas(
         outB += (horizB / horizWeight) * 0.45;
       }
 
-      // Guard against accidental dark noise spikes relative to local card surface
+      // Strictly reject dark ink or smudged luminance (< 165 on bright/colored cards)
       const idx4 = (r * pw + c) * 4;
       const candLum = outR * 0.299 + outG * 0.587 + outB * 0.114;
-      if (cardSurfaceLum - candLum > 36) {
+      const minSafeLum =
+        cardSurfaceLum >= DARK_INK_LUMINANCE_CUTOFF
+          ? Math.max(DARK_INK_LUMINANCE_CUTOFF, cardSurfaceLum - 26)
+          : cardSurfaceLum - 32;
+      if (candLum < minSafeLum) {
         dest[idx4] = clampByte(tPx[0] * (1 - v) + bPx[0] * v);
         dest[idx4 + 1] = clampByte(tPx[1] * (1 - v) + bPx[1] * v);
         dest[idx4 + 2] = clampByte(tPx[2] * (1 - v) + bPx[2] * v);
@@ -852,9 +943,10 @@ export function classifyEraseBackgroundSurface(
       Math.round((topRef[2] + botRef[2]) * 0.5),
     ];
 
-    // Filter out adjacent-line dark ink outliers so adjacent glyphs don't mimic a pattern
+    const surfLum = rgbLuminance(surfRef);
+    // Strictly ignore all dark ink pixels (luminance < 165 on bright cards) from adjacent lines
     const cleanPts = combined.filter(
-      (p) => rgbLuminance(surfRef) - rgbLuminance(p) <= 32 && colorDistSq(p, surfRef) <= 44 * 44
+      (p) => !isDarkInkSample(p, surfLum) && colorDistSq(p, surfRef) <= 44 * 44
     );
     const pool = cleanPts.length >= 6 ? cleanPts : combined;
 
