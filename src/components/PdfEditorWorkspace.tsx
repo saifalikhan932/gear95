@@ -36,7 +36,7 @@ import {
   Check,
   RefreshCw,
 } from 'lucide-react';
-import * as pdfjsLib from 'pdfjs-dist';
+import type * as MupdfType from 'mupdf';
 import {
   Loader2 as CleanLoaderIcon,
   Sparkles as CleanSparklesIcon,
@@ -49,33 +49,32 @@ import { PhotoReplaceModal } from './PhotoReplaceModal';
 import { StampGeneratorModal } from './StampGeneratorModal';
 import { TargetKbSelector } from './TargetKbSelector';
 import { PdfPasswordModal } from './PdfPasswordModal';
-import { cleanScanCanvas, type ScanCleanMode } from '../utils/pdfEditorHelpers';
-import {
-  downloadBytes,
-  formatFileSize,
-  isPdfPasswordError,
-  loadPdfJsDocument,
-  renderPdfPageToCanvas,
-} from '../utils/pdfWorker';
-import { applyTargetKbToPdf, unlockPdfWithPassword } from '../utils/pdfEditorHelpers';
+import { applyTargetKbToPdf, cleanScanCanvas, type ScanCleanMode } from '../utils/pdfEditorHelpers';
+import { downloadBytes, formatFileSize } from '../utils/pdfWorker';
 import { isNativeApp } from '../utils/nativeFile';
 import { releaseCanvasMemory } from '../utils/pdfCanvasCore';
 import { reportSystemError } from '../utils/systemErrorTracker';
 import { useAuth } from '../contexts/AuthContext';
-import { extractEditableTextSpans } from '../utils/textDetection';
 import type { AutoOcrLang } from '../utils/ocrTextDetection';
+import type { MupdfModule } from '../utils/mupdfLoader';
 import {
-  computeExpandedEraseRect,
-  generateInpaintedPatchResult,
-} from '../utils/bgInpainting';
-import { extractEmbeddedImageFrames } from '../utils/imageDetection';
-import { exportEditedPdf } from '../utils/pdfExport';
+  extractMupdfPageMetadata,
+  getMupdfPageLogicalSize,
+  isMupdfPasswordError,
+  openMupdfPdf,
+  renderMupdfDocPageToCanvas,
+  unlockPdfWithMupdf,
+} from '../utils/mupdfEngine';
+import {
+  exportEditedPdfWithMupdf,
+  renderEditedMupdfPageForPreview,
+} from '../utils/mupdfExport';
 import {
   containsDevanagari,
   ensureBrowserPdfFontsLoaded,
   resolveFontWeight,
 } from '../utils/unicodePdfFonts';
-import { computeSurgicalTextDiff, measureTextWidthPts } from '../utils/surgicalDiff';
+import { computeSurgicalTextDiff } from '../utils/surgicalDiff';
 import type {
   CropRect,
   DetectedImageFrame,
@@ -252,7 +251,8 @@ function samplePerimeterBgColor(
 /*  THUMBNAIL ITEM                                                            */
 /* -------------------------------------------------------------------------- */
 const PageThumbnail: React.FC<{
-  pdfDoc: pdfjsLib.PDFDocumentProxy;
+  mupdf: MupdfModule;
+  mupdfDoc: MupdfType.PDFDocument;
   pageState: EditorPageState;
   displayIndex: number;
   totalPages: number;
@@ -263,7 +263,8 @@ const PageThumbnail: React.FC<{
   onMoveUp: () => void;
   onMoveDown: () => void;
 }> = ({
-  pdfDoc,
+  mupdf,
+  mupdfDoc,
   pageState,
   displayIndex,
   totalPages,
@@ -275,21 +276,21 @@ const PageThumbnail: React.FC<{
   onMoveDown,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const thumbTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const page = await pdfDoc.getPage(pageState.originalPageIndex + 1);
         if (cancelled || !canvasRef.current) return;
-        await renderPdfPageToCanvas(
-          page,
+        renderMupdfDocPageToCanvas(
+          mupdf,
+          mupdfDoc,
+          pageState.originalPageIndex,
           canvasRef.current,
           0.24,
           pageState.rotationDelta,
-          undefined,
-          thumbTaskRef
+          1.5,
+          600
         );
       } catch {
         // ignore thumbnail render race
@@ -297,14 +298,8 @@ const PageThumbnail: React.FC<{
     })();
     return () => {
       cancelled = true;
-      try {
-        thumbTaskRef.current?.cancel();
-      } catch {
-        // ignore cancellation
-      }
-      thumbTaskRef.current = null;
     };
-  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta]);
+  }, [mupdf, mupdfDoc, pageState.originalPageIndex, pageState.rotationDelta]);
 
   return (
     <div
@@ -379,7 +374,9 @@ const PageThumbnail: React.FC<{
 /*  EDITOR PAGE VIEW                                                          */
 /* -------------------------------------------------------------------------- */
 interface EditorPageViewProps {
-  pdfDoc: pdfjsLib.PDFDocumentProxy;
+  mupdf: MupdfModule;
+  mupdfDoc: MupdfType.PDFDocument;
+  workingBytes: Uint8Array;
   pageState: EditorPageState;
   displayPageNum: number;
   totalPages: number;
@@ -409,7 +406,9 @@ interface EditorPageViewProps {
 }
 
 const EditorPageView: React.FC<EditorPageViewProps> = ({
-  pdfDoc,
+  mupdf,
+  mupdfDoc,
+  workingBytes,
   pageState,
   displayPageNum,
   totalPages,
@@ -439,16 +438,14 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
-  const renderTaskRef = useRef<pdfjsLib.RenderTask | null>(null);
   const ocrScanningRef = ocrCacheRef;
   const onOcrPageInfoRef = useRef(onOcrPageInfo);
   onOcrPageInfoRef.current = onOcrPageInfo;
-  const lastViewportRef = useRef<pdfjsLib.PageViewport | null>(null);
+  const pageDimsRef = useRef<{ width: number; height: number }>({ width: 612, height: 792 });
+  const lastRenderSigRef = useRef<string>('clean');
   const lastNativeCountRef = useRef<number>(-1);
-  const patchTextureCacheRef = useRef<
-    Map<string, { dataUrl: string; fallbackColor: string }>
-  >(new Map());
   const [canvasRenderSeq, setCanvasRenderSeq] = useState(0);
+  const [readyHideSpanId, setReadyHideSpanId] = useState<string | null>(null);
   const [ocrScanning, setOcrScanning] = useState(false);
   const [pageSize, setPageSize] = useState({ width: 612, height: 792 });
   const [detectedSpans, setDetectedSpans] = useState<DetectedTextSpan[]>([]);
@@ -481,37 +478,41 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     void ensureBrowserPdfFontsLoaded();
   }, []);
 
-  // Render underlying PDF canvas at 4x print-DPI on desktop (3.0x on mobile WebView) so zoomed views & sampling stay razor sharp
+  // Render underlying PDF canvas via C++ MuPDF WASM & extract native StructuredText spans + image bounds
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const page = await pdfDoc.getPage(pageState.originalPageIndex + 1);
         if (cancelled || !canvasRef.current) return;
         const previewDpr = isNativeApp() ? 3.0 : 4.0;
         const previewMaxEdge = isNativeApp() ? 3000 : 3600;
-        const vp = await renderPdfPageToCanvas(
-          page,
+        const dims = renderMupdfDocPageToCanvas(
+          mupdf,
+          mupdfDoc,
+          pageState.originalPageIndex,
           canvasRef.current,
           1,
           pageState.rotationDelta,
           previewDpr,
-          renderTaskRef,
           previewMaxEdge
         );
         if (cancelled) return;
-        lastViewportRef.current = vp;
-        patchTextureCacheRef.current.clear();
-        setPageSize({ width: vp.width, height: vp.height });
+        pageDimsRef.current = { width: dims.width, height: dims.height };
+        lastRenderSigRef.current = 'clean';
+        setReadyHideSpanId(null);
+        setPageSize({ width: dims.width, height: dims.height });
         setCanvasRenderSeq((s) => s + 1);
 
-        const [spans, imgFrames] = await Promise.all([
-          extractEditableTextSpans(page, pageState.originalPageIndex, canvasRef.current, vp),
-          extractEmbeddedImageFrames(page, pageState.originalPageIndex, vp),
-        ]);
+        const { spans, images } = extractMupdfPageMetadata(
+          mupdfDoc,
+          pageState.originalPageIndex,
+          pageState.rotationDelta,
+          canvasRef.current,
+          1
+        );
         if (!cancelled) {
           lastNativeCountRef.current = spans.length;
-          setDetectedImages(imgFrames);
+          setDetectedImages(images);
           if (spans.length > 0) {
             setDetectedSpans(spans);
             onOcrPageInfoRef.current?.({
@@ -537,13 +538,8 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           }
         }
       } catch (err) {
-        if (
-          cancelled ||
-          (err instanceof Error && /cancel|RenderingCancelledException/i.test(err.name + err.message))
-        ) {
-          return;
-        }
-        console.error('Page render error:', err);
+        if (cancelled) return;
+        console.error('MuPDF page render error:', err);
         void reportSystemError(
           'PDF Editor',
           err instanceof Error ? err.message : 'PDF page render failed',
@@ -554,22 +550,117 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 
     return () => {
       cancelled = true;
-      try {
-        renderTaskRef.current?.cancel();
-      } catch {
-        // ignore cancellation
-      }
-      renderTaskRef.current = null;
     };
-  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, ocrLang, ocrScanningRef]);
+  }, [mupdf, mupdfDoc, pageState.originalPageIndex, pageState.rotationDelta, ocrLang, ocrScanningRef]);
+
+  // Real-time C++ MuPDF content-stream preview rewriter: commits rewrites directly onto canvas & excises active edited run cleanly
+  useEffect(() => {
+    if (canvasRenderSeq === 0 || !canvasRef.current) return;
+
+    const pagePatches = Object.values(snapshot.textPatches).filter(
+      (p) => p.pageIndex === pageState.originalPageIndex
+    );
+    const activeOnThisPage =
+      activeSpanId && detectedSpans.some((s) => s.id === activeSpanId) ? activeSpanId : null;
+
+    const committedMods = pagePatches
+      .filter(
+        (p) =>
+          p.spanId !== activeOnThisPage &&
+          (p.deleted || p.newText !== p.originalText || Boolean(p.styleChanged))
+      )
+      .sort((a, b) => a.spanId.localeCompare(b.spanId));
+
+    const nextSig =
+      committedMods.length === 0 && !activeOnThisPage
+        ? 'clean'
+        : JSON.stringify({
+            rot: pageState.rotationDelta,
+            hide: activeOnThisPage,
+            mods: committedMods.map((p) => [
+              p.spanId,
+              p.newText,
+              p.deleted,
+              p.fontSizePts,
+              p.fontFamily,
+              p.fontWeight,
+              p.isBold,
+              p.isItalic,
+              p.textColor,
+              p.bgColor,
+              p.styleChanged,
+            ]),
+          });
+
+    if (nextSig === lastRenderSigRef.current) return;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        if (!canvasRef.current) return;
+        const previewDpr = isNativeApp() ? 3.0 : 4.0;
+        const previewMaxEdge = isNativeApp() ? 3000 : 3600;
+        if (nextSig === 'clean') {
+          renderMupdfDocPageToCanvas(
+            mupdf,
+            mupdfDoc,
+            pageState.originalPageIndex,
+            canvasRef.current,
+            1,
+            pageState.rotationDelta,
+            previewDpr,
+            previewMaxEdge
+          );
+          if (!cancelled) {
+            lastRenderSigRef.current = 'clean';
+            setReadyHideSpanId(null);
+          }
+          return;
+        }
+
+        await renderEditedMupdfPageForPreview({
+          pdfBytes: workingBytes,
+          pageIndex: pageState.originalPageIndex,
+          rotationDelta: pageState.rotationDelta,
+          patches: pagePatches,
+          activeHideSpanId: activeOnThisPage,
+          canvas: canvasRef.current,
+          scale: 1,
+          renderDpr: previewDpr,
+          maxBitmapEdge: previewMaxEdge,
+        });
+        if (!cancelled) {
+          lastRenderSigRef.current = nextSig;
+          setReadyHideSpanId(activeOnThisPage);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          console.error('MuPDF preview rewrite failed:', err);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    mupdf,
+    mupdfDoc,
+    workingBytes,
+    pageState.originalPageIndex,
+    pageState.rotationDelta,
+    snapshot.textPatches,
+    activeSpanId,
+    detectedSpans,
+    canvasRenderSeq,
+  ]);
 
   // Auto-OCR fallback for flattened "Print-to-PDF" & scanned image-only PDFs (runs once per page+lang cleanly)
   useEffect(() => {
     if (toolMode !== 'edit-text') return;
     if (canvasRenderSeq === 0 || lastNativeCountRef.current !== 0) return;
     const canvas = canvasRef.current;
-    const vp = lastViewportRef.current;
-    if (!canvas || !vp) return;
+    if (!canvas) return;
 
     const cacheKey = `${pageState.originalPageIndex}:${pageState.rotationDelta}:${ocrLang}`;
     const existing = ocrScanningRef.current.get(cacheKey);
@@ -595,17 +686,29 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
 
     (async () => {
       try {
-        const [{ extractOcrEditableTextSpans }, page] = await Promise.all([
-          import('../utils/ocrTextDetection'),
-          pdfDoc.getPage(pageState.originalPageIndex + 1),
-        ]);
+        const { extractOcrEditableTextSpans } = await import('../utils/ocrTextDetection');
         if (cancelled) return;
+        const dims = pageDimsRef.current;
         const ocrSpans = await extractOcrEditableTextSpans({
-          page,
           pageIndex: pageState.originalPageIndex,
           rotationDelta: pageState.rotationDelta,
           displayCanvas: canvas,
-          displayViewport: vp,
+          displayWidthCss: dims.width,
+          displayHeightCss: dims.height,
+          pageHeightPts: dims.height,
+          renderToOcrCanvas: async (targetCanvas, maxEdge) => {
+            const d = renderMupdfDocPageToCanvas(
+              mupdf,
+              mupdfDoc,
+              pageState.originalPageIndex,
+              targetCanvas,
+              1,
+              pageState.rotationDelta,
+              3.0,
+              maxEdge
+            );
+            return { widthPts: d.width, heightPts: d.height };
+          },
           lang: ocrLang,
         });
         if (!cancelled) {
@@ -640,7 +743,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, pageState.originalPageIndex, pageState.rotationDelta, toolMode, ocrLang, canvasRenderSeq, ocrScanningRef]);
+  }, [mupdf, mupdfDoc, pageState.originalPageIndex, pageState.rotationDelta, toolMode, ocrLang, canvasRenderSeq, ocrScanningRef]);
 
   const getNormCoords = (clientX: number, clientY: number) => {
     const el = overlayRef.current;
@@ -1027,61 +1130,6 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             Math.max(originalWidthPx, measuredInlineTextPx + 6)
           );
 
-          const measuredNewWidthPts =
-            !patch?.deleted && (isModified || isEditingThis)
-              ? measureTextWidthPts(
-                  renderedDisplayText,
-                  trueFontSizePx,
-                  fontFamily,
-                  isBold,
-                  isItalic,
-                  fontWeight,
-                  letterSpacingEm
-                )
-              : 0;
-
-          // Full ascender-descender vertical erase (+3px) & Math.max(oldWidth, newTextWidth) + 6px (0px left overhang)
-          const eraseRect =
-            (isModified || isEditingThis) && canvasRef.current
-              ? computeExpandedEraseRect(effectiveNx, span.ny, effectiveNw, span.nh, {
-                  pageWidthPts: pageSize.width,
-                  pageHeightPts: pageSize.height,
-                  targetNewWidthPts: measuredNewWidthPts,
-                  srcCanvas: canvasRef.current,
-                  hasUntouchedPrefix: useSurgicalSlice,
-                  selfSpanId: span.id,
-                  neighborSpans: detectedSpans,
-                })
-              : null;
-
-          let patchTexture: { dataUrl: string; fallbackColor: string } | undefined;
-          if (eraseRect && canvasRef.current && canvasRenderSeq > 0) {
-            const texKey = `${canvasRenderSeq}:${span.id}:${useSurgicalSlice ? surgical!.prefixLen : 'full'}:${eraseRect.nx.toFixed(4)}:${eraseRect.nw.toFixed(4)}`;
-            const cached = patchTextureCacheRef.current.get(texKey);
-            if (cached) {
-              patchTexture = cached;
-            } else {
-              const generated = generateInpaintedPatchResult(
-                canvasRef.current,
-                eraseRect.nx,
-                eraseRect.ny,
-                eraseRect.nw,
-                eraseRect.nh,
-                { pageWidthPts: pageSize.width }
-              );
-              patchTextureCacheRef.current.set(texKey, generated);
-              patchTexture = generated;
-            }
-          }
-
-          const padTopPx = eraseRect ? Number((eraseRect.padTopNorm * pageSize.height).toFixed(2)) : 0;
-          const eraseWidthPx = eraseRect
-            ? Math.max(4, Number((eraseRect.nw * pageSize.width).toFixed(2)))
-            : originalWidthPx;
-          const eraseHeightPx = eraseRect
-            ? Math.max(4, Number((eraseRect.nh * pageSize.height).toFixed(2)))
-            : spanHeightPx;
-
           return (
             <div
               key={span.id}
@@ -1096,7 +1144,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 left: `${effectiveNx * 100}%`,
                 top: `${span.ny * 100}%`,
                 minWidth: `${originalWidthPx}px`,
-                width: isModified || isEditingThis ? 'max-content' : `${originalWidthPx}px`,
+                width:
+                  isModified || isEditingThis
+                    ? `${Math.max(originalWidthPx, inlineInputWidthPx)}px`
+                    : `${originalWidthPx}px`,
                 maxWidth: 'none',
                 overflow: 'visible',
                 minHeight: `${spanHeightPx}px`,
@@ -1111,30 +1162,12 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 isEditingThis
                   ? 'z-30 rounded-[2px] ring-1 ring-[#2563EB]'
                   : isModified
-                    ? 'z-20'
+                    ? 'z-20 rounded hover:bg-blue-500/10 hover:ring-1 hover:ring-blue-500/60'
                     : showAsClickable && !isPanMode
                       ? 'z-10 rounded hover:bg-blue-500/10 hover:ring-1 hover:ring-blue-500/60'
                       : 'z-10'
               }`}
             >
-              {(isModified || isEditingThis) && patchTexture && (
-                <div
-                  aria-hidden="true"
-                  style={{
-                    left: '0px',
-                    top: `${-padTopPx}px`,
-                    width: `${eraseWidthPx}px`,
-                    height: `${eraseHeightPx}px`,
-                    backgroundColor: patchTexture.fallbackColor || span.bgColor || '#ffffff',
-                    backgroundImage: `url(${patchTexture.dataUrl})`,
-                    backgroundSize: '100% 100%',
-                    backgroundPosition: 'left top',
-                    backgroundRepeat: 'no-repeat',
-                  }}
-                  className="pointer-events-none absolute z-0"
-                />
-              )}
-
               {isEditingThis ? (
                 <div
                   style={{
@@ -1202,6 +1235,13 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                         letterSpacingEm: span.letterSpacingEm,
                         lineHeightRatio: span.lineHeightRatio,
                         deleted: false,
+                        isOcrSpan: span.isOcrSpan,
+                        mupdfFontName: span.mupdfFontName,
+                        dirX: span.dirX,
+                        dirY: span.dirY,
+                        baselineOriginX: span.baselineOriginX,
+                        baselineOriginY: span.baselineOriginY,
+                        charBoxes: span.charBoxes,
                       };
                       onUpdateTextPatch({
                         ...base,
@@ -1224,7 +1264,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                       margin: 0,
                       border: 0,
                       boxSizing: 'border-box',
-                      backgroundColor: patch?.bgColor || span.bgColor || '#ffffff',
+                      backgroundColor:
+                        span.isOcrSpan || readyHideSpanId !== span.id
+                          ? patch?.bgColor || span.bgColor || '#ffffff'
+                          : 'transparent',
                       minWidth: `${originalWidthPx}px`,
                       width: `${inlineInputWidthPx}px`,
                       maxWidth: 'none',
@@ -1232,34 +1275,6 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     className="col-start-1 row-start-1 m-0 appearance-none border-none outline-none"
                   />
                 </div>
-              ) : isModified && !patch?.deleted ? (
-                <span
-                  style={{
-                    position: 'relative',
-                    top: `${textTopOffsetPx}px`,
-                    left: '0px',
-                    fontFamily: cssFontFamily,
-                    fontSize: `${trueFontSizePx}px`,
-                    fontWeight,
-                    fontStyle: isItalic ? 'italic' : 'normal',
-                    letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
-                    lineHeight: 1,
-                    height: `${trueFontSizePx}px`,
-                    color: textColor,
-                    opacity: 1,
-                    padding: 0,
-                    margin: 0,
-                    whiteSpace: 'pre',
-                    display: 'block',
-                    width: 'max-content',
-                    minWidth: `${originalWidthPx}px`,
-                    maxWidth: 'none',
-                    backgroundColor: 'transparent',
-                  }}
-                  className="z-10"
-                >
-                  {renderedDisplayText}
-                </span>
               ) : null}
             </div>
           );
@@ -1655,7 +1670,11 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     busy: boolean;
     error: string | null;
   } | null>(null);
-  const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
+  const [mupdfEngine, setMupdfEngine] = useState<{
+    mupdf: MupdfModule;
+    doc: MupdfType.PDFDocument;
+  } | null>(null);
+  const activeMupdfDocRef = useRef<MupdfType.PDFDocument | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(true);
   const [docError, setDocError] = useState<string | null>(null);
   const [ocrLang, setOcrLang] = useState<AutoOcrLang>('eng');
@@ -1753,31 +1772,55 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     setOcrStatusInfo({ running: false, count: 0, isOcr: false });
   }, [pdfBytes]);
 
-  // Load PDF document via pdfjs-dist
+  useEffect(() => {
+    return () => {
+      if (activeMupdfDocRef.current) {
+        try {
+          activeMupdfDocRef.current.destroy();
+        } catch {
+          // ignore cleanup
+        }
+        activeMupdfDocRef.current = null;
+      }
+    };
+  }, []);
+
+  // Load PDF document asynchronously via C++ MuPDF WebAssembly engine
   useEffect(() => {
     let cancelled = false;
     setLoadingDoc(true);
     setDocError(null);
-    loadPdfJsDocument(workingBytes)
-      .then(async (doc) => {
-        if (cancelled) return;
-        setPdfDoc(doc);
+    openMupdfPdf(workingBytes)
+      .then(({ mupdf, doc }) => {
+        if (cancelled) {
+          doc.destroy();
+          return;
+        }
+        const prior = activeMupdfDocRef.current;
+        activeMupdfDocRef.current = doc;
+        setMupdfEngine({ mupdf, doc });
+        if (prior && prior !== doc) {
+          try {
+            prior.destroy();
+          } catch {
+            // ignore prior doc cleanup
+          }
+        }
+
+        const numPages = Math.max(1, doc.countPages());
         try {
-          const firstPage = await doc.getPage(1);
-          const baseW = firstPage.getViewport({ scale: 1 }).width || 612;
-          if (!cancelled) {
-            setFitBaseWidth(baseW);
-            if (typeof window !== 'undefined' && window.innerWidth < 768) {
-              const availW = Math.max(240, window.innerWidth - 16);
-              const fitZoom = Number(Math.max(0.35, Math.min(1.5, availW / baseW)).toFixed(2));
-              setZoom(fitZoom);
-            }
+          const sz = getMupdfPageLogicalSize(doc, 0, 0);
+          const baseW = sz.width || 612;
+          setFitBaseWidth(baseW);
+          if (typeof window !== 'undefined' && window.innerWidth < 768) {
+            const availW = Math.max(240, window.innerWidth - 16);
+            const fitZoom = Number(Math.max(0.35, Math.min(1.5, availW / baseW)).toFixed(2));
+            setZoom(fitZoom);
           }
         } catch {
           // fallback to default zoom
         }
-        if (cancelled) return;
-        const initialPages: EditorPageState[] = Array.from({ length: doc.numPages }, (_, i) => ({
+        const initialPages: EditorPageState[] = Array.from({ length: numPages }, (_, i) => ({
           id: `page-${i}`,
           originalPageIndex: i,
           rotationDelta: 0,
@@ -1792,7 +1835,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       })
       .catch((err) => {
         if (cancelled) return;
-        const pwdErr = isPdfPasswordError(err);
+        const pwdErr = isMupdfPasswordError(err);
         if (pwdErr) {
           setLoadingDoc(false);
           setPasswordPrompt({
@@ -1816,16 +1859,12 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
   const handlePasswordUnlock = async (enteredPassword: string) => {
     setPasswordPrompt((prev) => (prev ? { ...prev, busy: true, error: null, incorrect: false } : null));
     try {
-      // Validate password with pdfjs-dist first
-      const testDoc = await loadPdfJsDocument(workingBytes, enteredPassword);
-      await testDoc.cleanup?.();
-      await testDoc.destroy?.();
-      // Unlock cleanly at full vector / 300-DPI quality so editing & export are completely unlocked
-      const unlocked = await unlockPdfWithPassword(workingBytes, enteredPassword);
+      // Lossless vector unlock directly via C++ MuPDF WASM
+      const unlocked = await unlockPdfWithMupdf(workingBytes, enteredPassword);
       setPasswordPrompt(null);
       setWorkingBytes(unlocked);
     } catch (err) {
-      const pwdErr = isPdfPasswordError(err);
+      const pwdErr = isMupdfPasswordError(err);
       if (pwdErr === 'incorrect-password' || pwdErr === 'need-password') {
         setPasswordPrompt({
           incorrect: true,
@@ -2081,12 +2120,18 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   const generateCleanPreview = async (mode: ScanCleanMode) => {
     const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
-    if (!pdfDoc || !targetPage) return;
+    if (!mupdfEngine || !targetPage) return;
     setCleanBusy(true);
     const canvas = document.createElement('canvas');
     try {
-      const page = await pdfDoc.getPage(targetPage.originalPageIndex + 1);
-      await renderPdfPageToCanvas(page, canvas, 1.85, 0);
+      renderMupdfDocPageToCanvas(
+        mupdfEngine.mupdf,
+        mupdfEngine.doc,
+        targetPage.originalPageIndex,
+        canvas,
+        1.85,
+        targetPage.rotationDelta
+      );
       const original = canvas.toDataURL('image/jpeg', 0.88);
       cleanScanCanvas(canvas, mode);
       const cleaned = canvas.toDataURL('image/jpeg', 0.91);
@@ -2111,12 +2156,18 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
   const handleApplyCleanPage = async () => {
     const targetPage = snapshot.pages[activePageIndex] || snapshot.pages[0];
-    if (!pdfDoc || !targetPage) return;
+    if (!mupdfEngine || !targetPage) return;
     setCleanBusy(true);
     const canvas = document.createElement('canvas');
     try {
-      const page = await pdfDoc.getPage(targetPage.originalPageIndex + 1);
-      await renderPdfPageToCanvas(page, canvas, 2.2, 0);
+      renderMupdfDocPageToCanvas(
+        mupdfEngine.mupdf,
+        mupdfEngine.doc,
+        targetPage.originalPageIndex,
+        canvas,
+        2.2,
+        targetPage.rotationDelta
+      );
       cleanScanCanvas(canvas, cleanMode);
       const cleanedDataUrl = canvas.toDataURL('image/jpeg', 0.92);
       const bgPrefix = `clean-bg-${targetPage.originalPageIndex}-`;
@@ -2156,7 +2207,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
     if (!(await consumeTrialOrRequirePro())) return;
     setExporting(true);
     try {
-      const rawOutBytes = await exportEditedPdf(workingBytes, snapshot);
+      const rawOutBytes = await exportEditedPdfWithMupdf(workingBytes, snapshot);
       const outBytes = await applyTargetKbToPdf(rawOutBytes, selectedTargetKb);
       const outName = fileName.toLowerCase().endsWith('.pdf')
         ? fileName.replace(/\.pdf$/i, '-gear95-edited.pdf')
@@ -2210,6 +2261,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       letterSpacingEm: activeSpan.letterSpacingEm,
       lineHeightRatio: activeSpan.lineHeightRatio,
       deleted: false,
+      isOcrSpan: activeSpan.isOcrSpan,
+      mupdfFontName: activeSpan.mupdfFontName,
+      dirX: activeSpan.dirX,
+      dirY: activeSpan.dirY,
+      baselineOriginX: activeSpan.baselineOriginX,
+      baselineOriginY: activeSpan.baselineOriginY,
+      charBoxes: activeSpan.charBoxes,
     };
     commitSnapshot((prev) => ({
       ...prev,
@@ -3295,7 +3353,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       {/* Workspace Body */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* Mobile Backdrop for Pages Drawer */}
-        {sidebarOpen && pdfDoc && (
+        {sidebarOpen && mupdfEngine && (
           <div
             onClick={() => setSidebarOpen(false)}
             className="fixed inset-0 z-30 bg-slate-950/45 md:hidden"
@@ -3303,7 +3361,7 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
         )}
 
         {/* Collapsible Left Page-Thumbnail Sidebar (Slide-over drawer on mobile, side column on desktop) */}
-        {sidebarOpen && pdfDoc && (
+        {sidebarOpen && mupdfEngine && (
           <aside className="fixed inset-y-0 left-0 z-40 mt-12 w-56 shrink-0 overflow-y-auto border-r border-slate-200 bg-slate-50/95 p-3 shadow-2xl backdrop-blur md:static md:mt-0 md:w-52 md:shadow-none dark:border-slate-800 dark:bg-slate-900/95">
             <div className="mb-2.5 flex items-center justify-between px-1">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -3323,7 +3381,8 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
               {snapshot.pages.map((p, idx) => (
                 <PageThumbnail
                   key={p.id}
-                  pdfDoc={pdfDoc}
+                  mupdf={mupdfEngine.mupdf}
+                  mupdfDoc={mupdfEngine.doc}
                   pageState={p}
                   displayIndex={idx}
                   totalPages={snapshot.pages.length}
@@ -3473,11 +3532,13 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
           >
             {!loadingDoc &&
               !docError &&
-              pdfDoc &&
+              mupdfEngine &&
               snapshot.pages.map((p, idx) => (
               <EditorPageView
                 key={p.id}
-                pdfDoc={pdfDoc}
+                mupdf={mupdfEngine.mupdf}
+                mupdfDoc={mupdfEngine.doc}
+                workingBytes={workingBytes}
                 pageState={p}
                 displayPageNum={idx + 1}
                 totalPages={snapshot.pages.length}

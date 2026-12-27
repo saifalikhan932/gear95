@@ -36,6 +36,19 @@ function readGoogleServicesWebClientId(): string {
   return '';
 }
 
+function deduplicateWasmBundlePlugin() {
+  return {
+    name: 'gear95-deduplicate-wasm-assets',
+    generateBundle(_options: unknown, bundle: Record<string, { type?: string; fileName?: string }>) {
+      for (const key of Object.keys(bundle)) {
+        if (/^assets\/(?:mupdf-wasm|harfbuzz)(?:-[^/]+)?\.wasm$/i.test(key)) {
+          delete bundle[key];
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
   const googleServicesWebClientId = readGoogleServicesWebClientId();
@@ -45,16 +58,32 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       tailwindcss(),
+      deduplicateWasmBundlePlugin(),
       VitePWA({
         registerType: 'autoUpdate',
         manifest: false,
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,mjs,wasm,ttf,webmanifest}'],
-          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,mjs,ttf,webmanifest}'],
+          globIgnores: ['**/wasm/**'],
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           cleanupOutdatedCaches: true,
           navigateFallback: 'index.html',
           navigateFallbackDenylist: [/[?&]native_auth=1\b/i, /^\/api\//],
           runtimeCaching: [
+            {
+              urlPattern: /\/wasm\/.*\.wasm$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'gear95-wasm-engines',
+                expiration: {
+                  maxEntries: 8,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
               handler: 'StaleWhileRevalidate',
@@ -113,7 +142,7 @@ export default defineConfig(({ mode }) => {
       ),
     },
     optimizeDeps: {
-      exclude: ['pdfjs-dist'],
+      exclude: ['pdfjs-dist', 'mupdf', 'harfbuzzjs'],
     },
     build: {
       target: 'es2022',

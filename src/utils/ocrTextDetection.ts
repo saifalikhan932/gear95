@@ -1,5 +1,5 @@
 import { createWorker, type Worker } from 'tesseract.js';
-import * as pdfjsLib from 'pdfjs-dist';
+import type * as pdfjsLibType from 'pdfjs-dist';
 import type { DetectedTextSpan, PdfFontWeight, PdfStandardFont } from '../types/pdf';
 import { releaseCanvasMemory } from './pdfCanvasCore';
 import { yieldToUiThread } from './safeImageRuntime';
@@ -72,35 +72,62 @@ function classifyOcrFont(
  * scanned, or flattened "Print to PDF" pages where pdfjs getTextContent() returns no items.
  */
 export async function extractOcrEditableTextSpans(opts: {
-  page: pdfjsLib.PDFPageProxy;
+  page?: pdfjsLibType.PDFPageProxy;
   pageIndex: number;
   rotationDelta: number;
   displayCanvas: HTMLCanvasElement;
-  displayViewport: pdfjsLib.PageViewport;
+  displayViewport?: pdfjsLibType.PageViewport;
+  displayWidthCss?: number;
+  displayHeightCss?: number;
+  pageHeightPts?: number;
+  renderToOcrCanvas?: (targetCanvas: HTMLCanvasElement, maxEdge: number) => Promise<{ widthPts: number; heightPts: number }>;
   lang?: AutoOcrLang;
 }): Promise<DetectedTextSpan[]> {
-  const { page, pageIndex, rotationDelta, displayCanvas, displayViewport, lang = 'eng' } = opts;
-
-  const baseRotation = ((page.rotate || 0) + rotationDelta) % 360;
-  const vp1 = page.getViewport({ scale: 1, rotation: baseRotation });
-  // Render crisp recognition bitmap (up to ~2100px max side so small card text stays razor clear without spiking RAM)
-  const ocrScale = Math.max(1.2, Math.min(2.6, 2100 / Math.max(1, vp1.width, vp1.height)));
-  const ocrVp = page.getViewport({ scale: ocrScale, rotation: baseRotation });
+  const {
+    page,
+    pageIndex,
+    rotationDelta,
+    displayCanvas,
+    displayViewport,
+    displayWidthCss,
+    displayHeightCss,
+    pageHeightPts,
+    renderToOcrCanvas,
+    lang = 'eng',
+  } = opts;
 
   const ocrCanvas = document.createElement('canvas');
-  ocrCanvas.width = Math.max(16, Math.floor(ocrVp.width));
-  ocrCanvas.height = Math.max(16, Math.floor(ocrVp.height));
-  const ocrCtx = ocrCanvas.getContext('2d', { willReadFrequently: true });
-  if (!ocrCtx) {
+  let vp1Height = pageHeightPts || displayViewport?.height || displayHeightCss || displayCanvas.height;
+  const dispW = displayViewport?.width || displayWidthCss || Math.max(1, displayCanvas.clientWidth || displayCanvas.width);
+  const dispH = displayViewport?.height || displayHeightCss || Math.max(1, displayCanvas.clientHeight || displayCanvas.height);
+  const dispScale = displayViewport?.scale || Math.max(0.1, dispH / Math.max(1, vp1Height));
+
+  if (renderToOcrCanvas) {
+    const dims = await renderToOcrCanvas(ocrCanvas, 2100);
+    vp1Height = dims.heightPts || vp1Height;
+  } else if (page) {
+    const baseRotation = ((page.rotate || 0) + rotationDelta) % 360;
+    const vp1 = page.getViewport({ scale: 1, rotation: baseRotation });
+    vp1Height = vp1.height;
+    const ocrScale = Math.max(1.2, Math.min(2.6, 2100 / Math.max(1, vp1.width, vp1.height)));
+    const ocrVp = page.getViewport({ scale: ocrScale, rotation: baseRotation });
+
+    ocrCanvas.width = Math.max(16, Math.floor(ocrVp.width));
+    ocrCanvas.height = Math.max(16, Math.floor(ocrVp.height));
+    const ocrCtx = ocrCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ocrCtx) {
+      releaseCanvasMemory(ocrCanvas);
+      return [];
+    }
+    ocrCtx.fillStyle = '#FFFFFF';
+    ocrCtx.fillRect(0, 0, ocrCanvas.width, ocrCanvas.height);
+    await page.render({ canvasContext: ocrCtx, viewport: ocrVp, canvas: ocrCanvas }).promise;
+  } else {
     releaseCanvasMemory(ocrCanvas);
     return [];
   }
 
-  ocrCtx.fillStyle = '#FFFFFF';
-  ocrCtx.fillRect(0, 0, ocrCanvas.width, ocrCanvas.height);
-
   try {
-    await page.render({ canvasContext: ocrCtx, viewport: ocrVp, canvas: ocrCanvas }).promise;
     await yieldToUiThread();
 
     const worker = await getOcrWorker(lang);
@@ -108,7 +135,7 @@ export async function extractOcrEditableTextSpans(opts: {
     const blocks = result.data.blocks || [];
 
     const displayCtx = displayCanvas.getContext('2d', { willReadFrequently: true });
-    const dpr = displayCanvas.width / Math.max(1, displayViewport.width);
+    const dpr = displayCanvas.width / Math.max(1, dispW);
     const ow = Math.max(1, ocrCanvas.width);
     const oh = Math.max(1, ocrCanvas.height);
 
@@ -185,10 +212,10 @@ export async function extractOcrEditableTextSpans(opts: {
       const seg = segments[idx];
       const nw = Math.max(0.006, seg.nx1 - seg.nx0);
       const nh = Math.max(0.006, seg.ny1 - seg.ny0);
-      const cssX = seg.nx0 * displayViewport.width;
-      const cssY = seg.ny0 * displayViewport.height;
-      const cssW = nw * displayViewport.width;
-      const cssH = nh * displayViewport.height;
+      const cssX = seg.nx0 * dispW;
+      const cssY = seg.ny0 * dispH;
+      const cssW = nw * dispW;
+      const cssH = nh * dispH;
 
       const baselineCssY = cssY + cssH * seg.baselineRatio;
       const sampled = displayCtx
@@ -207,11 +234,11 @@ export async function extractOcrEditableTextSpans(opts: {
         sampled.inkRatio,
         sampled.strokeRatio
       );
-      const boxHeightPts = nh * vp1.height;
+      const boxHeightPts = nh * vp1Height;
       let fontSizePts = Number(Math.max(5.5, Math.min(72, boxHeightPts * 0.86)).toFixed(1));
       const capMatches = (seg.str.match(/[A-Z0-9]/g) || []).length;
-      if (capMatches >= 2 && sampled.capHeightCss && displayViewport.scale > 0) {
-        const capPts = sampled.capHeightCss / displayViewport.scale;
+      if (capMatches >= 2 && sampled.capHeightCss && dispScale > 0) {
+        const capPts = sampled.capHeightCss / dispScale;
         const targetCapRatio = getTargetFontCapHeightRatio(fontFamily, isBold, fontWeight);
         const calibrated = capPts / Math.max(0.45, targetCapRatio);
         if (calibrated >= fontSizePts * 0.82 && calibrated <= fontSizePts * 1.18) {
@@ -237,6 +264,7 @@ export async function extractOcrEditableTextSpans(opts: {
         baselineOffsetRatio: seg.baselineRatio,
         letterSpacingEm: 0,
         lineHeightRatio: 1.08,
+        isOcrSpan: true,
       });
     }
 

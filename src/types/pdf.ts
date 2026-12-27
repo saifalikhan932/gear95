@@ -143,6 +143,16 @@ export type PdfStandardFont = 'helvetica' | 'times' | 'courier';
 
 export type PdfFontWeight = 400 | 500 | 700;
 
+export interface DetectedCharBox {
+  c: string;
+  ox: number;
+  oy: number;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 export interface DetectedTextSpan {
   id: string;
   pageIndex: number; // 0-based page index in original pdf
@@ -163,6 +173,15 @@ export interface DetectedTextSpan {
   baselineOffsetRatio: number;
   letterSpacingEm?: number;
   lineHeightRatio?: number;
+  /** True only for raster Auto-OCR fallback spans (zero native PDF text operators) */
+  isOcrSpan?: boolean;
+  /** MuPDF font metadata & per-char exact C++ coordinates for content-stream rewriting */
+  mupdfFontName?: string;
+  dirX?: number;
+  dirY?: number;
+  baselineOriginX?: number;
+  baselineOriginY?: number;
+  charBoxes?: DetectedCharBox[];
 }
 
 export interface TextEditPatch {
@@ -187,6 +206,13 @@ export interface TextEditPatch {
   lineHeightRatio?: number;
   deleted: boolean;
   styleChanged?: boolean;
+  isOcrSpan?: boolean;
+  mupdfFontName?: string;
+  dirX?: number;
+  dirY?: number;
+  baselineOriginX?: number;
+  baselineOriginY?: number;
+  charBoxes?: DetectedCharBox[];
 }
 
 export interface EditorObject {
