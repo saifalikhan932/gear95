@@ -153,6 +153,27 @@ export interface DetectedCharBox {
   y1: number;
 }
 
+export interface DetectedParagraphLine {
+  str: string;
+  nx: number;
+  ny: number;
+  nw: number;
+  nh: number;
+  fontSizePts: number;
+  fontFamily: PdfStandardFont;
+  fontWeight?: PdfFontWeight;
+  isBold: boolean;
+  isItalic: boolean;
+  textColor: string;
+  baselineOffsetRatio: number;
+  mupdfFontName?: string;
+  dirX?: number;
+  dirY?: number;
+  baselineOriginX?: number;
+  baselineOriginY?: number;
+  charBoxes?: DetectedCharBox[];
+}
+
 export interface DetectedTextSpan {
   id: string;
   pageIndex: number; // 0-based page index in original pdf
@@ -182,6 +203,11 @@ export interface DetectedTextSpan {
   baselineOriginX?: number;
   baselineOriginY?: number;
   charBoxes?: DetectedCharBox[];
+  /** Multi-line paragraph block metadata (e.g. Aadhaar English/Hindi Address columns) */
+  isParagraph?: boolean;
+  maxWidthPts?: number;
+  lineHeightPts?: number;
+  paragraphLines?: DetectedParagraphLine[];
 }
 
 export interface TextEditPatch {
@@ -213,6 +239,10 @@ export interface TextEditPatch {
   baselineOriginX?: number;
   baselineOriginY?: number;
   charBoxes?: DetectedCharBox[];
+  isParagraph?: boolean;
+  maxWidthPts?: number;
+  lineHeightPts?: number;
+  paragraphLines?: DetectedParagraphLine[];
 }
 
 export interface EditorObject {

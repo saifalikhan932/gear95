@@ -1,6 +1,8 @@
 import type * as MupdfType from 'mupdf';
 import type {
   DetectedCharBox,
+  DetectedParagraphLine,
+  DetectedTextSpan,
   EditorObject,
   EditorSnapshot,
   PdfFontWeight,
@@ -62,25 +64,37 @@ function isWinAnsiPrintable(text: string): boolean {
   return true;
 }
 
+function safeResolvePdfObj(
+  obj: MupdfType.PDFObject | null | undefined
+): MupdfType.PDFObject | null {
+  if (!obj || obj.isNull()) return null;
+  try {
+    const r = obj.resolve();
+    return r && !r.isNull() ? r : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeFontName(name: string): string {
-  return name.replace(/^[A-Z]{6}\+/, '').replace(/\s+/g, '').toLowerCase();
+  return name.replace(/^[A-Z]{6}\+/, '').replace(/[-_,\s]+/g, '').toLowerCase();
 }
 
 function isStandardBase14Name(name: string): boolean {
   const n = normalizeFontName(name);
   return (
     n === 'helvetica' ||
-    n === 'helvetica-bold' ||
-    n === 'helvetica-oblique' ||
-    n === 'helvetica-boldoblique' ||
-    n === 'times-roman' ||
-    n === 'times-bold' ||
-    n === 'times-italic' ||
-    n === 'times-bolditalic' ||
+    n === 'helveticabold' ||
+    n === 'helveticaoblique' ||
+    n === 'helveticaboldoblique' ||
+    n === 'timesroman' ||
+    n === 'timesbold' ||
+    n === 'timesitalic' ||
+    n === 'timesbolditalic' ||
     n === 'courier' ||
-    n === 'courier-bold' ||
-    n === 'courier-oblique' ||
-    n === 'courier-boldoblique' ||
+    n === 'courierbold' ||
+    n === 'courieroblique' ||
+    n === 'courierboldoblique' ||
     n === 'arial' ||
     n === 'arialmt'
   );
@@ -94,6 +108,7 @@ interface PageFontResourceEntry {
   subtype: string;
   encodingName: string;
   hasCustomDifferences: boolean;
+  isBoldDescriptor: boolean;
   toUnicodeReverse: Map<number, string>;
   cidWidths: Map<number, number>;
 }
@@ -239,32 +254,36 @@ function inspectPageFontsBeforeRedact(page: MupdfType.PDFPage): {
   }
 
   try {
-    const pDict = page.getObject().resolve();
-    const res = pDict.get('Resources').resolve();
-    const fonts = res.isDictionary() ? res.get('Font').resolve() : null;
+    const pDict = safeResolvePdfObj(page.getObject());
+    const res = pDict ? safeResolvePdfObj(pDict.get('Resources')) : null;
+    const fonts = res && res.isDictionary() ? safeResolvePdfObj(res.get('Font')) : null;
     if (fonts && fonts.isDictionary()) {
       fonts.forEach((val, key) => {
         const resKey = String(key);
-        const fObj = val.resolve();
-        if (!fObj.isDictionary()) return;
+        const fObj = safeResolvePdfObj(val);
+        if (!fObj || !fObj.isDictionary()) return;
         const baseFont = fObj.get('BaseFont').isName() ? fObj.get('BaseFont').asName() : '';
         const subtype = fObj.get('Subtype').isName() ? fObj.get('Subtype').asName() : '';
         const encObj = fObj.get('Encoding');
         let encodingName = '';
         let hasCustomDifferences = false;
-        if (encObj.isName()) {
-          encodingName = encObj.asName();
-        } else if (encObj.resolve().isDictionary()) {
-          const encDict = encObj.resolve();
-          if (encDict.get('BaseEncoding').isName()) {
-            encodingName = encDict.get('BaseEncoding').asName();
+        if (encObj && !encObj.isNull()) {
+          if (encObj.isName()) {
+            encodingName = encObj.asName();
+          } else {
+            const encDict = safeResolvePdfObj(encObj);
+            if (encDict && encDict.isDictionary()) {
+              if (encDict.get('BaseEncoding').isName()) {
+                encodingName = encDict.get('BaseEncoding').asName();
+              }
+              hasCustomDifferences = !encDict.get('Differences').isNull();
+            }
           }
-          hasCustomDifferences = !encDict.get('Differences').isNull();
         }
 
         let toUnicodeReverse = new Map<number, string>();
-        const tuRef = fObj.get('ToUnicode');
-        if (!tuRef.isNull() && tuRef.isStream()) {
+        const tuRef = safeResolvePdfObj(fObj.get('ToUnicode'));
+        if (tuRef && tuRef.isStream()) {
           try {
             const cmapBuf = tuRef.readStream();
             try {
@@ -278,15 +297,37 @@ function inspectPageFontsBeforeRedact(page: MupdfType.PDFPage): {
         }
 
         let cidWidths = new Map<number, number>();
+        let fd = safeResolvePdfObj(fObj.get('FontDescriptor'));
         if (subtype === 'Type0') {
-          const desc = fObj.get('DescendantFonts').resolve();
-          if (desc.isArray() && desc.length > 0) {
-            const cidFont = desc.get(0).resolve();
-            const wObj = cidFont.get('W');
-            if (!wObj.isNull()) {
-              cidWidths = parseCidWidthsArray(wObj);
+          const desc = safeResolvePdfObj(fObj.get('DescendantFonts'));
+          if (desc && desc.isArray() && desc.length > 0) {
+            const cidFont = safeResolvePdfObj(desc.get(0));
+            if (cidFont && cidFont.isDictionary()) {
+              const wObj = cidFont.get('W');
+              if (wObj && !wObj.isNull()) {
+                cidWidths = parseCidWidthsArray(wObj);
+              }
+              if (!fd) {
+                fd = safeResolvePdfObj(cidFont.get('FontDescriptor'));
+              }
             }
           }
+        }
+
+        let isBoldDescriptor = /semibold|demibold|demi|bold|heavy|black|extrab|ultrab|strong|blk|-bd\b/i.test(baseFont);
+        if (!isBoldDescriptor && fd && fd.isDictionary()) {
+          const fdName = fd.get('FontName').isName() ? fd.get('FontName').asName() : '';
+          const weightObj = fd.get('FontWeight');
+          const stemVObj = fd.get('StemV');
+          const flagsObj = fd.get('Flags');
+          const fw = weightObj.isNumber() ? weightObj.asNumber() : 0;
+          const sv = stemVObj.isNumber() ? stemVObj.asNumber() : 0;
+          const fl = flagsObj.isNumber() ? flagsObj.asNumber() : 0;
+          isBoldDescriptor =
+            (fl & (1 << 18)) !== 0 ||
+            fw >= 600 ||
+            sv >= 104 ||
+            /semibold|demibold|demi|bold|heavy|black|extrab|ultrab|-bd\b/i.test(fdName);
         }
 
         entries.set(resKey, {
@@ -297,6 +338,7 @@ function inspectPageFontsBeforeRedact(page: MupdfType.PDFPage): {
           subtype,
           encodingName,
           hasCustomDifferences,
+          isBoldDescriptor,
           toUnicodeReverse,
           cidWidths,
         });
@@ -312,6 +354,7 @@ function inspectPageFontsBeforeRedact(page: MupdfType.PDFPage): {
 function tryBuildOriginalFontOp(
   text: string,
   mupdfFontName: string | undefined,
+  isBoldWanted: boolean,
   fontSnapshot: ReturnType<typeof inspectPageFontsBeforeRedact>
 ): { resKey: string; fontRef: MupdfType.PDFObject; tjOperand: string } | null {
   if (!mupdfFontName || containsDevanagari(text)) return null;
@@ -321,14 +364,37 @@ function tryBuildOriginalFontOp(
   let matched: PageFontResourceEntry | undefined;
   for (const entry of fontSnapshot.entries.values()) {
     if (entry.normName === targetNorm) {
-      matched = entry;
-      break;
+      if (!matched || entry.isBoldDescriptor === isBoldWanted) {
+        matched = entry;
+        if (entry.isBoldDescriptor === isBoldWanted) break;
+      }
     }
   }
   if (!matched) return null;
 
-  const observed = fontSnapshot.observedByFont.get(targetNorm);
-  const stextFont = fontSnapshot.stextFontByName.get(targetNorm);
+  // Never reuse a faux-bold/regular PDF resource without stroke when the source run is genuinely Bold
+  if (isBoldWanted && !matched.isBoldDescriptor) {
+    return null;
+  }
+
+  let observed = fontSnapshot.observedByFont.get(targetNorm);
+  if (!observed) {
+    for (const [k, v] of fontSnapshot.observedByFont.entries()) {
+      if (k.replace(/[-_,\s]+/g, '') === targetNorm) {
+        observed = v;
+        break;
+      }
+    }
+  }
+  let stextFont = fontSnapshot.stextFontByName.get(targetNorm);
+  if (!stextFont) {
+    for (const [k, v] of fontSnapshot.stextFontByName.entries()) {
+      if (k.replace(/[-_,\s]+/g, '') === targetNorm) {
+        stextFont = v;
+        break;
+      }
+    }
+  }
   const cps = Array.from(text);
 
   // Simple WinAnsi / Base14 PDF font reuse
@@ -417,17 +483,17 @@ function getPageDictResourceSubdict(
   subKey: 'Font' | 'XObject' | 'ExtGState'
 ): MupdfType.PDFObject {
   let res = pageDict.get('Resources');
-  if (res.isNull()) {
+  if (!res || res.isNull()) {
     res = doc.newDictionary();
     pageDict.put('Resources', res);
   }
-  const resolvedRes = res.resolve();
+  const resolvedRes = safeResolvePdfObj(res) || doc.newDictionary();
   let sub = resolvedRes.get(subKey);
-  if (sub.isNull()) {
+  if (!sub || sub.isNull()) {
     sub = doc.newDictionary();
     resolvedRes.put(subKey, sub);
   }
-  return sub.resolve();
+  return safeResolvePdfObj(sub) || sub;
 }
 
 function appendStreamToPageContents(
@@ -439,10 +505,11 @@ function appendStreamToPageContents(
   if (!streamStr.trim()) return;
   const newStream = doc.addStream(streamStr, {});
   const contents = pageDict.get('Contents');
-  if (contents.isNull()) {
+  const resolvedContents = safeResolvePdfObj(contents);
+  if (!contents || contents.isNull() || !resolvedContents) {
     pageDict.put('Contents', newStream);
-  } else if (contents.isArray() || contents.resolve().isArray()) {
-    const arr = contents.resolve();
+  } else if (contents.isArray() || resolvedContents.isArray()) {
+    const arr = resolvedContents;
     if (prepend) {
       const rebuilt = doc.newArray();
       rebuilt.push(newStream);
@@ -657,7 +724,7 @@ async function emitVectorTextLineOps(opts: {
 
   // 1. Try reusing the original PDF font descriptor & resource cleanly
   if (pageFontsBeforeRedact && !styleChanged && !opts.centerAtOrigin) {
-    const reused = tryBuildOriginalFontOp(cleanText, mupdfFontName, pageFontsBeforeRedact);
+    const reused = tryBuildOriginalFontOp(cleanText, mupdfFontName, isBold, pageFontsBeforeRedact);
     if (reused) {
       pageFontDict.put(reused.resKey, reused.fontRef);
       const [tmA, tmB, tmC, tmD, pdfX, pdfY] = buildDisplayToPdfMatrix(
@@ -688,6 +755,11 @@ async function emitVectorTextLineOps(opts: {
   const devaFont = await ensureFallbackMupdfFont(mupdf, doc, devKey, fontCache);
 
   if (!primaryLatin) return { ops: '', usedFallbackFont: false };
+  const extraHeavyStroke =
+    !styleChanged &&
+    Boolean(isBold && mupdfFontName && /black|heavy|extrab|ultrab|900|800/i.test(mupdfFontName));
+  const needBoldStroke =
+    (isBold && primaryLatin.resKey === 'G95_mono_regular') || extraHeavyStroke;
 
   // Segment text by script (Devanagari vs Latin/Symbols) so OpenType shaping + glyph fallback stays exact
   interface PreparedSegment {
@@ -834,7 +906,10 @@ async function emitVectorTextLineOps(opts: {
 
   let curDispX = startDispX;
   let curDispY = startDispY;
-  let ops = `q\n${gsPrefix}${r} ${g} ${b} rg\n`;
+  const strokeOp = needBoldStroke
+    ? `${(fontSizePts * (extraHeavyStroke ? 0.022 : 0.03)).toFixed(3)} w ${r} ${g} ${b} RG 2 Tr `
+    : '';
+  let ops = `q\n${gsPrefix}${r} ${g} ${b} rg\n${strokeOp ? strokeOp + '\n' : ''}`;
 
   for (const seg of segments) {
     if (seg.isDeva && seg.shapedGlyphs) {
@@ -899,6 +974,256 @@ function decodeDataUrlBytes(dataUrl: string): Uint8Array {
 }
 
 /**
+ * Measures exact visual width in PDF points using HarfBuzz for Devanagari and
+ * page/Noto glyph advances for Latin scripts so word-wrapping matches final vector output.
+ */
+async function measureMuPdfLineWidthPts(opts: {
+  mupdf: MupdfModule;
+  doc: MupdfType.PDFDocument;
+  fontCache: Map<UnicodeFontKey, DocFontCacheItem>;
+  pageFontsBeforeRedact?: ReturnType<typeof inspectPageFontsBeforeRedact>;
+  text: string;
+  mupdfFontName?: string;
+  fontSizePts: number;
+  family: PdfStandardFont;
+  isBold: boolean;
+  fontWeight?: PdfFontWeight;
+  letterSpacingEm?: number;
+}): Promise<number> {
+  const { text, fontSizePts, family, isBold, fontWeight, mupdfFontName, letterSpacingEm = 0 } = opts;
+  if (!text) return 0;
+
+  const resolvedW = resolveFontWeight(isBold, fontWeight);
+  const latinKey = resolveLatinUnicodeFontKey(family, isBold, resolvedW);
+  const devKey = resolveDevanagariFontKey(isBold, resolvedW);
+  const latinFont =
+    (await ensureFallbackMupdfFont(opts.mupdf, opts.doc, latinKey, opts.fontCache)) ||
+    (await ensureFallbackMupdfFont(opts.mupdf, opts.doc, 'sans-regular', opts.fontCache));
+  const devaFont = await ensureFallbackMupdfFont(opts.mupdf, opts.doc, devKey, opts.fontCache);
+
+  // Check if page stext font applies directly cleanly
+  let stextFont: MupdfType.Font | undefined;
+  if (mupdfFontName && opts.pageFontsBeforeRedact) {
+    const targetNorm = normalizeFontName(mupdfFontName);
+    for (const [k, v] of opts.pageFontsBeforeRedact.stextFontByName.entries()) {
+      if (k.replace(/[-_,\s]+/g, '') === targetNorm) {
+        stextFont = v;
+        break;
+      }
+    }
+  }
+
+  let totalW = 0;
+  const chars = Array.from(text);
+  let i = 0;
+  while (i < chars.length) {
+    const cp0 = chars[i].codePointAt(0) ?? 32;
+    const isDev = isDevanagariCodePoint(cp0);
+    let run = chars[i];
+    i++;
+    while (i < chars.length) {
+      const cp = chars[i].codePointAt(0) ?? 32;
+      const d = isDevanagariCodePoint(cp);
+      if (isDev && (d || cp === 0x20 || cp === 0xa0)) {
+        const nextCp = i + 1 < chars.length ? chars[i + 1].codePointAt(0) ?? 32 : 0;
+        if (cp === 0x20 && !isDevanagariCodePoint(nextCp)) break;
+        run += chars[i];
+        i++;
+      } else if (!isDev && !d) {
+        run += chars[i];
+        i++;
+      } else {
+        break;
+      }
+    }
+
+    if (isDev && devaFont) {
+      const shaped = await shapeTextWithHarfBuzz(run, devaFont.ttfBytes, devaFont.resKey, fontSizePts);
+      totalW += shaped.totalAdvancePts;
+    } else {
+      const spacingExtra = letterSpacingEm >= 0.025 ? letterSpacingEm * fontSizePts : 0;
+      for (const ch of Array.from(run)) {
+        const cp = ch.codePointAt(0) ?? 32;
+        if (stextFont && (!isBold || latinFont?.resKey.includes('bold'))) {
+          const gid = stextFont.encodeCharacter(cp);
+          if (gid > 0) {
+            totalW += Math.max(0, stextFont.advanceGlyph(gid) * fontSizePts) + spacingExtra;
+            continue;
+          }
+        }
+        if (latinFont) {
+          const gid = latinFont.mupdfFont.encodeCharacter(cp);
+          if (gid > 0) {
+            totalW += Math.max(0, latinFont.mupdfFont.advanceGlyph(gid) * fontSizePts) + spacingExtra;
+            continue;
+          }
+        }
+        totalW += fontSizePts * 0.52;
+      }
+    }
+  }
+  return totalW;
+}
+
+/**
+ * Word-wraps multi-line address/paragraph text strictly within maxWidthPts (preventing overflow into QR codes
+ * or word truncation), breaking long unbroken tokens cleanly only at character boundaries.
+ */
+async function wrapParagraphLinesForPdf(opts: {
+  mupdf: MupdfModule;
+  doc: MupdfType.PDFDocument;
+  fontCache: Map<UnicodeFontKey, DocFontCacheItem>;
+  pageFontsBeforeRedact?: ReturnType<typeof inspectPageFontsBeforeRedact>;
+  text: string;
+  firstLineMaxWidthPts: number;
+  maxWidthPts: number;
+  mupdfFontName?: string;
+  fontSizePts: number;
+  family: PdfStandardFont;
+  isBold: boolean;
+  fontWeight?: PdfFontWeight;
+  letterSpacingEm?: number;
+}): Promise<string[]> {
+  const { text, firstLineMaxWidthPts, maxWidthPts } = opts;
+  const rawParagraphs = text.replace(/\r\n/g, '\n').split('\n');
+  const wrapped: string[] = [];
+
+  const measure = (s: string) =>
+    measureMuPdfLineWidthPts({
+      mupdf: opts.mupdf,
+      doc: opts.doc,
+      fontCache: opts.fontCache,
+      pageFontsBeforeRedact: opts.pageFontsBeforeRedact,
+      text: s,
+      mupdfFontName: opts.mupdfFontName,
+      fontSizePts: opts.fontSizePts,
+      family: opts.family,
+      isBold: opts.isBold,
+      fontWeight: opts.fontWeight,
+      letterSpacingEm: opts.letterSpacingEm,
+    });
+
+  for (const para of rawParagraphs) {
+    const clean = para.trimEnd();
+    if (!clean.trim()) {
+      wrapped.push('');
+      continue;
+    }
+
+    const words = clean.trimStart().split(/\s+/);
+    let currentLine = '';
+
+    for (const word of words) {
+      const limit = wrapped.length === 0 ? firstLineMaxWidthPts : maxWidthPts;
+      const candidate = currentLine ? `${currentLine} ${word}` : word;
+      if ((await measure(candidate)) <= limit + 0.6) {
+        currentLine = candidate;
+        continue;
+      }
+
+      if (currentLine) {
+        wrapped.push(currentLine);
+        currentLine = '';
+      }
+
+      const newLimit = wrapped.length === 0 ? firstLineMaxWidthPts : maxWidthPts;
+      if ((await measure(word)) <= newLimit + 0.6) {
+        currentLine = word;
+      } else {
+        // Split extra-long single token cleanly on codepoint boundaries
+        let chunk = '';
+        for (const ch of Array.from(word)) {
+          const testChunk = chunk + ch;
+          const lim = wrapped.length === 0 ? firstLineMaxWidthPts : maxWidthPts;
+          if (chunk && (await measure(testChunk)) > lim + 0.4) {
+            wrapped.push(chunk);
+            chunk = ch;
+          } else {
+            chunk = testChunk;
+          }
+        }
+        currentLine = chunk;
+      }
+    }
+
+    if (currentLine) {
+      wrapped.push(currentLine);
+    }
+  }
+
+  return wrapped;
+}
+
+function getLineRedactionRect(
+  line: { nx: number; ny: number; nw: number; nh: number; charBoxes?: DetectedCharBox[] },
+  bx0: number,
+  by0: number,
+  vw: number,
+  vh: number
+): [number, number, number, number] {
+  const boxes = line.charBoxes || [];
+  const nonSpace = boxes.filter((ch) => ch.c.trim().length > 0);
+  const src = nonSpace.length > 0 ? nonSpace : boxes;
+  let rx0: number;
+  let ry0: number;
+  let rx1: number;
+  let ry1: number;
+  if (src.length > 0) {
+    rx0 = Math.min(...src.map((ch) => ch.x0)) + bx0 + 0.15;
+    ry0 = Math.min(...src.map((ch) => ch.y0)) + by0 + 0.4;
+    rx1 = Math.max(...src.map((ch) => ch.x1)) + bx0 + 0.3;
+    ry1 = Math.max(...src.map((ch) => ch.y1)) + by0 - 0.4;
+  } else {
+    rx0 = line.nx * vw + bx0 + 0.15;
+    ry0 = line.ny * vh + by0 + 0.4;
+    rx1 = (line.nx + line.nw) * vw + bx0 + 0.3;
+    ry1 = (line.ny + line.nh) * vh + by0 - 0.4;
+  }
+  if (ry1 <= ry0) {
+    const midY = (ry0 + ry1) * 0.5;
+    ry0 = midY - 0.5;
+    ry1 = midY + 0.5;
+  }
+  return [rx0, ry0, Math.max(rx0 + 0.5, rx1), ry1];
+}
+
+function synthesizePatchFromSpan(span: DetectedTextSpan): TextEditPatch {
+  return {
+    id: span.id,
+    spanId: span.id,
+    pageIndex: span.pageIndex,
+    nx: span.nx,
+    ny: span.ny,
+    nw: span.nw,
+    nh: span.nh,
+    originalText: span.str,
+    newText: span.str,
+    fontSizePts: span.fontSizePts,
+    fontFamily: span.fontFamily,
+    fontWeight: span.fontWeight,
+    isBold: span.isBold,
+    isItalic: span.isItalic,
+    textColor: span.textColor,
+    bgColor: span.bgColor,
+    baselineOffsetRatio: span.baselineOffsetRatio,
+    letterSpacingEm: span.letterSpacingEm,
+    lineHeightRatio: span.lineHeightRatio,
+    deleted: false,
+    isOcrSpan: span.isOcrSpan,
+    mupdfFontName: span.mupdfFontName,
+    dirX: span.dirX,
+    dirY: span.dirY,
+    baselineOriginX: span.baselineOriginX,
+    baselineOriginY: span.baselineOriginY,
+    charBoxes: span.charBoxes,
+    isParagraph: span.isParagraph,
+    maxWidthPts: span.maxWidthPts,
+    lineHeightPts: span.lineHeightPts,
+    paragraphLines: span.paragraphLines,
+  };
+}
+
+/**
  * Rewrites text runs, placed objects, backgrounds, and redactions directly onto one MuPDF PDFPage.
  */
 async function rewritePageInMuPdf(opts: {
@@ -907,11 +1232,12 @@ async function rewritePageInMuPdf(opts: {
   page: MupdfType.PDFPage;
   patches: TextEditPatch[];
   activeHideSpanId?: string | null;
+  activeHideSpan?: DetectedTextSpan | null;
   pageObjects: EditorObject[];
   fontCache: Map<UnicodeFontKey, DocFontCacheItem>;
   skipRedactionsOnPreview?: boolean;
 }): Promise<{ usedFallbackFont: boolean }> {
-  const { mupdf, doc, page, patches, activeHideSpanId, pageObjects, fontCache } = opts;
+  const { mupdf, doc, page, patches, activeHideSpanId, activeHideSpan, pageObjects, fontCache } = opts;
   const pageDict = page.getObject().resolve();
   const bounds = page.getBounds();
   const bx0 = bounds[0];
@@ -963,33 +1289,191 @@ async function rewritePageInMuPdf(opts: {
   const textDraws: PreparedTextDraw[] = [];
   let hasAnyRedaction = false;
 
-  for (const patch of patches) {
-    const isActivelyEditing = activeHideSpanId && patch.spanId === activeHideSpanId;
+  const effectivePatches: TextEditPatch[] = [...patches];
+  if (
+    activeHideSpanId &&
+    activeHideSpan &&
+    !effectivePatches.some((p) => p.spanId === activeHideSpanId)
+  ) {
+    effectivePatches.push(synthesizePatchFromSpan(activeHideSpan));
+  }
+
+  for (const patch of effectivePatches) {
+    const isActivelyEditing = Boolean(activeHideSpanId && patch.spanId === activeHideSpanId);
     const isChanged =
       patch.deleted || patch.newText !== patch.originalText || Boolean(patch.styleChanged);
     if (!isChanged && !isActivelyEditing) continue;
 
     if (patch.isOcrSpan) {
-      // Flattened scanned image-only OCR spans have zero vector text operators to redact
-      const rX0 = patch.nx * vw + bx0;
-      const rY0 = patch.ny * vh + by0;
-      const rX1 = (patch.nx + patch.nw) * vw + bx0;
-      const rY1 = (patch.ny + patch.nh) * vh + by0;
       if (!isActivelyEditing) {
         const baselineRatio = patch.baselineOffsetRatio ?? 0.82;
-        textDraws.push({
-          patch,
-          textToRender: patch.deleted ? '' : patch.newText,
-          originX: patch.baselineOriginX ?? patch.nx * vw,
-          originY: patch.baselineOriginY ?? (patch.ny + patch.nh * baselineRatio) * vh,
-          rectDisplay: [rX0, rY0, rX1, rY1],
-        });
+        if (patch.isParagraph && patch.paragraphLines && patch.paragraphLines.length > 0) {
+          const origLines = patch.paragraphLines;
+          const lineStepPts = patch.lineHeightPts || patch.fontSizePts * 1.24;
+          const colMaxW = patch.maxWidthPts || patch.nw * vw;
+          const wrapped = patch.deleted
+            ? []
+            : await wrapParagraphLinesForPdf({
+                mupdf,
+                doc,
+                fontCache,
+                text: patch.newText,
+                firstLineMaxWidthPts: colMaxW,
+                maxWidthPts: colMaxW,
+                mupdfFontName: patch.mupdfFontName,
+                fontSizePts: Math.max(4.5, patch.fontSizePts),
+                family: patch.fontFamily,
+                isBold: patch.isBold,
+                fontWeight: patch.fontWeight,
+                letterSpacingEm: patch.letterSpacingEm,
+              });
+          const anchor0 = origLines[0];
+          const baseOx = anchor0.baselineOriginX ?? anchor0.nx * vw;
+          const baseOy =
+            anchor0.baselineOriginY ?? (anchor0.ny + anchor0.nh * (anchor0.baselineOffsetRatio ?? 0.82)) * vh;
+          const rX0 = patch.nx * vw + bx0;
+          const rY0 = patch.ny * vh + by0;
+          const rX1 = (patch.nx + patch.nw) * vw + bx0;
+          const rY1 = Math.max(
+            (patch.ny + patch.nh) * vh + by0,
+            baseOy + by0 + Math.max(1, wrapped.length) * lineStepPts
+          );
+          if (wrapped.length === 0) {
+            textDraws.push({
+              patch,
+              textToRender: '',
+              originX: baseOx + bx0,
+              originY: baseOy + by0,
+              rectDisplay: [rX0, rY0, rX1, rY1],
+            });
+          } else {
+            for (let li = 0; li < wrapped.length; li++) {
+              textDraws.push({
+                patch,
+                textToRender: wrapped[li],
+                originX: baseOx + bx0,
+                originY: baseOy + li * lineStepPts + by0,
+                rectDisplay: li === 0 ? [rX0, rY0, rX1, rY1] : [0, 0, 0, 0],
+              });
+            }
+          }
+        } else {
+          const rX0 = patch.nx * vw + bx0;
+          const rY0 = patch.ny * vh + by0;
+          const rX1 = (patch.nx + patch.nw) * vw + bx0;
+          const rY1 = (patch.ny + patch.nh) * vh + by0;
+          textDraws.push({
+            patch,
+            textToRender: patch.deleted ? '' : patch.newText,
+            originX: (patch.baselineOriginX ?? patch.nx * vw) + bx0,
+            originY: (patch.baselineOriginY ?? (patch.ny + patch.nh * baselineRatio) * vh) + by0,
+            rectDisplay: [rX0, rY0, rX1, rY1],
+          });
+        }
       }
       continue;
     }
 
+    // Native vector PDF paragraph block: group-aware redaction & wrapped reflow inside column width
+    if (patch.isParagraph && patch.paragraphLines && patch.paragraphLines.length > 0) {
+      const origLines: DetectedParagraphLine[] = patch.paragraphLines;
+      const rawNewLines = patch.deleted ? [] : patch.newText.replace(/\r\n/g, '\n').split('\n');
+      let firstDiffLine = 0;
+
+      if (!isActivelyEditing && !patch.deleted && !patch.styleChanged) {
+        while (
+          firstDiffLine < origLines.length &&
+          firstDiffLine < rawNewLines.length &&
+          rawNewLines[firstDiffLine] === origLines[firstDiffLine].str
+        ) {
+          firstDiffLine++;
+        }
+        // Only leave all lines intact if literally identical (should already be caught above)
+        if (firstDiffLine >= origLines.length && rawNewLines.length === origLines.length) {
+          continue;
+        }
+      }
+
+      const startRedactIdx = isActivelyEditing ? 0 : Math.min(firstDiffLine, origLines.length - 1);
+      for (let li = startRedactIdx; li < origLines.length; li++) {
+        const rect = getLineRedactionRect(origLines[li], bx0, by0, vw, vh);
+        const annot = page.createAnnotation('Redact');
+        annot.setRect(rect);
+        annot.update();
+        hasAnyRedaction = true;
+      }
+
+      if (!isActivelyEditing && !patch.deleted) {
+        const tailParagraphText = rawNewLines.slice(firstDiffLine).join('\n');
+        if (tailParagraphText.trim().length > 0) {
+          const anchorIdx = Math.min(firstDiffLine, origLines.length - 1);
+          const anchorLine = origLines[anchorIdx];
+          const baselineRatio = anchorLine.baselineOffsetRatio ?? patch.baselineOffsetRatio ?? 0.82;
+          const anchorOx = anchorLine.baselineOriginX ?? anchorLine.nx * vw;
+          const anchorOy =
+            anchorLine.baselineOriginY ?? (anchorLine.ny + anchorLine.nh * baselineRatio) * vh;
+
+          const dirX = patch.dirX ?? anchorLine.dirX ?? 1;
+          const dirY = patch.dirY ?? anchorLine.dirY ?? 0;
+          const dLen = Math.hypot(dirX, dirY) || 1;
+          const ux = dirX / dLen;
+          const uy = dirY / dLen;
+          // Perpendicular downward line-step vector in display coords (for horizontal (1,0) -> (0,+1))
+          const perpX = -uy;
+          const perpY = ux;
+          const lineStepPts = patch.lineHeightPts || patch.fontSizePts * 1.24;
+
+          const startLineX =
+            firstDiffLine > origLines.length - 1 && origLines.length > 0
+              ? (origLines[origLines.length - 1].baselineOriginX ?? origLines[origLines.length - 1].nx * vw) +
+                perpX * lineStepPts * (firstDiffLine - (origLines.length - 1))
+              : anchorOx;
+          const startLineY =
+            firstDiffLine > origLines.length - 1 && origLines.length > 0
+              ? (origLines[origLines.length - 1].baselineOriginY ??
+                  (origLines[origLines.length - 1].ny +
+                    origLines[origLines.length - 1].nh *
+                      (origLines[origLines.length - 1].baselineOffsetRatio ?? 0.82)) *
+                    vh) +
+                perpY * lineStepPts * (firstDiffLine - (origLines.length - 1))
+              : anchorOy;
+
+          const colMaxW = patch.maxWidthPts || Math.max(40, patch.nw * vw);
+          const wrappedLines = await wrapParagraphLinesForPdf({
+            mupdf,
+            doc,
+            fontCache,
+            pageFontsBeforeRedact,
+            text: tailParagraphText,
+            firstLineMaxWidthPts: colMaxW,
+            maxWidthPts: colMaxW,
+            mupdfFontName: patch.mupdfFontName,
+            fontSizePts: Math.max(4.5, patch.fontSizePts),
+            family: patch.fontFamily,
+            isBold: patch.isBold,
+            fontWeight: patch.fontWeight,
+            letterSpacingEm: patch.letterSpacingEm,
+          });
+
+          for (let wi = 0; wi < wrappedLines.length; wi++) {
+            const wText = wrappedLines[wi];
+            if (!wText.trim()) continue;
+            textDraws.push({
+              patch,
+              textToRender: wText,
+              originX: startLineX + perpX * wi * lineStepPts + bx0,
+              originY: startLineY + perpY * wi * lineStepPts + by0,
+              rectDisplay: [0, 0, 0, 0],
+            });
+          }
+        }
+      }
+      continue;
+    }
+
+    // Standard single-line vector PDF span (redacts full charBoxes while actively typing!)
     const diff =
-      patch.deleted || patch.styleChanged
+      isActivelyEditing || patch.deleted || patch.styleChanged
         ? {
             prefixLen: 0,
             newTailText: patch.deleted ? '' : patch.newText,
@@ -1034,13 +1518,55 @@ async function rewritePageInMuPdf(opts: {
       const ox = diff.originChar?.ox ?? patch.baselineOriginX ?? patch.nx * vw;
       const oy =
         diff.originChar?.oy ?? patch.baselineOriginY ?? (patch.ny + patch.nh * baselineRatio) * vh;
-      textDraws.push({
-        patch,
-        textToRender: diff.newTailText,
-        originX: ox,
-        originY: oy,
-        rectDisplay: [rx0, ry0, rx1, ry1],
-      });
+
+      if (patch.maxWidthPts && patch.maxWidthPts > 20) {
+        const lineStartX = patch.baselineOriginX ?? patch.nx * vw;
+        const prefixAdv = Math.max(0, ox - lineStartX);
+        const firstLim = Math.max(24, patch.maxWidthPts - prefixAdv);
+        const wrapped = await wrapParagraphLinesForPdf({
+          mupdf,
+          doc,
+          fontCache,
+          pageFontsBeforeRedact,
+          text: diff.newTailText,
+          firstLineMaxWidthPts: firstLim,
+          maxWidthPts: patch.maxWidthPts,
+          mupdfFontName: patch.mupdfFontName,
+          fontSizePts: Math.max(4.5, patch.fontSizePts),
+          family: patch.fontFamily,
+          isBold: patch.isBold,
+          fontWeight: patch.fontWeight,
+          letterSpacingEm: patch.letterSpacingEm,
+        });
+        const dirX = patch.dirX ?? 1;
+        const dirY = patch.dirY ?? 0;
+        const dLen = Math.hypot(dirX, dirY) || 1;
+        const perpX = -(dirY / dLen);
+        const perpY = dirX / dLen;
+        const lineStepPts = patch.lineHeightPts || patch.fontSizePts * 1.24;
+
+        for (let wi = 0; wi < wrapped.length; wi++) {
+          const wText = wrapped[wi];
+          if (!wText.trim()) continue;
+          const xDisp = wi === 0 ? ox : lineStartX + perpX * wi * lineStepPts;
+          const yDisp = oy + perpY * wi * lineStepPts;
+          textDraws.push({
+            patch,
+            textToRender: wText,
+            originX: xDisp + bx0,
+            originY: yDisp + by0,
+            rectDisplay: [rx0, ry0, rx1, ry1],
+          });
+        }
+      } else {
+        textDraws.push({
+          patch,
+          textToRender: diff.newTailText,
+          originX: ox + bx0,
+          originY: oy + by0,
+          rectDisplay: [rx0, ry0, rx1, ry1],
+        });
+      }
     }
   }
 
@@ -1092,7 +1618,7 @@ async function rewritePageInMuPdf(opts: {
   let combinedTextOps = '';
   for (const item of textDraws) {
     const { patch, textToRender, originX, originY, rectDisplay } = item;
-    if (patch.isOcrSpan) {
+    if (patch.isOcrSpan && rectDisplay[2] > rectDisplay[0]) {
       const [br, bg, bb] = hexToRgbTuple(patch.bgColor || '#ffffff');
       const box = mapDisplayRectToPdfBox(
         invTransform,
@@ -1118,7 +1644,7 @@ async function rewritePageInMuPdf(opts: {
       family: patch.fontFamily,
       isBold: patch.isBold,
       fontWeight: patch.fontWeight,
-      colorHex: patch.textColor || '#111827',
+      colorHex: patch.textColor || '#000000',
       invTransform,
       originDisplayX: originX,
       originDisplayY: originY,
@@ -1300,6 +1826,7 @@ export async function renderEditedMupdfPageForPreview(opts: {
   rotationDelta: number;
   patches: TextEditPatch[];
   activeHideSpanId?: string | null;
+  activeHideSpan?: DetectedTextSpan | null;
   canvas: HTMLCanvasElement;
   scale?: number;
   renderDpr?: number;
@@ -1327,6 +1854,7 @@ export async function renderEditedMupdfPageForPreview(opts: {
                 page,
                 patches: opts.patches,
                 activeHideSpanId: opts.activeHideSpanId,
+                activeHideSpan: opts.activeHideSpan,
                 pageObjects: [],
                 fontCache,
               });

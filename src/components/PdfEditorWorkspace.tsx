@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bold,
@@ -165,6 +165,110 @@ function measureInlineTextWidthPx(
   } finally {
     c.width = 0;
     c.height = 0;
+  }
+}
+
+/**
+ * Synchronously masks the original text glyphs of the clicked span/paragraph on the live canvas
+ * using immediate above/below column background interpolation so zero double-text overlap flashes
+ * during the ~100ms C++ MuPDF background excision pass.
+ */
+function maskSpanRegionOnCanvas(
+  canvas: HTMLCanvasElement,
+  span: DetectedTextSpan,
+  pageCssW: number,
+  pageCssH: number
+) {
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx || canvas.width < 16 || canvas.height < 16) return;
+  const dprX = canvas.width / Math.max(1, pageCssW);
+  const dprY = canvas.height / Math.max(1, pageCssH);
+
+  const rects =
+    span.isParagraph && span.paragraphLines && span.paragraphLines.length > 0
+      ? span.paragraphLines.map((l) => ({ nx: l.nx, ny: l.ny, nw: l.nw, nh: l.nh }))
+      : [{ nx: span.nx, ny: span.ny, nw: span.nw, nh: span.nh }];
+
+  for (const r of rects) {
+    const padX = Math.max(1, Math.round(1.5 * dprX));
+    const padY = Math.max(1, Math.round(1.5 * dprY));
+    const bx = Math.max(0, Math.floor(r.nx * pageCssW * dprX) - padX);
+    const by = Math.max(0, Math.floor(r.ny * pageCssH * dprY) - padY);
+    const bw = Math.min(canvas.width - bx, Math.ceil(r.nw * pageCssW * dprX) + padX * 2);
+    const bh = Math.min(canvas.height - by, Math.ceil(r.nh * pageCssH * dprY) + padY * 2);
+    if (bw < 2 || bh < 2) continue;
+
+    const halo = Math.max(3, Math.round(3 * dprY));
+    const band = Math.max(4, Math.round(6 * dprY));
+    const syTop = Math.max(0, by - halo - band);
+    const syBot = Math.min(canvas.height, by + bh + halo + band);
+    const sh = syBot - syTop;
+    if (sh <= bh) continue;
+
+    try {
+      const img = ctx.getImageData(bx, syTop, bw, sh);
+      const data = img.data;
+      const topEndRow = by - syTop - halo;
+      const botStartRow = by - syTop + bh + halo;
+
+      // Estimate median background brightness per region so adjacent dark ink never smudges in
+      let sumLum = 0;
+      let lumCount = 0;
+      for (let row = 0; row < sh; row++) {
+        if (row >= topEndRow && row < botStartRow) continue;
+        for (let col = 0; col < bw; col += Math.max(1, Math.floor(bw / 24))) {
+          const i = (row * bw + col) * 4;
+          sumLum += data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+          lumCount++;
+        }
+      }
+      const avgLum = lumCount > 0 ? sumLum / lumCount : 245;
+      const inkCutoff = Math.max(90, avgLum - 45);
+
+      const topSamples = new Array<[number, number, number]>(bw);
+      const botSamples = new Array<[number, number, number]>(bw);
+
+      for (let col = 0; col < bw; col++) {
+        const pickColBg = (rowStart: number, rowEnd: number): [number, number, number] | null => {
+          const cands: Array<[number, number, number, number]> = [];
+          for (let rIdx = rowStart; rIdx < rowEnd; rIdx++) {
+            if (rIdx < 0 || rIdx >= sh) continue;
+            const i = (rIdx * bw + col) * 4;
+            const lum = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+            if (lum >= inkCutoff) {
+              cands.push([data[i], data[i + 1], data[i + 2], lum]);
+            }
+          }
+          if (cands.length === 0) return null;
+          cands.sort((a, b) => a[3] - b[3]);
+          const m = cands[Math.floor(cands.length * 0.5)];
+          return [m[0], m[1], m[2]];
+        };
+        const t = pickColBg(0, Math.max(1, topEndRow));
+        const b = pickColBg(Math.min(sh - 1, botStartRow), sh);
+        topSamples[col] = t || b || [255, 255, 255];
+        botSamples[col] = b || t || [255, 255, 255];
+      }
+
+      const startPatchRow = Math.max(0, by - syTop);
+      const endPatchRow = Math.min(sh, by - syTop + bh);
+      const spanRows = Math.max(1, endPatchRow - startPatchRow);
+      for (let row = startPatchRow; row < endPatchRow; row++) {
+        const tRatio = (row - startPatchRow) / spanRows;
+        for (let col = 0; col < bw; col++) {
+          const topPx = topSamples[col];
+          const botPx = botSamples[col];
+          const idx = (row * bw + col) * 4;
+          data[idx] = Math.round(topPx[0] + (botPx[0] - topPx[0]) * tRatio);
+          data[idx + 1] = Math.round(topPx[1] + (botPx[1] - topPx[1]) * tRatio);
+          data[idx + 2] = Math.round(topPx[2] + (botPx[2] - topPx[2]) * tRatio);
+          data[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, bx, syTop);
+    } catch {
+      // ignore canvas security or out-of-bounds failures cleanly
+    }
   }
 }
 
@@ -443,9 +547,9 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
   onOcrPageInfoRef.current = onOcrPageInfo;
   const pageDimsRef = useRef<{ width: number; height: number }>({ width: 612, height: 792 });
   const lastRenderSigRef = useRef<string>('clean');
+  const canvasMaskedSyncRef = useRef<boolean>(false);
   const lastNativeCountRef = useRef<number>(-1);
   const [canvasRenderSeq, setCanvasRenderSeq] = useState(0);
-  const [readyHideSpanId, setReadyHideSpanId] = useState<string | null>(null);
   const [ocrScanning, setOcrScanning] = useState(false);
   const [pageSize, setPageSize] = useState({ width: 612, height: 792 });
   const [detectedSpans, setDetectedSpans] = useState<DetectedTextSpan[]>([]);
@@ -499,7 +603,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
         if (cancelled) return;
         pageDimsRef.current = { width: dims.width, height: dims.height };
         lastRenderSigRef.current = 'clean';
-        setReadyHideSpanId(null);
+        canvasMaskedSyncRef.current = false;
         setPageSize({ width: dims.width, height: dims.height });
         setCanvasRenderSeq((s) => s + 1);
 
@@ -508,7 +612,8 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           pageState.originalPageIndex,
           pageState.rotationDelta,
           canvasRef.current,
-          1
+          1,
+          mupdf
         );
         if (!cancelled) {
           lastNativeCountRef.current = spans.length;
@@ -553,6 +658,22 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     };
   }, [mupdf, mupdfDoc, pageState.originalPageIndex, pageState.rotationDelta, ocrLang, ocrScanningRef]);
 
+  // Immediately mask old glyph pixels on canvas the instant a text box enters edit mode (zero flash)
+  useLayoutEffect(() => {
+    if (canvasRenderSeq === 0 || !canvasRef.current || toolMode !== 'edit-text' || !activeSpanId) {
+      return;
+    }
+    const targetSpan = detectedSpans.find((s) => s.id === activeSpanId);
+    if (!targetSpan) return;
+    maskSpanRegionOnCanvas(
+      canvasRef.current,
+      targetSpan,
+      pageDimsRef.current.width,
+      pageDimsRef.current.height
+    );
+    canvasMaskedSyncRef.current = true;
+  }, [activeSpanId, toolMode, detectedSpans, canvasRenderSeq]);
+
   // Real-time C++ MuPDF content-stream preview rewriter: commits rewrites directly onto canvas & excises active edited run cleanly
   useEffect(() => {
     if (canvasRenderSeq === 0 || !canvasRef.current) return;
@@ -560,8 +681,11 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     const pagePatches = Object.values(snapshot.textPatches).filter(
       (p) => p.pageIndex === pageState.originalPageIndex
     );
-    const activeOnThisPage =
-      activeSpanId && detectedSpans.some((s) => s.id === activeSpanId) ? activeSpanId : null;
+    const activeSpanObj =
+      activeSpanId && toolMode === 'edit-text'
+        ? detectedSpans.find((s) => s.id === activeSpanId) || null
+        : null;
+    const activeOnThisPage = activeSpanObj ? activeSpanObj.id : null;
 
     const committedMods = pagePatches
       .filter(
@@ -592,7 +716,9 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             ]),
           });
 
-    if (nextSig === lastRenderSigRef.current) return;
+    if (nextSig === lastRenderSigRef.current && !(nextSig === 'clean' && canvasMaskedSyncRef.current)) {
+      return;
+    }
 
     let cancelled = false;
     (async () => {
@@ -613,7 +739,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           );
           if (!cancelled) {
             lastRenderSigRef.current = 'clean';
-            setReadyHideSpanId(null);
+            canvasMaskedSyncRef.current = false;
           }
           return;
         }
@@ -624,6 +750,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           rotationDelta: pageState.rotationDelta,
           patches: pagePatches,
           activeHideSpanId: activeOnThisPage,
+          activeHideSpan: activeSpanObj,
           canvas: canvasRef.current,
           scale: 1,
           renderDpr: previewDpr,
@@ -631,7 +758,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
         });
         if (!cancelled) {
           lastRenderSigRef.current = nextSig;
-          setReadyHideSpanId(activeOnThisPage);
+          canvasMaskedSyncRef.current = false;
         }
       } catch (err) {
         if (!cancelled) {
@@ -651,6 +778,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
     pageState.rotationDelta,
     snapshot.textPatches,
     activeSpanId,
+    toolMode,
     detectedSpans,
     canvasRenderSeq,
   ]);
@@ -1106,7 +1234,11 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
           const trueFontSizePx = Math.max(5, fontSizePx);
           const baselineRatio = patch?.baselineOffsetRatio ?? span.baselineOffsetRatio ?? 0.82;
           const spanHeightPx = Math.max(6, span.nh * pageSize.height);
-          const exactBaselineLocalPx = spanHeightPx * baselineRatio;
+          const line0HeightPx =
+            span.isParagraph && span.paragraphLines && span.paragraphLines.length > 0
+              ? Math.max(6, span.paragraphLines[0].nh * pageSize.height)
+              : spanHeightPx;
+          const exactBaselineLocalPx = line0HeightPx * baselineRatio;
           const cssBaselineOffsetPx = getCssTextBaselineFromTopPx(
             trueFontSizePx,
             cssFontFamily,
@@ -1126,9 +1258,22 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             isItalic,
             letterSpacingEm
           );
-          const inlineInputWidthPx = Math.ceil(
-            Math.max(originalWidthPx, measuredInlineTextPx + 6)
+          const maxColWidthPx =
+            span.maxWidthPts && span.maxWidthPts > 20
+              ? Math.ceil(Math.max(originalWidthPx, span.maxWidthPts))
+              : null;
+          const useWrappedParagraphBox = Boolean(
+            span.isParagraph || (maxColWidthPx !== null && measuredInlineTextPx > maxColWidthPx * 0.94)
           );
+          const lockedColWidthPx = maxColWidthPx ?? originalWidthPx;
+          const inlineInputWidthPx = useWrappedParagraphBox
+            ? lockedColWidthPx
+            : Math.ceil(Math.max(originalWidthPx, measuredInlineTextPx + 6));
+          const paraLineHeightRatio = patch?.lineHeightRatio ?? span.lineHeightRatio ?? 1.24;
+          const textareaTopOffsetPx = Number(
+            (textTopOffsetPx - (paraLineHeightRatio - 1) * trueFontSizePx * 0.5).toFixed(2)
+          );
+          const opaqueEditBg = patch?.bgColor || span.bgColor || '#ffffff';
 
           return (
             <div
@@ -1145,10 +1290,12 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 top: `${span.ny * 100}%`,
                 minWidth: `${originalWidthPx}px`,
                 width:
-                  isModified || isEditingThis
-                    ? `${Math.max(originalWidthPx, inlineInputWidthPx)}px`
-                    : `${originalWidthPx}px`,
-                maxWidth: 'none',
+                  useWrappedParagraphBox
+                    ? `${lockedColWidthPx}px`
+                    : isModified || isEditingThis
+                      ? `${Math.max(originalWidthPx, inlineInputWidthPx)}px`
+                      : `${originalWidthPx}px`,
+                maxWidth: useWrappedParagraphBox ? `${lockedColWidthPx}px` : 'none',
                 overflow: 'visible',
                 minHeight: `${spanHeightPx}px`,
                 fontSize: `${trueFontSizePx}px`,
@@ -1169,112 +1316,230 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
               }`}
             >
               {isEditingThis ? (
-                <div
-                  style={{
-                    top: `${textTopOffsetPx}px`,
-                    left: '0px',
-                    minWidth: `${originalWidthPx}px`,
-                    width: 'max-content',
-                    maxWidth: 'none',
-                    overflow: 'visible',
-                    fontSize: `${trueFontSizePx}px`,
-                    lineHeight: 1,
-                    height: `${trueFontSizePx}px`,
-                    padding: 0,
-                    margin: 0,
-                  }}
-                  className="relative z-10 grid w-max grid-cols-1 grid-rows-1 items-start bg-transparent"
-                >
-                  {/* Hidden auto-sizer guarantees zero clipping as user types without shifting alignment */}
-                  <span
-                    aria-hidden="true"
+                useWrappedParagraphBox ? (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
                     style={{
-                      fontFamily: cssFontFamily,
+                      top: `${textareaTopOffsetPx}px`,
+                      left: '0px',
+                      width: `${lockedColWidthPx}px`,
+                      maxWidth: `${lockedColWidthPx}px`,
+                      padding: 0,
+                      margin: 0,
+                    }}
+                    className="relative z-20"
+                  >
+                    <textarea
+                      autoFocus
+                      ref={(el) => {
+                        if (!el) return;
+                        el.style.height = 'auto';
+                        el.style.height = `${Math.max(spanHeightPx, el.scrollHeight)}px`;
+                      }}
+                      value={patch ? patch.newText : span.str}
+                      rows={Math.max(2, (patch ? patch.newText : span.str).split('\n').length)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape' || ((e.ctrlKey || e.metaKey) && e.key === 'Enter')) {
+                          e.preventDefault();
+                          onCommitSpan();
+                        }
+                      }}
+                      onInput={(e) => {
+                        const el = e.currentTarget;
+                        el.style.height = 'auto';
+                        el.style.height = `${Math.max(spanHeightPx, el.scrollHeight)}px`;
+                      }}
+                      onChange={(e) => {
+                        const base: TextEditPatch = patch ?? {
+                          id: span.id,
+                          spanId: span.id,
+                          pageIndex: span.pageIndex,
+                          nx: span.nx,
+                          ny: span.ny,
+                          nw: span.nw,
+                          nh: span.nh,
+                          originalText: span.str,
+                          newText: span.str,
+                          fontSizePts: span.fontSizePts,
+                          fontFamily: span.fontFamily,
+                          fontWeight: spanWeight,
+                          isBold: span.isBold,
+                          isItalic: span.isItalic,
+                          textColor: span.textColor,
+                          bgColor: span.bgColor,
+                          baselineOffsetRatio: span.baselineOffsetRatio,
+                          letterSpacingEm: span.letterSpacingEm,
+                          lineHeightRatio: span.lineHeightRatio,
+                          deleted: false,
+                          isOcrSpan: span.isOcrSpan,
+                          mupdfFontName: span.mupdfFontName,
+                          dirX: span.dirX,
+                          dirY: span.dirY,
+                          baselineOriginX: span.baselineOriginX,
+                          baselineOriginY: span.baselineOriginY,
+                          charBoxes: span.charBoxes,
+                          isParagraph: span.isParagraph,
+                          maxWidthPts: span.maxWidthPts,
+                          lineHeightPts: span.lineHeightPts,
+                          paragraphLines: span.paragraphLines,
+                        };
+                        onUpdateTextPatch({
+                          ...base,
+                          newText: e.target.value,
+                          deleted: e.target.value.trim().length === 0,
+                        });
+                      }}
+                      style={{
+                        fontFamily: cssFontFamily,
+                        fontSize: `${trueFontSizePx}px`,
+                        fontWeight,
+                        fontStyle: isItalic ? 'italic' : 'normal',
+                        letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
+                        lineHeight: paraLineHeightRatio,
+                        color: textColor,
+                        opacity: 1,
+                        padding: '0 2px',
+                        margin: 0,
+                        border: 0,
+                        boxSizing: 'border-box',
+                        backgroundColor: opaqueEditBg,
+                        width: `${lockedColWidthPx}px`,
+                        maxWidth: `${lockedColWidthPx}px`,
+                        minHeight: `${spanHeightPx}px`,
+                        whiteSpace: 'pre-wrap',
+                        overflowWrap: 'break-word',
+                        wordBreak: 'break-word',
+                        overflow: 'hidden',
+                        resize: 'none',
+                      }}
+                      className="block w-full appearance-none rounded-[2px] border-none outline-none"
+                    />
+                    <div className="mt-1 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onCommitSpan();
+                        }}
+                        className="inline-flex items-center gap-0.5 rounded bg-[#2563EB] px-1.5 py-0.5 text-[10px] font-bold text-white shadow hover:bg-[#1D4ED8]"
+                      >
+                        <Check className="h-2.5 w-2.5" />
+                        <span>Done</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    style={{
+                      top: `${textTopOffsetPx}px`,
+                      left: '0px',
+                      minWidth: `${originalWidthPx}px`,
+                      width: 'max-content',
+                      maxWidth: 'none',
+                      overflow: 'visible',
                       fontSize: `${trueFontSizePx}px`,
-                      fontWeight,
-                      fontStyle: isItalic ? 'italic' : 'normal',
-                      letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                       lineHeight: 1,
                       height: `${trueFontSizePx}px`,
                       padding: 0,
                       margin: 0,
                     }}
-                    className="invisible col-start-1 row-start-1 whitespace-pre pr-[2px]"
+                    className="relative z-10 grid w-max grid-cols-1 grid-rows-1 items-start bg-transparent"
                   >
-                    {(patch ? patch.newText : span.str) || ' '}
-                  </span>
-                  <input
-                    type="text"
-                    autoFocus
-                    value={patch ? patch.newText : span.str}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === 'Escape') {
-                        e.preventDefault();
-                        onCommitSpan();
-                      }
-                    }}
-                    onChange={(e) => {
-                      const base: TextEditPatch = patch ?? {
-                        id: span.id,
-                        spanId: span.id,
-                        pageIndex: span.pageIndex,
-                        nx: span.nx,
-                        ny: span.ny,
-                        nw: span.nw,
-                        nh: span.nh,
-                        originalText: span.str,
-                        newText: span.str,
-                        fontSizePts: span.fontSizePts,
-                        fontFamily: span.fontFamily,
-                        fontWeight: spanWeight,
-                        isBold: span.isBold,
-                        isItalic: span.isItalic,
-                        textColor: span.textColor,
-                        bgColor: span.bgColor,
-                        baselineOffsetRatio: span.baselineOffsetRatio,
-                        letterSpacingEm: span.letterSpacingEm,
-                        lineHeightRatio: span.lineHeightRatio,
-                        deleted: false,
-                        isOcrSpan: span.isOcrSpan,
-                        mupdfFontName: span.mupdfFontName,
-                        dirX: span.dirX,
-                        dirY: span.dirY,
-                        baselineOriginX: span.baselineOriginX,
-                        baselineOriginY: span.baselineOriginY,
-                        charBoxes: span.charBoxes,
-                      };
-                      onUpdateTextPatch({
-                        ...base,
-                        newText: e.target.value,
-                        deleted: e.target.value.trim().length === 0,
-                      });
-                    }}
-                    size={Math.max(1, renderedDisplayText.length)}
-                    style={{
-                      fontFamily: cssFontFamily,
-                      fontSize: `${trueFontSizePx}px`,
-                      fontWeight,
-                      fontStyle: isItalic ? 'italic' : 'normal',
-                      letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
-                      lineHeight: 1,
-                      height: `${trueFontSizePx}px`,
-                      color: textColor,
-                      opacity: 1,
-                      padding: '0 2px',
-                      margin: 0,
-                      border: 0,
-                      boxSizing: 'border-box',
-                      backgroundColor:
-                        span.isOcrSpan || readyHideSpanId !== span.id
-                          ? patch?.bgColor || span.bgColor || '#ffffff'
-                          : 'transparent',
-                      minWidth: `${originalWidthPx}px`,
-                      width: `${inlineInputWidthPx}px`,
-                      maxWidth: 'none',
-                    }}
-                    className="col-start-1 row-start-1 m-0 appearance-none border-none outline-none"
-                  />
-                </div>
+                    {/* Hidden auto-sizer guarantees zero clipping as user types without shifting alignment */}
+                    <span
+                      aria-hidden="true"
+                      style={{
+                        fontFamily: cssFontFamily,
+                        fontSize: `${trueFontSizePx}px`,
+                        fontWeight,
+                        fontStyle: isItalic ? 'italic' : 'normal',
+                        letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
+                        lineHeight: 1,
+                        height: `${trueFontSizePx}px`,
+                        padding: 0,
+                        margin: 0,
+                      }}
+                      className="invisible col-start-1 row-start-1 whitespace-pre pr-[2px]"
+                    >
+                      {(patch ? patch.newText : span.str) || ' '}
+                    </span>
+                    <input
+                      type="text"
+                      autoFocus
+                      value={patch ? patch.newText : span.str}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === 'Escape') {
+                          e.preventDefault();
+                          onCommitSpan();
+                        }
+                      }}
+                      onChange={(e) => {
+                        const base: TextEditPatch = patch ?? {
+                          id: span.id,
+                          spanId: span.id,
+                          pageIndex: span.pageIndex,
+                          nx: span.nx,
+                          ny: span.ny,
+                          nw: span.nw,
+                          nh: span.nh,
+                          originalText: span.str,
+                          newText: span.str,
+                          fontSizePts: span.fontSizePts,
+                          fontFamily: span.fontFamily,
+                          fontWeight: spanWeight,
+                          isBold: span.isBold,
+                          isItalic: span.isItalic,
+                          textColor: span.textColor,
+                          bgColor: span.bgColor,
+                          baselineOffsetRatio: span.baselineOffsetRatio,
+                          letterSpacingEm: span.letterSpacingEm,
+                          lineHeightRatio: span.lineHeightRatio,
+                          deleted: false,
+                          isOcrSpan: span.isOcrSpan,
+                          mupdfFontName: span.mupdfFontName,
+                          dirX: span.dirX,
+                          dirY: span.dirY,
+                          baselineOriginX: span.baselineOriginX,
+                          baselineOriginY: span.baselineOriginY,
+                          charBoxes: span.charBoxes,
+                          isParagraph: span.isParagraph,
+                          maxWidthPts: span.maxWidthPts,
+                          lineHeightPts: span.lineHeightPts,
+                          paragraphLines: span.paragraphLines,
+                        };
+                        onUpdateTextPatch({
+                          ...base,
+                          newText: e.target.value,
+                          deleted: e.target.value.trim().length === 0,
+                        });
+                      }}
+                      size={Math.max(1, renderedDisplayText.length)}
+                      style={{
+                        fontFamily: cssFontFamily,
+                        fontSize: `${trueFontSizePx}px`,
+                        fontWeight,
+                        fontStyle: isItalic ? 'italic' : 'normal',
+                        letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
+                        lineHeight: 1,
+                        height: `${trueFontSizePx}px`,
+                        color: textColor,
+                        opacity: 1,
+                        padding: '0 2px',
+                        margin: 0,
+                        border: 0,
+                        boxSizing: 'border-box',
+                        backgroundColor: opaqueEditBg,
+                        minWidth: `${originalWidthPx}px`,
+                        width: `${inlineInputWidthPx}px`,
+                        maxWidth: 'none',
+                      }}
+                      className="col-start-1 row-start-1 m-0 appearance-none border-none outline-none"
+                    />
+                  </div>
+                )
               ) : null}
             </div>
           );
@@ -2268,6 +2533,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
       baselineOriginX: activeSpan.baselineOriginX,
       baselineOriginY: activeSpan.baselineOriginY,
       charBoxes: activeSpan.charBoxes,
+      isParagraph: activeSpan.isParagraph,
+      maxWidthPts: activeSpan.maxWidthPts,
+      lineHeightPts: activeSpan.lineHeightPts,
+      paragraphLines: activeSpan.paragraphLines,
     };
     commitSnapshot((prev) => ({
       ...prev,
@@ -2386,7 +2655,10 @@ export const PdfEditorWorkspace: React.FC<PdfEditorWorkspaceProps> = ({
 
           <button
             type="button"
-            onClick={() => setShowExportModal(true)}
+            onClick={() => {
+              setActiveSpan(null);
+              setShowExportModal(true);
+            }}
             disabled={exporting || loadingDoc}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#2563EB] px-3 py-1.5 text-xs font-bold text-white shadow-md shadow-blue-600/25 transition-all hover:bg-[#1D4ED8] active:scale-[0.98] disabled:opacity-50 sm:px-4 sm:py-2 sm:text-sm"
           >

@@ -4,6 +4,7 @@ import type { DetectedTextSpan, PdfFontWeight, PdfStandardFont } from '../types/
 import { releaseCanvasMemory } from './pdfCanvasCore';
 import { yieldToUiThread } from './safeImageRuntime';
 import { sampleColorsFromCanvas } from './textDetection';
+import { groupAddressAndParagraphSpans } from './mupdfEngine';
 import { getTargetFontCapHeightRatio } from './unicodePdfFonts';
 
 export type AutoOcrLang = 'eng' | 'eng+hin';
@@ -268,7 +269,7 @@ export async function extractOcrEditableTextSpans(opts: {
       });
     }
 
-    return spans;
+    return groupAddressAndParagraphSpans(spans, [], dispW / Math.max(0.1, dispScale), vp1Height);
   } finally {
     releaseCanvasMemory(ocrCanvas);
   }
