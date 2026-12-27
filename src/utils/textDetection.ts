@@ -1,7 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import type { DetectedTextSpan, PdfFontWeight, PdfStandardFont } from '../types/pdf';
 import { yieldToUiThread } from './safeImageRuntime';
-import { getTargetFontCapHeightRatio } from './unicodePdfFonts';
 import { measureTextWidthPts } from './surgicalDiff';
 
 interface RawGlyphRun {
@@ -303,28 +302,37 @@ function classifyFont(
   metaBold = false,
   metaWeight?: number
 ): { fontFamily: PdfStandardFont; fontWeight: PdfFontWeight; isBold: boolean; isItalic: boolean } {
-  const combined = `${fontName} ${commonFontName || ''} ${styleFontFamily || ''}`.toLowerCase();
+  const rawCombined = `${fontName} ${commonFontName || ''} ${styleFontFamily || ''}`;
+  const combined = rawCombined.toLowerCase();
+  const combinedNoSansLabel = combined.replace(/\bsans[-_\s]*serif\b/g, ' ');
+
   const isHeavyBold =
     metaBold ||
     (typeof metaWeight === 'number' && metaWeight >= 650) ||
-    /bold|black|heavy|extrab|ultrab|strong|-bd\b|_bd\b|\bw?700\b|\bw?800\b|\bw?900\b/.test(
-      combined
-    );
+    /bold|heavy|black|extrab|ultrab|strong|700|800|900/i.test(rawCombined) ||
+    /(?:^|[-_,. +]|[a-z0-9])Bd(?=$|[-_,. +0-9A-Z])/.test(rawCombined) ||
+    /(?:^|[-_,. +])bd(?=$|[-_,. +0-9])/i.test(rawCombined);
   const isMedium =
     !isHeavyBold &&
     ((typeof metaWeight === 'number' && metaWeight >= 500) ||
-      /medium|semibold|demibold|demi|\bmed\b|\bw?500\b|\bw?600\b/.test(combined));
+      /medium|semibold|demibold|demi|\bmed\b|\bw?500\b|\bw?600\b/i.test(rawCombined));
   const fontWeight: PdfFontWeight = isHeavyBold ? 700 : isMedium ? 500 : 400;
   const isBold = fontWeight === 700;
   const isItalic =
     /italic|oblique|slant/.test(combined) || Math.abs(skewX) > 0.1;
 
   let fontFamily: PdfStandardFont = 'helvetica';
-  if (/courier|mono|consolas|menlo|code|fira|jetbrains|monospace/.test(combined)) {
+  const isExplicitSans =
+    /\bsans\b|helvetica|arial|calibri|roboto|inter|verdana|tahoma|segoe|trebuchet|noto\s*sans|dejavu\s*sans|nimbus\s*san|frutiger|myriad|futura|gothic|swiss/i.test(
+      rawCombined
+    );
+
+  if (/courier|mono|consolas|menlo|code|fira|jetbrains|\bmonospace\b/.test(combined)) {
     fontFamily = 'courier';
   } else if (
-    /times|serif|georgia|garamond|cambria|palatino|baskerville|minion|charter|book|tinos/.test(
-      combined
+    !isExplicitSans &&
+    /times|serif|georgia|garamond|cambria|palatino|baskerville|minion|charter|tinos|bookman|century/.test(
+      combinedNoSansLabel
     )
   ) {
     fontFamily = 'times';
@@ -385,7 +393,18 @@ export async function extractEditableTextSpans(
 
     const tx = pdfjsLib.Util.transform(viewport.transform, item.transform);
     const cssFontHeight = Math.hypot(tx[2], tx[3]) || Math.hypot(tx[0], tx[1]) || 12;
-    const fontSizePts = cssFontHeight / Math.max(0.1, viewport.scale);
+    const rawTransformSizePts =
+      Array.isArray(item.transform) &&
+      Math.abs(item.transform[2]) < 0.05 &&
+      Math.abs(item.transform[3]) > 0.5
+        ? Math.abs(item.transform[3])
+        : Array.isArray(item.transform)
+          ? Math.hypot(item.transform[2] || 0, item.transform[3] || 0)
+          : 0;
+    const fontSizePts =
+      rawTransformSizePts > 0.5
+        ? rawTransformSizePts
+        : cssFontHeight / Math.max(0.1, viewport.scale);
 
     const baselineX = tx[4];
     const baselineY = tx[5];
@@ -535,25 +554,8 @@ export async function extractEditableTextSpans(
       }
     }
 
-    // Calibrate font size to match actual rendered cap-height for multi-char uppercase/digit spans
-    let calibratedPts = run.fontSizePts;
-    const capMatches = (run.str.match(/[A-Z0-9]/g) || []).length;
-    if (
-      capMatches >= 2 &&
-      !containsIndicOrCombining(run.str) &&
-      sampled.capHeightCss &&
-      viewport.scale > 0
-    ) {
-      const measuredCapPts = sampled.capHeightCss / viewport.scale;
-      const targetCapRatio = getTargetFontCapHeightRatio(run.fontFamily, finalBold, finalWeight);
-      const expectedCapPts = run.fontSizePts * targetCapRatio;
-      if (expectedCapPts > 2) {
-        const ratio = measuredCapPts / expectedCapPts;
-        if (ratio >= 0.85 && ratio <= 1.16) {
-          calibratedPts = Number((run.fontSizePts * ratio).toFixed(1));
-        }
-      }
-    }
+    // Preserve the exact original PDF point size derived from transform[3]
+    const calibratedPts = run.fontSizePts;
 
     const cssFontHeight = calibratedPts * Math.max(0.1, viewport.scale);
     const letterSpacingEm = estimateLetterSpacingEm(
@@ -581,7 +583,7 @@ export async function extractEditableTextSpans(
         ny: Math.max(0, run.y / vh),
         nw: Math.min(1, run.width / vw),
         nh: Math.min(1, run.height / vh),
-        fontSizePts: Number(calibratedPts.toFixed(1)),
+        fontSizePts: Number(calibratedPts.toFixed(2)),
         fontFamily: run.fontFamily,
         fontWeight: finalWeight,
         isBold: finalBold,

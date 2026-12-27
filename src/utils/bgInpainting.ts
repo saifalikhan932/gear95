@@ -151,7 +151,7 @@ export interface ErasePatchRect {
 export interface EraseRectOptions {
   pageWidthPts: number;
   pageHeightPts: number;
-  /** Rendered width of replacement text in PDF points; expands box to max(oldWidth, newWidth) + 6px */
+  /** Rendered width of replacement text in PDF points; expands box to max(oldWidth, newWidth) + 2px */
   targetNewWidthPts?: number;
   srcCanvas?: HTMLCanvasElement | null;
   hasUntouchedPrefix?: boolean;
@@ -163,12 +163,19 @@ export interface EraseRectOptions {
     nw: number;
     nh: number;
   }>;
+  neighborImages?: ReadonlyArray<{
+    id?: string;
+    nx: number;
+    ny: number;
+    nw: number;
+    nh: number;
+  }>;
 }
 
 /**
  * Expands the clean erase box vertically to full ascender-to-descender ink bounds (+3px above top
- * ascenders and +3px below bottom descenders) and horizontally to Math.max(oldWidth, newTextWidth) + 6px
- * with 0px left overhang (keeping left labels like ":" in "DOB:" / "Address:" 100% intact).
+ * ascenders and +3px below bottom descenders) and horizontally to Math.max(oldWidth, newTextWidth) + 2px
+ * with 0px left overhang (keeping left labels like ":" in "DOB:" / "Address:" and nearby QR codes 100% intact).
  */
 export function computeExpandedEraseRect(
   nx: number,
@@ -184,8 +191,8 @@ export function computeExpandedEraseRect(
   const ch = canvas?.height || phPts;
   const ctx = canvas ? canvas.getContext('2d', { willReadFrequently: true }) : null;
 
-  const rightPadPts = 6;
-  const minRightBitmapPx = 6;
+  const rightPadPts = 2;
+  const minRightBitmapPx = 2;
   const vertPadPts = 3;
   const minVertBitmapPx = 3;
 
@@ -233,6 +240,19 @@ export function computeExpandedEraseRect(
         if (nb.nx > nx + nw + 1.5 / pwPts && nb.nx < rightUnclamped) {
           rightUnclamped = Math.max(nx + nw, nb.nx - hPadMargin);
         }
+      }
+    }
+  }
+
+  // Never extend the background mask over side-by-side embedded images / QR codes (e.g. Aadhaar back QR)
+  if (opts.neighborImages && opts.neighborImages.length > 0) {
+    const imgMargin = 1.5 / pwPts;
+    for (const img of opts.neighborImages) {
+      if (img.nw > 0.85 && img.nh > 0.85) continue; // ignore full-card background templates enclosing text
+      const yOverlap =
+        Math.min(ny + nh, img.ny + img.nh) - Math.max(ny, img.ny) > -0.002;
+      if (yOverlap && img.nx >= nx + nw * 0.85 && img.nx < rightUnclamped) {
+        rightUnclamped = Math.max(nx + nw, img.nx - imgMargin);
       }
     }
   }

@@ -133,6 +133,42 @@ function getCssTextBaselineFromTopPx(
   }
 }
 
+/**
+ * Measures full unclipped advance width of edited inline text in CSS px so neither
+ * active <input> controls nor committed <span> text ever truncates trailing characters,
+ * while keeping short inputs tightly sized so neighboring QR codes remain untouched.
+ */
+function measureInlineTextWidthPx(
+  text: string,
+  fontSizePx: number,
+  cssFontFamily: string,
+  fontWeight: PdfFontWeight,
+  isItalic: boolean,
+  letterSpacingEm = 0
+): number {
+  if (!text || typeof document === 'undefined') {
+    return text.length * fontSizePx * 0.54;
+  }
+  const c = document.createElement('canvas');
+  try {
+    const ctx = c.getContext('2d');
+    if (!ctx) return text.length * fontSizePx * 0.54;
+    ctx.font = `${isItalic ? 'italic ' : ''}${fontWeight} ${fontSizePx}px ${cssFontFamily}`;
+    if ('letterSpacing' in ctx && letterSpacingEm) {
+      (ctx as CanvasRenderingContext2D & { letterSpacing?: string }).letterSpacing =
+        `${letterSpacingEm}em`;
+    }
+    const m = ctx.measureText(text);
+    return Math.max(
+      m.width,
+      (m.actualBoundingBoxRight ?? 0) + (m.actualBoundingBoxLeft ?? 0)
+    );
+  } finally {
+    c.width = 0;
+    c.height = 0;
+  }
+}
+
 interface PdfEditorWorkspaceProps {
   pdfBytes: Uint8Array;
   fileName: string;
@@ -979,9 +1015,16 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             useSurgicalSlice ? 4 : 10,
             Math.ceil(effectiveNw * pageSize.width)
           );
-          const maxEditableWidthPx = Math.max(
-            originalWidthPx,
-            Math.floor(pageSize.width * (1 - effectiveNx) - 6)
+          const measuredInlineTextPx = measureInlineTextWidthPx(
+            renderedDisplayText || ' ',
+            trueFontSizePx,
+            cssFontFamily,
+            fontWeight,
+            isItalic,
+            letterSpacingEm
+          );
+          const inlineInputWidthPx = Math.ceil(
+            Math.max(originalWidthPx, measuredInlineTextPx + 6)
           );
 
           const measuredNewWidthPts =
@@ -1054,7 +1097,8 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 top: `${span.ny * 100}%`,
                 minWidth: `${originalWidthPx}px`,
                 width: isModified || isEditingThis ? 'max-content' : `${originalWidthPx}px`,
-                maxWidth: `${maxEditableWidthPx}px`,
+                maxWidth: 'none',
+                overflow: 'visible',
                 minHeight: `${spanHeightPx}px`,
                 fontSize: `${trueFontSizePx}px`,
                 lineHeight: 1,
@@ -1098,7 +1142,8 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     left: '0px',
                     minWidth: `${originalWidthPx}px`,
                     width: 'max-content',
-                    maxWidth: `${maxEditableWidthPx}px`,
+                    maxWidth: 'none',
+                    overflow: 'visible',
                     fontSize: `${trueFontSizePx}px`,
                     lineHeight: 1,
                     height: `${trueFontSizePx}px`,
@@ -1164,6 +1209,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                         deleted: e.target.value.trim().length === 0,
                       });
                     }}
+                    size={Math.max(1, renderedDisplayText.length)}
                     style={{
                       fontFamily: cssFontFamily,
                       fontSize: `${trueFontSizePx}px`,
@@ -1174,13 +1220,16 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                       height: `${trueFontSizePx}px`,
                       color: textColor,
                       opacity: 1,
-                      padding: 0,
+                      padding: '0 2px',
                       margin: 0,
                       border: 0,
-                      backgroundColor: 'transparent',
+                      boxSizing: 'border-box',
+                      backgroundColor: patch?.bgColor || span.bgColor || '#ffffff',
                       minWidth: `${originalWidthPx}px`,
+                      width: `${inlineInputWidthPx}px`,
+                      maxWidth: 'none',
                     }}
-                    className="col-start-1 row-start-1 m-0 w-full appearance-none border-none bg-transparent p-0 outline-none"
+                    className="col-start-1 row-start-1 m-0 appearance-none border-none outline-none"
                   />
                 </div>
               ) : isModified && !patch?.deleted ? (
@@ -1202,6 +1251,9 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     margin: 0,
                     whiteSpace: 'pre',
                     display: 'block',
+                    width: 'max-content',
+                    minWidth: `${originalWidthPx}px`,
+                    maxWidth: 'none',
                     backgroundColor: 'transparent',
                   }}
                   className="z-10"

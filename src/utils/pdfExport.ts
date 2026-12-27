@@ -25,6 +25,7 @@ import {
   generateInpaintedPatchPngBytes,
 } from './bgInpainting';
 import { canvasToBlob, loadImageElement, releaseCanvasMemory } from './pdfCanvasCore';
+import { extractEmbeddedImageFrames } from './imageDetection';
 import { loadPdfJsDocument, pdfjsLib, renderPdfPageToCanvas } from './pdfWorker';
 import {
   containsDevanagari,
@@ -331,6 +332,7 @@ export async function exportEditedPdf(
 
       let hiResPageCanvas: HTMLCanvasElement | null = null;
       let exportNeighborSpans: Array<{ id?: string; nx: number; ny: number; nw: number; nh: number }> = [];
+      let exportImageFrames: Array<{ nx: number; ny: number; nw: number; nh: number }> = [];
 
       if (patches.length > 0 && pdfJsDoc) {
         try {
@@ -342,6 +344,11 @@ export async function exportEditedPdf(
           );
           hiResPageCanvas = document.createElement('canvas');
           await renderPdfPageToCanvas(pageJs, hiResPageCanvas, dpiScale, 0, 1, undefined, 3800);
+          exportImageFrames = await extractEmbeddedImageFrames(
+            pageJs,
+            pageState.originalPageIndex,
+            vp1
+          ).catch(() => []);
 
           try {
             const tc = await pageJs.getTextContent();
@@ -430,10 +437,17 @@ export async function exportEditedPdf(
             : patch.nw;
           const textToRender = hasUntouchedPrefix ? surgical.newTailText : patch.newText;
 
-          const newTextWidthPts =
-            !patch.deleted && textToRender.trim().length > 0
+          const cleanRenderLine = textToRender.replace(/\r?\n/g, ' ');
+          const charSpacingPtsForMeasure =
+            !containsDevanagari(cleanRenderLine) &&
+            patch.letterSpacingEm &&
+            Math.abs(patch.letterSpacingEm) >= 0.01
+              ? Number((patch.letterSpacingEm * fontSize).toFixed(3))
+              : 0;
+          const canvasMeasuredPts =
+            !patch.deleted && cleanRenderLine.trim().length > 0
               ? measureTextWidthPts(
-                  textToRender,
+                  cleanRenderLine,
                   fontSize,
                   patch.fontFamily,
                   patch.isBold,
@@ -442,8 +456,28 @@ export async function exportEditedPdf(
                   patch.letterSpacingEm || 0
                 )
               : 0;
+          const fontMeasuredPts =
+            !patch.deleted && cleanRenderLine.trim().length > 0
+              ? Object.keys(unicodeFonts).length > 0
+                ? measureMixedScriptTextWidth(
+                    cleanRenderLine,
+                    fontSize,
+                    patch.fontFamily,
+                    patch.isBold,
+                    unicodeFonts,
+                    resolvedWeight
+                  ) +
+                  Math.max(0, charSpacingPtsForMeasure) * Array.from(cleanRenderLine).length
+                : pickFont(
+                    fontMap,
+                    patch.fontFamily,
+                    resolvedWeight === 700 || patch.isBold,
+                    patch.isItalic
+                  ).widthOfTextAtSize(sanitizeWinAnsiText(cleanRenderLine), fontSize)
+              : 0;
+          const newTextWidthPts = Math.max(canvasMeasuredPts, fontMeasuredPts);
 
-          // Expand erase box to full ascender-descender height (+3px top/bottom) and Math.max(oldWidth, newTextWidth) + 6px (0px left)
+          // Expand erase box to full ascender-descender height (+3px top/bottom) and Math.max(oldWidth, newTextWidth) + 2px (0px left)
           const eraseRect = computeExpandedEraseRect(
             effectiveNx,
             patch.ny,
@@ -457,6 +491,7 @@ export async function exportEditedPdf(
               hasUntouchedPrefix,
               selfSpanId: patch.spanId,
               neighborSpans: exportNeighborSpans,
+              neighborImages: exportImageFrames,
             }
           );
 
