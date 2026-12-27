@@ -540,7 +540,8 @@ function appendStreamToPageContents(
 function computeMuPdfCharDiff(
   originalText: string,
   newText: string,
-  charBoxes?: DetectedCharBox[]
+  charBoxes?: DetectedCharBox[],
+  majorDelimiterOnly = false
 ): { prefixLen: number; newTailText: string; charsToRemove: DetectedCharBox[]; originChar: DetectedCharBox | null } {
   const origChars = Array.from(originalText);
   const newChars = Array.from(newText);
@@ -571,7 +572,8 @@ function computeMuPdfCharDiff(
 
   const matchedSlice = origChars.slice(0, rawPrefix).join('');
   let safePrefix = 0;
-  const sepMatch = matchedSlice.match(/^(.*[\s:/|,\-—–])/);
+  const sepRe = majorDelimiterOnly ? /^(.*[\s:：])/ : /^(.*[\s:/|,\-—–])/;
+  const sepMatch = matchedSlice.match(sepRe);
   if (sepMatch && sepMatch[1].length >= 2) {
     safePrefix = Array.from(sepMatch[1]).length;
   } else if (rawPrefix === origChars.length && newChars.length > origChars.length) {
@@ -789,10 +791,8 @@ async function emitVectorTextLineOps(opts: {
     while (i < chars.length) {
       const cp = chars[i].codePointAt(0) ?? 32;
       const charDev = isDevanagariCodePoint(cp);
-      if (isDevRun && (charDev || cp === 0x20 || cp === 0xa0)) {
-        // Group spaces inside continuous Devanagari runs so word phrasing shapes naturally
-        const nextCp = i + 1 < chars.length ? chars[i + 1].codePointAt(0) ?? 32 : 0;
-        if (cp === 0x20 && !isDevanagariCodePoint(nextCp)) break;
+      if (isDevRun && charDev) {
+        // Keep each Devanagari word atomic so /ActualText BDC bounds align per word cleanly
         runText += chars[i];
         i++;
       } else if (!isDevRun && !charDev) {
@@ -1472,7 +1472,7 @@ async function rewritePageInMuPdf(opts: {
     }
 
     // Standard single-line vector PDF span (redacts full charBoxes while actively typing!)
-    const diff =
+    let diff =
       isActivelyEditing || patch.deleted || patch.styleChanged
         ? {
             prefixLen: 0,
@@ -1480,7 +1480,25 @@ async function rewritePageInMuPdf(opts: {
             charsToRemove: patch.charBoxes || [],
             originChar: patch.charBoxes?.[0] || null,
           }
-        : computeMuPdfCharDiff(patch.originalText, patch.newText, patch.charBoxes);
+        : computeMuPdfCharDiff(patch.originalText, patch.newText, patch.charBoxes, false);
+
+    // If the fine-split tail (e.g. "2007" after "DOB: 04/08/") lacks a glyph like '7' in the subset PDF font,
+    // roll back to whitespace/colon ("DOB: ") so "04/08/2007" draws in one uniform matched font!
+    if (
+      !isActivelyEditing &&
+      !patch.deleted &&
+      !patch.styleChanged &&
+      diff.prefixLen > 0 &&
+      diff.newTailText.trim().length > 0 &&
+      !tryBuildOriginalFontOp(
+        diff.newTailText,
+        patch.mupdfFontName,
+        patch.isBold,
+        pageFontsBeforeRedact
+      )
+    ) {
+      diff = computeMuPdfCharDiff(patch.originalText, patch.newText, patch.charBoxes, true);
+    }
 
     const nonSpaceRemove = diff.charsToRemove.filter((ch) => ch.c.trim().length > 0);
     const removeSource = nonSpaceRemove.length > 0 ? nonSpaceRemove : diff.charsToRemove;

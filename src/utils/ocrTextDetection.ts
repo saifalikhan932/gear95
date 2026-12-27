@@ -48,19 +48,22 @@ async function getOcrWorker(lang: AutoOcrLang): Promise<Worker> {
 function classifyOcrFont(
   ocrFontName: string | undefined,
   avgInkDensity: number,
-  strokeRatio = 0.09
+  strokeRatio = 0.09,
+  strokeEmRatio = 0.11
 ): { fontFamily: PdfStandardFont; fontWeight: PdfFontWeight; isBold: boolean; isItalic: boolean } {
   const lower = (ocrFontName || '').toLowerCase();
   const isItalic = /italic|oblique/.test(lower);
   const isBold =
     /bold|black|heavy|-bd\b/.test(lower) ||
     avgInkDensity > 0.31 ||
-    (strokeRatio >= 0.125 && avgInkDensity >= 0.15) ||
-    (strokeRatio >= 0.112 && avgInkDensity >= 0.27);
+    (strokeEmRatio >= 0.136 && avgInkDensity >= 0.14) ||
+    (strokeRatio >= 0.115 && avgInkDensity >= 0.15) ||
+    (strokeRatio >= 0.102 && avgInkDensity >= 0.22);
   const isMedium =
     !isBold &&
     (/medium|semibold|demi|med|500|600/.test(lower) ||
-      (strokeRatio >= 0.106 && avgInkDensity >= 0.14));
+      (strokeEmRatio >= 0.112 && avgInkDensity >= 0.195) ||
+      (strokeRatio >= 0.096 && avgInkDensity >= 0.205));
   const fontWeight: PdfFontWeight = isBold ? 700 : isMedium ? 500 : 400;
   let fontFamily: PdfStandardFont = 'helvetica';
   if (/times|serif|georgia|cambria|garamond/.test(lower)) fontFamily = 'times';
@@ -177,7 +180,7 @@ export async function extractOcrEditableTextSpans(opts: {
             if (cur) {
               const curH = Math.max(0.004, cur.ny1 - cur.ny0);
               const gap = x0 - cur.nx1;
-              if (gap >= -curH * 0.25 && gap <= curH * 1.15) {
+              if (gap >= -curH * 0.25 && gap <= curH * 1.45) {
                 cur.str = `${cur.str} ${wText}`;
                 cur.nx1 = Math.max(cur.nx1, x1);
                 cur.ny0 = Math.min(cur.ny0, y0);
@@ -220,20 +223,22 @@ export async function extractOcrEditableTextSpans(opts: {
 
       const baselineCssY = cssY + cssH * seg.baselineRatio;
       const sampled = displayCtx
-        ? sampleColorsFromCanvas(displayCtx, dpr, cssX, cssY, cssW, cssH, baselineCssY)
+        ? sampleColorsFromCanvas(displayCtx, dpr, cssX, cssY, cssW, cssH, baselineCssY, cssH * 0.86)
         : {
             bgColor: '#ffffff',
             textColor: '#231f20',
             textRgb: [35, 31, 32] as [number, number, number],
             inkRatio: 0.25,
             strokeRatio: 0.09,
+            strokeEmRatio: 0.11,
             capHeightCss: null,
           };
 
       const { fontFamily, fontWeight, isBold, isItalic } = classifyOcrFont(
         seg.fontName,
         sampled.inkRatio,
-        sampled.strokeRatio
+        sampled.strokeRatio,
+        sampled.strokeEmRatio
       );
       const boxHeightPts = nh * vp1Height;
       let fontSizePts = Number(Math.max(5.5, Math.min(72, boxHeightPts * 0.86)).toFixed(1));

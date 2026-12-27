@@ -99,6 +99,7 @@ export interface CanvasSampleStats {
   textRgb: [number, number, number];
   inkRatio: number;
   strokeRatio: number;
+  strokeEmRatio: number;
   capHeightCss: number | null;
 }
 
@@ -116,7 +117,8 @@ export function sampleColorsFromCanvas(
   cssY: number,
   cssW: number,
   cssH: number,
-  baselineCssY?: number
+  baselineCssY?: number,
+  fontSizeCss?: number
 ): CanvasSampleStats {
   const canvasW = ctx.canvas.width;
   const canvasH = ctx.canvas.height;
@@ -140,6 +142,7 @@ export function sampleColorsFromCanvas(
       textRgb: [35, 31, 32],
       inkRatio: 0.2,
       strokeRatio: 0.09,
+      strokeEmRatio: 0.11,
       capHeightCss: null,
     };
   }
@@ -228,6 +231,7 @@ export function sampleColorsFromCanvas(
 
   // Estimate empirical stem width relative to font height -> classifies Regular 400 / Medium 500 / Bold 700
   let strokeRatio = 0.09;
+  let strokeEmRatio = 0.11;
   const stemThreshSq = Math.max(900, maxDist * 0.42);
   if (pw >= 8 && ph >= 8 && maxDist > 900) {
     const runWidths: number[] = [];
@@ -251,6 +255,11 @@ export function sampleColorsFromCanvas(
       runWidths.sort((a, b) => a - b);
       const medianRunBitmap = runWidths[Math.floor(runWidths.length * 0.5)];
       strokeRatio = medianRunBitmap / Math.max(4, ph);
+      const emBitmap =
+        typeof fontSizeCss === 'number' && fontSizeCss > 2
+          ? fontSizeCss * dpr
+          : Math.max(4, ph * 0.74);
+      strokeEmRatio = medianRunBitmap / Math.max(4, emBitmap);
     }
   }
 
@@ -290,6 +299,7 @@ export function sampleColorsFromCanvas(
     textRgb,
     inkRatio: totalSampled > 0 ? bestPixels.length / totalSampled : 0.2,
     strokeRatio,
+    strokeEmRatio,
     capHeightCss,
   };
 }
@@ -308,14 +318,14 @@ function classifyFont(
 
   const isHeavyBold =
     metaBold ||
-    (typeof metaWeight === 'number' && metaWeight >= 650) ||
-    /bold|heavy|black|extrab|ultrab|strong|700|800|900/i.test(rawCombined) ||
+    (typeof metaWeight === 'number' && metaWeight >= 600) ||
+    /bold|heavy|black|extrab|ultrab|strong|semibold|demibold|demi|700|800|900/i.test(rawCombined) ||
     /(?:^|[-_,. +]|[a-z0-9])Bd(?=$|[-_,. +0-9A-Z])/.test(rawCombined) ||
     /(?:^|[-_,. +])bd(?=$|[-_,. +0-9])/i.test(rawCombined);
   const isMedium =
     !isHeavyBold &&
-    ((typeof metaWeight === 'number' && metaWeight >= 500) ||
-      /medium|semibold|demibold|demi|\bmed\b|\bw?500\b|\bw?600\b/i.test(rawCombined));
+    ((typeof metaWeight === 'number' && metaWeight >= 480) ||
+      /medium|\bmed\b|\bw?500\b/i.test(rawCombined));
   const fontWeight: PdfFontWeight = isHeavyBold ? 700 : isMedium ? 500 : 400;
   const isBold = fontWeight === 700;
   const isItalic =
@@ -323,8 +333,8 @@ function classifyFont(
 
   let fontFamily: PdfStandardFont = 'helvetica';
   const isExplicitSans =
-    /\bsans\b|helvetica|arial|calibri|roboto|inter|verdana|tahoma|segoe|trebuchet|noto\s*sans|dejavu\s*sans|nimbus\s*san|frutiger|myriad|futura|gothic|swiss/i.test(
-      rawCombined
+    /sans|helvetica|arial|calibri|roboto|inter|verdana|tahoma|segoe|trebuchet|dejavu|nimbus|frutiger|myriad|futura|gothic|swiss|arimo|carlito|lato|poppins|montserrat|ubuntu|nirmala|mangal/i.test(
+      combinedNoSansLabel
     );
 
   if (/courier|mono|consolas|menlo|code|fira|jetbrains|\bmonospace\b/.test(combined)) {
@@ -459,8 +469,11 @@ export async function extractEditableTextSpans(
     });
   }
 
+  const baselineMergeTolPx = 3.0 * Math.max(0.1, viewport.scale);
+
   runs.sort((a, b) => {
-    if (Math.abs(a.baselineY - b.baselineY) <= Math.max(a.height, b.height) * 0.35) {
+    const tol = Math.max(baselineMergeTolPx, Math.min(a.height, b.height) * 0.28);
+    if (Math.abs(a.baselineY - b.baselineY) <= tol) {
       return a.x - b.x;
     }
     return a.baselineY - b.baselineY;
@@ -471,8 +484,8 @@ export async function extractEditableTextSpans(
     const prev = merged[merged.length - 1];
     if (prev) {
       const isFauxBoldDup =
-        Math.abs(run.x - prev.x) <= 2.2 &&
-        Math.abs(run.baselineY - prev.baselineY) <= 2.2 &&
+        Math.abs(run.x - prev.x) <= 2.5 * Math.max(0.1, viewport.scale) &&
+        Math.abs(run.baselineY - prev.baselineY) <= baselineMergeTolPx &&
         run.str.trim() === prev.str.trim();
       if (isFauxBoldDup) {
         prev.isBold = true;
@@ -482,23 +495,44 @@ export async function extractEditableTextSpans(
         continue;
       }
 
-      const sameLine = Math.abs(prev.baselineY - run.baselineY) <= Math.max(prev.height, run.height) * 0.35;
-      const similarSize = Math.abs(prev.fontSizePts - run.fontSizePts) <= 1.6;
+      const lineTol = Math.max(baselineMergeTolPx, Math.min(prev.height, run.height) * 0.28);
+      const sameLine = Math.abs(prev.baselineY - run.baselineY) <= lineTol;
+      const similarSize = Math.abs(prev.fontSizePts - run.fontSizePts) <= 1.8;
+      const prevFontCss = prev.fontSizePts * Math.max(0.1, viewport.scale);
       const sameStyle =
         prev.fontFamily === run.fontFamily &&
-        prev.fontWeight === run.fontWeight &&
+        prev.isBold === run.isBold &&
+        prev.isItalic === run.isItalic;
+      const mixedIndicSameWeight =
+        (containsIndicOrCombining(prev.str) || containsIndicOrCombining(run.str)) &&
+        prev.isBold === run.isBold &&
         prev.isItalic === run.isItalic;
       const gap = run.x - (prev.x + prev.width);
-      const maxWordGap = prev.height * 1.25;
-      const minNegKerning = -Math.max(4, prev.height * 0.55);
-      const isTightContinuation = gap >= minNegKerning && gap <= prev.height * 0.22;
+      const maxWordGap = Math.max(prev.height * 1.45, prevFontCss * 1.65);
+      const minNegKerning = -Math.max(4, prevFontCss * 0.55);
+      const isTightContinuation = gap >= minNegKerning && gap <= prevFontCss * 0.28;
+      const looksLikeNewField =
+        /^(?:address|addr|permanent\s*address|DOB|YOB|VID|पता)\s*[:：]/i.test(run.str.trim()) &&
+        gap > prevFontCss * 0.9;
 
-      if (sameLine && similarSize && gap >= minNegKerning && (sameStyle ? gap <= maxWordGap : isTightContinuation)) {
+      if (
+        sameLine &&
+        similarSize &&
+        !looksLikeNewField &&
+        gap >= minNegKerning &&
+        (sameStyle || mixedIndicSameWeight ? gap <= maxWordGap : isTightContinuation)
+      ) {
         const indicRun = containsIndicOrCombining(prev.str) || containsIndicOrCombining(run.str);
-        const spaceGapThresh = indicRun ? prev.height * 0.3 : prev.height * 0.16;
+        const spaceGapThresh = indicRun
+          ? Math.max(0.9 * viewport.scale, prevFontCss * 0.16)
+          : Math.max(0.75 * viewport.scale, prevFontCss * 0.11);
+        const hasBoundarySpace = prev.str.endsWith(' ') || run.str.startsWith(' ');
         const needsSpace =
-          gap > spaceGapThresh && !prev.str.endsWith(' ') && !run.str.startsWith(' ');
-        prev.str = prev.str + (needsSpace ? ' ' : '') + run.str;
+          gap > spaceGapThresh ||
+          (hasBoundarySpace && prev.str.trim().length > 0 && run.str.trim().length > 0);
+        const leftText = prev.str.replace(/\s+$/, '');
+        const rightText = run.str.replace(/^\s+/, '');
+        prev.str = leftText + (needsSpace ? ' ' : '') + rightText;
         const rightEdge = Math.max(prev.x + prev.width, run.x + run.width);
         prev.width = rightEdge - prev.x;
         prev.y = Math.min(prev.y, run.y);
@@ -524,14 +558,25 @@ export async function extractEditableTextSpans(
       await yieldToUiThread();
     }
     const run = merged[idx];
+    const cssFontHeightRaw = run.fontSizePts * Math.max(0.1, viewport.scale);
     const sampled: CanvasSampleStats = ctx
-      ? sampleColorsFromCanvas(ctx, dpr, run.x, run.y, run.width, run.height, run.baselineY)
+      ? sampleColorsFromCanvas(
+          ctx,
+          dpr,
+          run.x,
+          run.y,
+          run.width,
+          run.height,
+          run.baselineY,
+          cssFontHeightRaw
+        )
       : {
           bgColor: '#ffffff',
           textColor: '#231f20',
           textRgb: [35, 31, 32],
           inkRatio: 0.2,
           strokeRatio: 0.09,
+          strokeEmRatio: 0.11,
           capHeightCss: null,
         };
 
@@ -541,15 +586,20 @@ export async function extractEditableTextSpans(
     if (
       !finalBold &&
       run.str.trim().length >= 2 &&
-      run.width > run.height * 0.95
+      run.width > run.height * 0.85
     ) {
       if (
-        (sampled.strokeRatio >= 0.125 && sampled.inkRatio >= 0.15) ||
-        (sampled.strokeRatio >= 0.112 && sampled.inkRatio >= 0.27)
+        (sampled.strokeEmRatio >= 0.136 && sampled.inkRatio >= 0.14) ||
+        (sampled.strokeRatio >= 0.115 && sampled.inkRatio >= 0.15) ||
+        (sampled.strokeRatio >= 0.102 && sampled.inkRatio >= 0.22)
       ) {
         finalWeight = 700;
         finalBold = true;
-      } else if (finalWeight === 400 && sampled.strokeRatio >= 0.106 && sampled.inkRatio >= 0.14) {
+      } else if (
+        finalWeight === 400 &&
+        ((sampled.strokeEmRatio >= 0.112 && sampled.inkRatio >= 0.195) ||
+          (sampled.strokeRatio >= 0.096 && sampled.inkRatio >= 0.205))
+      ) {
         finalWeight = 500;
       }
     }

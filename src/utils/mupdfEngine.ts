@@ -334,7 +334,7 @@ function readPageFontDescriptorHints(page: MupdfType.PDFPage): Map<string, FontD
           isBold:
             forceBold ||
             fontWeight >= 600 ||
-            stemV >= 104 ||
+            stemV >= 96 ||
             /semibold|demibold|demi|bold|heavy|black|extrab|ultrab/i.test(`${baseFont} ${fdName}`),
           isMedium: fontWeight >= 480 && fontWeight < 600,
           fontWeight,
@@ -386,8 +386,8 @@ export function classifyMupdfFont(
   const isItalic = font.isItalic() || /italic|oblique|slant/.test(lower);
 
   const isExplicitSans =
-    /\bsans\b|helvetica|arial|calibri|roboto|inter|verdana|tahoma|segoe|trebuchet|noto\s*sans|dejavu\s*sans|nimbus\s*san|frutiger|myriad|futura|gothic|swiss/i.test(
-      stripped
+    /sans|helvetica|arial|calibri|roboto|inter|verdana|tahoma|segoe|trebuchet|dejavu|nimbus|frutiger|myriad|futura|gothic|swiss|arimo|carlito|lato|poppins|montserrat|ubuntu|nirmala|mangal/i.test(
+      noSans
     );
 
   let fontFamily: PdfStandardFont = 'helvetica';
@@ -589,12 +589,13 @@ const SEPARATE_FIELD_LINE_RE =
   /^(?:(?:father|husband|mother|guardian|spouse|wife|son|daughter|care\s*of)?['’]?\s*(?:name)|dob|d\.o\.b\.?|date\s*of\s*birth|year\s*of\s*birth|yob|gender|sex|mobile(?:\s*no\.?)?|phone(?:\s*no\.?)?|email|vid\b|epic(?:\s*no\.?)?|aadhaar(?:\s*no\.?)?|pan(?:\s*no\.?)?|roll(?:\s*no\.?)?|reg(?:istration)?(?:\s*no\.?)?|enrol+ment(?:\s*no\.?)?|download\s*date|issue\s*date|valid\s*upto|male|female|transgender|help@|www\.|नाम|पिता\s*का\s*नाम|पति\s*का\s*नाम|माता\s*का\s*नाम|जन्म\s*(?:तिथि|वर्ष)|लिंग|पुरुष|महिला|मोबाइल)\s*(?:[:：\-]|$)/i;
 
 const ADDRESS_HEADING_ONLY_RE =
-  /^(?:address|addr|permanent\s*address|correspondence\s*address|present\s*address|residential\s*address|पता|स्थायी\s*पता|वर्तमान\s*पता)\s*[:：\-]?$/i;
+  /^(?:address|addr|permanent\s*address|correspondence\s*address|present\s*address|residential\s*address|पता|स्थायी\s*पता|वर्तमान\s*पता)\s*[:：ः\-]?$/i;
 
 const ADDRESS_LINE_PREFIX_RE =
-  /^(?:address|addr|permanent\s*address|correspondence\s*address|present\s*address|पता|स्थायी\s*पता|वर्तमान\s*पता)\s*[:：]/i;
+  /^(?:address|addr|permanent\s*address|correspondence\s*address|present\s*address|residential\s*address|पता|स्थायी\s*पता|वर्तमान\s*पता)\s*[:：ः]/i;
 
 const PURE_PIN_OR_PUNCT_RE = /^[\d\s\-/,.:()[\]]+$/;
+const PINCODE_END_RE = /(?:^|\D)\d{6}\s*[.,]?\s*$/;
 
 function isSeparateFormFieldStart(str: string): boolean {
   const t = str.trim();
@@ -604,9 +605,35 @@ function isSeparateFormFieldStart(str: string): boolean {
   return SEPARATE_FIELD_LINE_RE.test(t);
 }
 
+function isAddressSectionHeaderStart(str: string): boolean {
+  const t = str.trim();
+  return ADDRESS_HEADING_ONLY_RE.test(t) || ADDRESS_LINE_PREFIX_RE.test(t);
+}
+
+function isAddressBridgeableLatin(str: string): boolean {
+  const t = str.trim();
+  return (
+    PURE_PIN_OR_PUNCT_RE.test(t) ||
+    /^(?:c\/o|s\/o|w\/o|d\/o|po|p\.o\.|vtc|dist|pin|tehsil|taluka|sub\s*dist|block|ward)\b/i.test(t)
+  );
+}
+
+function hexRgbDistance(a: string, b: string): number {
+  const parse = (hex: string): [number, number, number] => {
+    const c = hex.replace('#', '').trim();
+    const f = c.length === 3 ? c.split('').map((x) => x + x).join('') : c.padEnd(6, '0').slice(0, 6);
+    const n = parseInt(f, 16);
+    if (Number.isNaN(n)) return [0, 0, 0];
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+  const [r1, g1, b1] = parse(a);
+  const [r2, g2, b2] = parse(b);
+  return Math.hypot(r1 - r2, g1 - g2, b1 - b2);
+}
+
 /**
- * Computes safe maximum column width (in PDF points) stopping strictly BEFORE any right-side QR code,
- * photo frame, text column, or vertical divider rule.
+ * Computes safe maximum column width (in PDF points) spanning from the left text margin
+ * right up to before any QR code, photo frame, right-side text column, vertical divider, or right margin.
  */
 function computeSafeRightObstacleLimitPts(
   x0: number,
@@ -620,16 +647,19 @@ function computeSafeRightObstacleLimitPts(
   vw: number,
   vh: number
 ): number {
-  const scanTop = y0 - fontSizePts * 0.4;
-  const scanBot = y1 + fontSizePts * 2.2;
-  const clearance = Math.max(6, fontSizePts * 0.65);
-  let nearestRightX = vw - 8;
+  const scanTop = y0 - fontSizePts * 0.25;
+  const scanBot = y1 + fontSizePts * 0.35;
+  const clearance = Math.max(6, fontSizePts * 0.7);
+  const fallbackRightMargin = Math.max(8, Math.min(28, x0));
+  let nearestRightX = vw - fallbackRightMargin;
 
   for (const img of images) {
     const ix0 = img.nx * vw;
     const iy0 = img.ny * vh;
     const iy1 = (img.ny + img.nh) * vh;
-    if (ix0 > x0 + 18 && iy0 < scanBot && iy1 > scanTop) {
+    const iw = img.nw * vw;
+    const ih = img.nh * vh;
+    if (iw >= 18 && ih >= 18 && ix0 > x0 + 18 && iy0 < scanBot && iy1 > scanTop) {
       nearestRightX = Math.min(nearestRightX, ix0);
     }
   }
@@ -646,7 +676,7 @@ function computeSafeRightObstacleLimitPts(
     const ox0 = other.nx * vw;
     const oy0 = other.ny * vh;
     const oy1 = (other.ny + other.nh) * vh;
-    if (ox0 > x0 + 18 && oy0 < y1 + fontSizePts * 0.6 && oy1 > y0 - fontSizePts * 0.35) {
+    if (ox0 > x0 + 18 && oy0 < scanBot && oy1 > scanTop) {
       nearestRightX = Math.min(nearestRightX, ox0);
     }
   }
@@ -655,9 +685,9 @@ function computeSafeRightObstacleLimitPts(
 }
 
 /**
- * Groups vertically adjacent lines belonging to the same paragraph/address column into a unified
- * multi-line block with locked `maxWidthPts` (never overlapping QR codes or divider rules),
- * while keeping Voter ID / key-value form lines separate.
+ * Groups vertically adjacent lines belonging to the same paragraph/address column into unified
+ * multi-line boxes (separate Hindi Address पता:->pincode and English Address:->pincode blocks)
+ * with full column width up to just before any QR code/divider/margin.
  */
 export function groupAddressAndParagraphSpans(
   rawSpans: DetectedTextSpan[],
@@ -677,7 +707,7 @@ export function groupAddressAndParagraphSpans(
   });
 
   const consumed = new Set<number>();
-  const resultGroups: Array<{ indices: number[]; lines: DetectedTextSpan[] }> = [];
+  const resultGroups: Array<{ indices: number[]; lines: DetectedTextSpan[]; isAddressBlock: boolean }> = [];
 
   for (let pos = 0; pos < indexed.length; pos++) {
     if (consumed.has(pos)) continue;
@@ -687,11 +717,17 @@ export function groupAddressAndParagraphSpans(
     const groupPositions: number[] = [pos];
 
     const isHorizontal = Math.abs(head.dirX ?? 1) >= 0.85;
+    const isAddressBlock = isAddressSectionHeaderStart(head.str);
     const canStartGroup = isHorizontal && !isSeparateFormFieldStart(head.str);
 
     if (canStartGroup) {
       while (true) {
         const tail = groupLines[groupLines.length - 1];
+        // Stop right after an address block reaches its 6-digit Indian pincode line
+        if (isAddressBlock && groupLines.length >= 2 && PINCODE_END_RE.test(tail.str.trim())) {
+          break;
+        }
+
         const headX0 = head.nx * vw;
         const tailX0 = tail.nx * vw;
         const tailY1 = (tail.ny + tail.nh) * vh;
@@ -707,7 +743,8 @@ export function groupAddressAndParagraphSpans(
           if (consumed.has(k)) continue;
           const cand = indexed[k].sp;
           if (Math.abs(cand.dirX ?? 1) < 0.85) continue;
-          if (isSeparateFormFieldStart(cand.str)) continue;
+          // Never absorb another address section (Address: / पता:) or distinct form field
+          if (isSeparateFormFieldStart(cand.str) || isAddressSectionHeaderStart(cand.str)) continue;
 
           const candY0 = cand.ny * vh;
           const candBaseY =
@@ -716,30 +753,34 @@ export function groupAddressAndParagraphSpans(
           const dBase = candBaseY - tailBaseY;
           const dGap = candY0 - tailY1;
 
-          if (dBase > fz * 2.05) break;
-          if (dBase < fz * 0.78 || dGap < -fz * 0.35 || dGap > fz * 0.88) continue;
+          const maxBaseStep = isAddressBlock ? fz * 2.35 : fz * 2.05;
+          const maxLineGap = isAddressBlock ? fz * 1.15 : fz * 0.88;
+          if (dBase > maxBaseStep) break;
+          if (dBase < fz * 0.72 || dGap < -fz * 0.35 || dGap > maxLineGap) continue;
 
           const candX0 = cand.nx * vw;
-          const xTol = Math.max(fz * 0.85, 9);
+          const xTol = isAddressBlock ? Math.max(fz * 1.5, 14) : Math.max(fz * 0.85, 9);
           if (Math.abs(candX0 - headX0) > xTol || Math.abs(candX0 - tailX0) > xTol) continue;
 
-          // Keep font style consistent; allow bold Address:/पता: heading to bridge cleanly into body
-          if (tail.fontFamily !== cand.fontFamily) continue;
-          if (Math.abs(tail.fontSizePts - cand.fontSizePts) > 1.25) continue;
+          if (Math.abs(tail.fontSizePts - cand.fontSizePts) > (isAddressBlock ? 1.8 : 1.25)) continue;
           if (tail.isItalic !== cand.isItalic) continue;
-          if (tail.textColor !== cand.textColor) continue;
+          if (hexRgbDistance(tail.textColor, cand.textColor) > 45) continue;
+          if (!isAddressBlock && tail.fontFamily !== cand.fontFamily) continue;
           if (tail.isBold !== cand.isBold) {
-            const allowHeadingBridge = groupLines.length === 1 && ADDRESS_HEADING_ONLY_RE.test(head.str.trim());
-            if (!allowHeadingBridge) continue;
+            const allowBoldBridge =
+              isAddressBlock ||
+              (groupLines.length === 1 && ADDRESS_HEADING_ONLY_RE.test(head.str.trim()));
+            if (!allowBoldBridge) continue;
           }
 
-          // Keep English vs Hindi prose blocks cleanly separated (allow pure digits/PIN tail inside Hindi address)
-          const headBodyHasDev = groupLines.some((l) => containsDevanagari(l.str));
+          // Keep Hindi address and English address cleanly separated
+          const headIsDev = containsDevanagari(head.str) || groupLines.some((l) => containsDevanagari(l.str));
           const candHasDev = containsDevanagari(cand.str);
-          const candIsDigitsOrPunct = PURE_PIN_OR_PUNCT_RE.test(cand.str.trim());
-          if (headBodyHasDev !== candHasDev) {
+          if (headIsDev && !candHasDev) {
+            if (!isAddressBridgeableLatin(cand.str)) continue;
+          } else if (!headIsDev && candHasDev) {
             const headIsJustEngLabel = groupLines.length === 1 && ADDRESS_HEADING_ONLY_RE.test(head.str.trim());
-            if (!(headBodyHasDev && candIsDigitsOrPunct) && !headIsJustEngLabel) continue;
+            if (!headIsJustEngLabel) continue;
           }
 
           // Reject if a horizontal divider rule sits between tail and candidate
@@ -752,7 +793,6 @@ export function groupAddressAndParagraphSpans(
           );
           if (blockedByHorizDivider) continue;
 
-          // Prefer closest vertical continuation line
           if (dBase < bestDeltaY) {
             bestDeltaY = dBase;
             bestCandPos = k;
@@ -769,18 +809,18 @@ export function groupAddressAndParagraphSpans(
     resultGroups.push({
       indices: groupPositions.map((p) => indexed[p].idx),
       lines: groupLines,
+      isAddressBlock,
     });
   }
 
   const out: DetectedTextSpan[] = [];
 
   for (let gIdx = 0; gIdx < resultGroups.length; gIdx++) {
-    const { indices, lines } = resultGroups[gIdx];
+    const { indices, lines, isAddressBlock } = resultGroups[gIdx];
     const head = lines[0];
 
     if (lines.length === 1) {
-      // Single-line Address fields near QR codes also lock maxWidthPts so typing wraps safely before QR
-      if (ADDRESS_LINE_PREFIX_RE.test(head.str.trim())) {
+      if (isAddressBlock) {
         const selfSet = new Set(indices);
         const x0 = head.nx * vw;
         const y0 = head.ny * vh;
@@ -798,16 +838,15 @@ export function groupAddressAndParagraphSpans(
           vh
         );
         const origW = head.nw * vw;
-        const colW = Math.max(origW, Math.min(limitW, Math.max(origW, limitW)));
-        if (colW < vw - x0 - 20) {
-          out.push({
-            ...head,
-            id: `p${head.pageIndex}-span-${out.length}`,
-            maxWidthPts: Number(colW.toFixed(2)),
-            lineHeightPts: Number((head.fontSizePts * 1.24).toFixed(2)),
-          });
-          continue;
-        }
+        const colW = Math.max(origW, limitW);
+        out.push({
+          ...head,
+          id: `p${head.pageIndex}-span-${out.length}`,
+          nw: Math.min(1 - Math.max(0, x0 / vw), colW / vw),
+          maxWidthPts: Number(colW.toFixed(2)),
+          lineHeightPts: Number((head.fontSizePts * 1.24).toFixed(2)),
+        });
+        continue;
       }
 
       out.push({
@@ -817,7 +856,7 @@ export function groupAddressAndParagraphSpans(
       continue;
     }
 
-    // Build unified multi-line paragraph block
+    // Build unified multi-line paragraph block spanning the FULL column width
     const selfSet = new Set(indices);
     const x0 = Math.min(...lines.map((l) => l.nx * vw));
     const y0 = Math.min(...lines.map((l) => l.ny * vh));
@@ -826,9 +865,9 @@ export function groupAddressAndParagraphSpans(
     const origBlockWidth = Math.max(8, x1 - x0);
     const blockHeight = Math.max(8, y1 - y0);
 
-    // Representative body line (prefer line 1 when line 0 was a bold "Address:" heading)
+    // Representative body line (prefer body line 1 over bold "Address:" / "पता:" heading)
     const bodyRef =
-      lines.length >= 2 && ADDRESS_HEADING_ONLY_RE.test(lines[0].str.trim()) ? lines[1] : lines[0];
+      lines.length >= 2 && isAddressSectionHeaderStart(lines[0].str.trim()) ? lines[1] : lines[0];
 
     const limitW = computeSafeRightObstacleLimitPts(
       x0,
@@ -843,14 +882,7 @@ export function groupAddressAndParagraphSpans(
       vh
     );
 
-    // Lock strictly to original column width (+2pt epsilon), bounded safely before QR/divider obstacles
-    const minSensibleW = Math.min(limitW, Math.max(origBlockWidth, bodyRef.fontSizePts * 10));
-    const colMaxWidthPts =
-      limitW < origBlockWidth
-        ? Math.max(origBlockWidth * 0.94, Math.min(origBlockWidth, limitW + 2))
-        : origBlockWidth >= minSensibleW
-          ? Math.min(limitW, origBlockWidth + 2)
-          : minSensibleW;
+    const colMaxWidthPts = Math.max(origBlockWidth, limitW);
 
     const baseDeltas: number[] = [];
     for (let li = 1; li < lines.length; li++) {
@@ -1034,11 +1066,11 @@ export function extractMupdfPageMetadata(
       stext.destroy();
     }
 
-    // Group contiguous characters within each StructuredText line into editable phrase spans
+    // Group contiguous characters within each StructuredText line AND synthesize missing space chars
     interface GroupedPhrase {
       chars: RawCharItem[];
     }
-    const phrases: GroupedPhrase[] = [];
+    const rawLinePhrases: GroupedPhrase[] = [];
 
     for (const lineChars of lines) {
       let grp: RawCharItem[] = [];
@@ -1049,27 +1081,215 @@ export function extractMupdfPageMetadata(
           continue;
         }
         const prev = grp[grp.length - 1];
+        const mixedIndic = containsDevanagari(prev.c) !== containsDevanagari(ch.c);
         const sameStyle =
-          prev.fontFamily === ch.fontFamily &&
           prev.isBold === ch.isBold &&
           prev.isItalic === ch.isItalic &&
-          Math.abs(prev.size - ch.size) <= 1.2 &&
-          prev.colorHex === ch.colorHex;
+          Math.abs(prev.size - ch.size) <= 1.5 &&
+          hexRgbDistance(prev.colorHex, ch.colorHex) <= 36 &&
+          (prev.fontFamily === ch.fontFamily || mixedIndic);
 
-        // Project gap along reading direction so horizontal & rotated lines merge accurately
         const prevEdge = Math.max(prev.x1, prev.ox);
-        const gap = Math.abs(ch.dirX) >= 0.7 ? ch.x0 - prevEdge : Math.hypot(ch.ox - prev.ox, ch.oy - prev.oy) - prev.size;
+        const gap =
+          Math.abs(ch.dirX) >= 0.7
+            ? ch.x0 - prevEdge
+            : Math.hypot(ch.ox - prev.ox, ch.oy - prev.oy) - prev.size;
 
-        if (sameStyle && gap >= -prev.size * 0.45 && gap <= prev.size * 1.1) {
+        if (sameStyle && gap >= -prev.size * 0.45 && gap <= prev.size * 1.55) {
+          // Synthesize missing whitespace between words drawn via separate Td/Tm jumps ("SAIF" + "KHAN" -> "SAIF KHAN")
+          if (prev.c.trim() && ch.c.trim() && gap > Math.max(0.85, Math.min(prev.size, ch.size) * 0.14)) {
+            grp.push({
+              ...prev,
+              c: ' ',
+              ox: prev.x1,
+              oy: prev.oy,
+              x0: prev.x1,
+              y0: Math.min(prev.y0, ch.y0),
+              x1: Math.max(prev.x1 + 0.5, ch.x0),
+              y1: Math.max(prev.y1, ch.y1),
+            });
+          }
           grp.push(ch);
         } else {
           while (grp.length > 0 && grp[grp.length - 1].c === ' ') grp.pop();
-          if (grp.some((g) => g.c.trim().length > 0)) phrases.push({ chars: grp });
+          if (grp.some((g) => g.c.trim().length > 0)) rawLinePhrases.push({ chars: grp });
           grp = ch.c.trim() ? [ch] : [];
         }
       }
       while (grp.length > 0 && grp[grp.length - 1].c === ' ') grp.pop();
-      if (grp.some((g) => g.c.trim().length > 0)) phrases.push({ chars: grp });
+      if (grp.some((g) => g.c.trim().length > 0)) rawLinePhrases.push({ chars: grp });
+    }
+
+    // Deduplicate faux-bold double-strike duplicates AND merge same-baseline adjacent words across MuPDF lines
+    interface PhraseMeta {
+      chars: RawCharItem[];
+      str: string;
+      x0: number;
+      y0: number;
+      x1: number;
+      y1: number;
+      oy: number;
+      ox: number;
+      size: number;
+      dirX: number;
+      dirY: number;
+      fontFamily: PdfStandardFont;
+      fontWeight: PdfFontWeight;
+      isBold: boolean;
+      isItalic: boolean;
+      colorHex: string;
+      mupdfFontName: string;
+    }
+
+    const toPhraseMeta = (chars: RawCharItem[]): PhraseMeta => {
+      const str = chars.map((ch) => ch.c).join('');
+      const nonSp = chars.filter((ch) => ch.c.trim().length > 0);
+      const boxSrc = nonSp.length > 0 ? nonSp : chars;
+      const first = chars[0];
+      return {
+        chars,
+        str,
+        x0: Math.max(0, Math.min(...boxSrc.map((ch) => ch.x0))),
+        y0: Math.max(0, Math.min(...boxSrc.map((ch) => ch.y0))),
+        x1: Math.min(vw, Math.max(...boxSrc.map((ch) => ch.x1))),
+        y1: Math.min(vh, Math.max(...boxSrc.map((ch) => ch.y1))),
+        oy: first.oy,
+        ox: first.ox,
+        size: first.size,
+        dirX: first.dirX,
+        dirY: first.dirY,
+        fontFamily: first.fontFamily,
+        fontWeight: first.fontWeight,
+        isBold: first.isBold,
+        isItalic: first.isItalic,
+        colorHex: first.colorHex,
+        mupdfFontName: first.mupdfFontName,
+      };
+    };
+
+    const metaList = rawLinePhrases.map((p) => toPhraseMeta(p.chars));
+    metaList.sort((a, b) => {
+      if (Math.abs(a.dirX) >= 0.85 && Math.abs(b.dirX) >= 0.85 && Math.abs(a.oy - b.oy) <= 3.0) {
+        return a.x0 - b.x0;
+      }
+      return a.oy - b.oy;
+    });
+
+    const phrases: PhraseMeta[] = [];
+    for (const cur of metaList) {
+      const prev = phrases[phrases.length - 1];
+      if (prev && Math.abs(prev.dirX) >= 0.85 && Math.abs(cur.dirX) >= 0.85) {
+        // Deduplicate faux-bold double-strike runs rendered slightly offset on top of each other
+        if (
+          Math.abs(cur.x0 - prev.x0) <= 2.5 &&
+          Math.abs(cur.oy - prev.oy) <= 2.5 &&
+          cur.str.trim() === prev.str.trim()
+        ) {
+          prev.isBold = true;
+          prev.fontWeight = 700;
+          for (const chItem of prev.chars) {
+            chItem.isBold = true;
+            chItem.fontWeight = 700;
+          }
+          prev.x0 = Math.min(prev.x0, cur.x0);
+          prev.y0 = Math.min(prev.y0, cur.y0);
+          prev.x1 = Math.max(prev.x1, cur.x1);
+          prev.y1 = Math.max(prev.y1, cur.y1);
+          if (prev.chars.length > 0 && cur.chars.length > 0) {
+            const limit = Math.min(prev.chars.length, cur.chars.length);
+            for (let k = 0; k < limit; k++) {
+              prev.chars[k].x0 = Math.min(prev.chars[k].x0, cur.chars[k].x0);
+              prev.chars[k].y0 = Math.min(prev.chars[k].y0, cur.chars[k].y0);
+              prev.chars[k].x1 = Math.max(prev.chars[k].x1, cur.chars[k].x1);
+              prev.chars[k].y1 = Math.max(prev.chars[k].y1, cur.chars[k].y1);
+            }
+          }
+          continue;
+        }
+
+        const sameBaseline = Math.abs(cur.oy - prev.oy) <= 3.0;
+        const similarSize = Math.abs(cur.size - prev.size) <= 1.6;
+        const gap = cur.x0 - prev.x1;
+        const maxWordGap = Math.max(prev.size, cur.size) * 1.65;
+        const blockedByDividerOrImg =
+          vectorHints.verticalDividers.some(
+            (d) =>
+              d.x >= prev.x1 - 1 &&
+              d.x <= cur.x0 + 1 &&
+              d.y0 < Math.max(prev.y1, cur.y1) &&
+              d.y1 > Math.min(prev.y0, cur.y0)
+          ) ||
+          images.some((im) => {
+            const ix0 = im.nx * vw;
+            const ix1 = (im.nx + im.nw) * vw;
+            const iy0 = im.ny * vh;
+            const iy1 = (im.ny + im.nh) * vh;
+            return (
+              ix0 >= prev.x1 - 2 &&
+              ix0 <= cur.x0 + 2 &&
+              ix1 > prev.x1 &&
+              iy0 < Math.max(prev.y1, cur.y1) &&
+              iy1 > Math.min(prev.y0, cur.y0)
+            );
+          });
+
+        const sameStyle =
+          prev.isBold === cur.isBold &&
+          prev.isItalic === cur.isItalic &&
+          hexRgbDistance(prev.colorHex, cur.colorHex) <= 36 &&
+          (prev.fontFamily === cur.fontFamily ||
+            containsDevanagari(prev.str) ||
+            containsDevanagari(cur.str));
+        const inlineAddrBridge =
+          ADDRESS_HEADING_ONLY_RE.test(prev.str.trim()) &&
+          !isAddressSectionHeaderStart(cur.str) &&
+          !isSeparateFormFieldStart(cur.str);
+        const curStartsNewSection =
+          (isAddressSectionHeaderStart(cur.str) || isSeparateFormFieldStart(cur.str)) &&
+          gap > prev.size * 0.9;
+
+        if (
+          sameBaseline &&
+          similarSize &&
+          !blockedByDividerOrImg &&
+          !curStartsNewSection &&
+          gap >= -prev.size * 0.45 &&
+          gap <= maxWordGap &&
+          (sameStyle || inlineAddrBridge)
+        ) {
+          const lastChar = prev.chars[prev.chars.length - 1];
+          const firstChar = cur.chars[0];
+          const joinedChars = [...prev.chars];
+          if (
+            lastChar.c.trim() &&
+            firstChar.c.trim() &&
+            gap > Math.max(0.8, Math.min(prev.size, cur.size) * 0.12)
+          ) {
+            joinedChars.push({
+              ...lastChar,
+              c: ' ',
+              ox: prev.x1,
+              oy: prev.oy,
+              x0: prev.x1,
+              y0: Math.min(prev.y0, cur.y0),
+              x1: Math.max(prev.x1 + 0.5, cur.x0),
+              y1: Math.max(prev.y1, cur.y1),
+            });
+          }
+          joinedChars.push(...cur.chars);
+          const mergedMeta = toPhraseMeta(joinedChars);
+          mergedMeta.isBold = inlineAddrBridge ? cur.isBold : prev.isBold || cur.isBold;
+          mergedMeta.fontWeight = mergedMeta.isBold ? 700 : Math.max(prev.fontWeight, cur.fontWeight) as PdfFontWeight;
+          if (inlineAddrBridge) {
+            mergedMeta.fontFamily = cur.fontFamily;
+            mergedMeta.mupdfFontName = cur.mupdfFontName;
+            mergedMeta.size = cur.size;
+          }
+          phrases[phrases.length - 1] = mergedMeta;
+          continue;
+        }
+      }
+      phrases.push(cur);
     }
 
     const displayCtx = displayCanvas?.getContext('2d', { willReadFrequently: true }) || null;
@@ -1077,23 +1297,20 @@ export function extractMupdfPageMetadata(
 
     const rawSpans: DetectedTextSpan[] = [];
     for (let idx = 0; idx < phrases.length; idx++) {
-      const { chars } = phrases[idx];
+      const phrase = phrases[idx];
+      const { chars } = phrase;
       if (chars.length === 0) continue;
 
-      const str = chars.map((ch) => ch.c).join('');
-      const nonSpace = chars.filter((ch) => ch.c.trim().length > 0);
-      const first = chars[0];
-      const boxSource = nonSpace.length > 0 ? nonSpace : chars;
+      const str = phrase.str;
+      const boxW = Math.max(4, phrase.x1 - phrase.x0);
+      const boxH = Math.max(6, phrase.y1 - phrase.y0);
+      const x0 = phrase.x0;
+      const y0 = phrase.y0;
+      const x1 = phrase.x1;
+      const y1 = phrase.y1;
 
-      const x0 = Math.max(0, Math.min(...boxSource.map((ch) => ch.x0)));
-      const y0 = Math.max(0, Math.min(...boxSource.map((ch) => ch.y0)));
-      const x1 = Math.min(vw, Math.max(...boxSource.map((ch) => ch.x1)));
-      const y1 = Math.min(vh, Math.max(...boxSource.map((ch) => ch.y1)));
-      const boxW = Math.max(4, x1 - x0);
-      const boxH = Math.max(6, y1 - y0);
-
-      let isBold = first.isBold;
-      let fontWeight: PdfFontWeight = first.fontWeight;
+      let isBold = phrase.isBold;
+      let fontWeight: PdfFontWeight = phrase.fontWeight;
       let bgColor = '#ffffff';
 
       // Check faux-bold (2 Tr strokeText) bbox overlap cleanly
@@ -1119,18 +1336,26 @@ export function extractMupdfPageMetadata(
           cssY,
           cssW,
           cssH,
-          first.oy * displayScale
+          phrase.oy * displayScale,
+          phrase.size * displayScale
         );
         bgColor = sampled.bgColor;
 
-        // Upgrade empirical bold stem weight when PDF font omitted bold flags / stroked thick digits (e.g. "9327 8303 5052")
-        if (!isBold && !containsDevanagari(str) && boxW >= 10 && boxH >= 7) {
+        // Upgrade empirical Bold (700) & Medium (500) stroke weights normalized by font em-size
+        if (!isBold && !containsDevanagari(str) && boxW >= 10 && boxH >= 6) {
           if (
-            (sampled.strokeRatio >= 0.124 && sampled.inkRatio >= 0.14) ||
-            (sampled.strokeRatio >= 0.114 && sampled.inkRatio >= 0.24)
+            (sampled.strokeEmRatio >= 0.136 && sampled.inkRatio >= 0.14) ||
+            (sampled.strokeRatio >= 0.115 && sampled.inkRatio >= 0.15) ||
+            (sampled.strokeRatio >= 0.102 && sampled.inkRatio >= 0.22)
           ) {
             isBold = true;
             fontWeight = 700;
+          } else if (
+            fontWeight === 400 &&
+            ((sampled.strokeEmRatio >= 0.112 && sampled.inkRatio >= 0.195) ||
+              (sampled.strokeRatio >= 0.096 && sampled.inkRatio >= 0.205))
+          ) {
+            fontWeight = 500;
           }
         }
       }
@@ -1140,16 +1365,16 @@ export function extractMupdfPageMetadata(
       if (!containsDevanagari(str) && Array.from(str).length >= 3) {
         const expectedW = measureTextWidthPts(
           str,
-          first.size,
-          first.fontFamily,
+          phrase.size,
+          phrase.fontFamily,
           isBold,
-          first.isItalic,
+          phrase.isItalic,
           fontWeight,
           0
         );
         if (expectedW > 4) {
           const deltaPerChar = (boxW - expectedW) / Math.max(1, Array.from(str).length - 1);
-          const em = deltaPerChar / Math.max(4, first.size);
+          const em = deltaPerChar / Math.max(4, phrase.size);
           if (Math.abs(em) >= 0.015 && Math.abs(em) <= 0.16) {
             letterSpacingEm = Number(em.toFixed(3));
           }
@@ -1174,22 +1399,22 @@ export function extractMupdfPageMetadata(
         ny: Math.max(0, y0 / vh),
         nw: Math.min(1, boxW / vw),
         nh: Math.min(1, boxH / vh),
-        fontSizePts: Number(first.size.toFixed(2)),
-        fontFamily: first.fontFamily,
+        fontSizePts: Number(phrase.size.toFixed(2)),
+        fontFamily: phrase.fontFamily,
         fontWeight,
         isBold,
-        isItalic: first.isItalic,
-        textColor: first.colorHex,
+        isItalic: phrase.isItalic,
+        textColor: phrase.colorHex,
         bgColor,
-        baselineOffsetRatio: Math.max(0.5, Math.min(1.0, (first.oy - y0) / boxH)),
+        baselineOffsetRatio: Math.max(0.5, Math.min(1.0, (phrase.oy - y0) / boxH)),
         letterSpacingEm,
-        lineHeightRatio: Number(Math.max(1, Math.min(1.4, boxH / Math.max(1, first.size))).toFixed(2)),
+        lineHeightRatio: Number(Math.max(1, Math.min(1.4, boxH / Math.max(1, phrase.size))).toFixed(2)),
         isOcrSpan: false,
-        mupdfFontName: first.mupdfFontName,
-        dirX: first.dirX,
-        dirY: first.dirY,
-        baselineOriginX: first.ox,
-        baselineOriginY: first.oy,
+        mupdfFontName: phrase.mupdfFontName,
+        dirX: phrase.dirX,
+        dirY: phrase.dirY,
+        baselineOriginX: phrase.ox,
+        baselineOriginY: phrase.oy,
         charBoxes,
       });
     }

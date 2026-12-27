@@ -716,7 +716,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             ]),
           });
 
-    if (nextSig === lastRenderSigRef.current && !(nextSig === 'clean' && canvasMaskedSyncRef.current)) {
+    if (nextSig === lastRenderSigRef.current && !canvasMaskedSyncRef.current) {
       return;
     }
 
@@ -1271,9 +1271,10 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
             : Math.ceil(Math.max(originalWidthPx, measuredInlineTextPx + 6));
           const paraLineHeightRatio = patch?.lineHeightRatio ?? span.lineHeightRatio ?? 1.24;
           const textareaTopOffsetPx = Number(
-            (textTopOffsetPx - (paraLineHeightRatio - 1) * trueFontSizePx * 0.5).toFixed(2)
+            (textTopOffsetPx - (paraLineHeightRatio - 1) * trueFontSizePx * 0.5 - 2).toFixed(2)
           );
-          const opaqueEditBg = patch?.bgColor || span.bgColor || '#ffffff';
+          const opaqueEditBg = '#ffffff';
+          const activeTextColor = '#111111';
 
           return (
             <div
@@ -1307,7 +1308,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                 showAsClickable && !isPanMode ? 'pointer-events-auto cursor-text' : 'pointer-events-none'
               } ${
                 isEditingThis
-                  ? 'z-30 rounded-[2px] ring-1 ring-[#2563EB]'
+                  ? 'z-30'
                   : isModified
                     ? 'z-20 rounded hover:bg-blue-500/10 hover:ring-1 hover:ring-blue-500/60'
                     : showAsClickable && !isPanMode
@@ -1397,23 +1398,27 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                         fontStyle: isItalic ? 'italic' : 'normal',
                         letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                         lineHeight: paraLineHeightRatio,
-                        color: textColor,
+                        color: activeTextColor,
+                        WebkitTextFillColor: activeTextColor,
+                        caretColor: '#2563EB',
                         opacity: 1,
-                        padding: '0 2px',
+                        padding: '1px 3px',
                         margin: 0,
-                        border: 0,
+                        border: '1px solid #2563EB',
+                        borderRadius: '3px',
                         boxSizing: 'border-box',
+                        background: opaqueEditBg,
                         backgroundColor: opaqueEditBg,
                         width: `${lockedColWidthPx}px`,
                         maxWidth: `${lockedColWidthPx}px`,
-                        minHeight: `${spanHeightPx}px`,
+                        minHeight: `${spanHeightPx + 4}px`,
                         whiteSpace: 'pre-wrap',
                         overflowWrap: 'break-word',
                         wordBreak: 'break-word',
                         overflow: 'hidden',
                         resize: 'none',
                       }}
-                      className="block w-full appearance-none rounded-[2px] border-none outline-none"
+                      className="block w-full appearance-none rounded-[3px] bg-white text-[#111111] shadow-sm outline-none"
                     />
                     <div className="mt-1 flex justify-end">
                       <button
@@ -1434,7 +1439,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                     onClick={(e) => e.stopPropagation()}
                     onPointerDown={(e) => e.stopPropagation()}
                     style={{
-                      top: `${textTopOffsetPx}px`,
+                      top: `${textTopOffsetPx - 1}px`,
                       left: '0px',
                       minWidth: `${originalWidthPx}px`,
                       width: 'max-content',
@@ -1442,7 +1447,7 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                       overflow: 'visible',
                       fontSize: `${trueFontSizePx}px`,
                       lineHeight: 1,
-                      height: `${trueFontSizePx}px`,
+                      height: `${trueFontSizePx + 2}px`,
                       padding: 0,
                       margin: 0,
                     }}
@@ -1458,16 +1463,17 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                         fontStyle: isItalic ? 'italic' : 'normal',
                         letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                         lineHeight: 1,
-                        height: `${trueFontSizePx}px`,
-                        padding: 0,
+                        height: `${trueFontSizePx + 2}px`,
+                        padding: '0 4px',
                         margin: 0,
                       }}
-                      className="invisible col-start-1 row-start-1 whitespace-pre pr-[2px]"
+                      className="invisible col-start-1 row-start-1 whitespace-pre"
                     >
                       {(patch ? patch.newText : span.str) || ' '}
                     </span>
                     <input
                       type="text"
+                      enterKeyHint="done"
                       autoFocus
                       value={patch ? patch.newText : span.str}
                       onKeyDown={(e) => {
@@ -1524,20 +1530,35 @@ const EditorPageView: React.FC<EditorPageViewProps> = ({
                         fontStyle: isItalic ? 'italic' : 'normal',
                         letterSpacing: letterSpacingEm ? `${letterSpacingEm}em` : 'normal',
                         lineHeight: 1,
-                        height: `${trueFontSizePx}px`,
-                        color: textColor,
+                        height: `${trueFontSizePx + 2}px`,
+                        color: activeTextColor,
+                        WebkitTextFillColor: activeTextColor,
+                        caretColor: '#2563EB',
                         opacity: 1,
-                        padding: '0 2px',
-                        margin: 0,
-                        border: 0,
+                        padding: '0 3px',
+                        margin: '0 0 0 -1px',
+                        border: '1px solid #2563EB',
+                        borderRadius: '2px',
                         boxSizing: 'border-box',
+                        background: opaqueEditBg,
                         backgroundColor: opaqueEditBg,
-                        minWidth: `${originalWidthPx}px`,
-                        width: `${inlineInputWidthPx}px`,
+                        minWidth: `${originalWidthPx + 2}px`,
+                        width: `${inlineInputWidthPx + 4}px`,
                         maxWidth: 'none',
                       }}
-                      className="col-start-1 row-start-1 m-0 appearance-none border-none outline-none"
+                      className="col-start-1 row-start-1 m-0 appearance-none rounded-[2px] bg-white text-[#111111] shadow-sm outline-none"
                     />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCommitSpan();
+                      }}
+                      className="pointer-events-auto absolute left-0 top-full z-40 mt-1 inline-flex items-center gap-0.5 rounded bg-[#2563EB] px-1.5 py-0.5 text-[10px] font-bold text-white shadow hover:bg-[#1D4ED8]"
+                    >
+                      <Check className="h-2.5 w-2.5" />
+                      <span>Done</span>
+                    </button>
                   </div>
                 )
               ) : null}
